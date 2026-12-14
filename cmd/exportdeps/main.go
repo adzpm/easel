@@ -17,6 +17,13 @@ import (
 
 // imports are every package generated code can import.
 var imports = []string{
+	"charm.land/bubbles/v2/help",
+	"charm.land/bubbles/v2/key",
+	"charm.land/bubbles/v2/progress",
+	"charm.land/bubbles/v2/spinner",
+	"charm.land/bubbles/v2/textarea",
+	"charm.land/bubbles/v2/textinput",
+	"charm.land/bubbles/v2/viewport",
 	"charm.land/bubbletea/v2",
 	"charm.land/lipgloss/v2",
 	"charm.land/lipgloss/v2/list",
@@ -32,7 +39,7 @@ func main() {
 }
 
 func run() error {
-	versions, err := moduleVersions("charm.land/bubbletea/v2", "charm.land/lipgloss/v2")
+	versions, err := moduleVersions("charm.land/bubbles/v2", "charm.land/bubbletea/v2", "charm.land/lipgloss/v2")
 	if err != nil {
 		return err
 	}

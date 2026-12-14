@@ -69,7 +69,15 @@
       ed.exportOpen = !ed.exportOpen;
       return;
     }
+    if (mod && code === 'Period') {
+      e.preventDefault();
+      if (ed.play) ed.stopPlay();
+      else ed.startPlay();
+      return;
+    }
     if (ed.recovery) return;
+    // While playing, the canvas has the keys; the editor's shortcuts wait.
+    if (ed.play) return;
     if (inField(e.target) || inPanel(e.target)) {
       // The control has the keys: Backspace on a focused radio must not
       // delete the selected block.

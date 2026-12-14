@@ -4,6 +4,7 @@
   import { instancesOf, nodeLabel } from '../lib/doc';
   import { MOD } from '../lib/files';
   import Field from './Field.svelte';
+  import Bindings from './Bindings.svelte';
 
   let { editor }: { editor: Editor } = $props();
 
@@ -14,7 +15,7 @@
   }
   let moduleError = $state('');
 
-  const GROUP_ORDER = ['Content', 'Component', 'Layout', 'Spacing', 'Border', 'Style', 'Overlay'];
+  const GROUP_ORDER = ['Content', 'Component', 'Colors', 'Cursor', 'Focus', 'Layout', 'Spacing', 'Border', 'Style', 'Overlay'];
   const FLAG_GLYPHS: Record<string, string> = {
     bold: 'B',
     italic: 'I',
@@ -83,6 +84,10 @@
     const t = editor.target;
     return t.type === 'component' ? editor.doc.components?.find((c) => c.id === t.id) : undefined;
   });
+  const focusOrder = $derived.by(() => {
+    const r = editor.result;
+    return 'ok' in r && !editor.play ? (r.ok.focus ?? []) : [];
+  });
 </script>
 
 <aside class="inspector" aria-label="Properties">
@@ -139,7 +144,7 @@
         <section class="group">
           <h3 class="section-title">{g.name}</h3>
           {#each g.specs.filter((s) => !flags.includes(s)) as spec, i (spec.name)}
-            <div class="row" class:wide={spec.type === 'text' || spec.type === 'sides'} title={spec.help}>
+            <div class="row" class:wide={spec.type === 'text' || spec.type === 'sides' || spec.type === 'list'} title={spec.help}>
               <label for="prop-{spec.name}">{spec.label}</label>
               <div class="control">
                 <Field
@@ -177,11 +182,36 @@
             <input id="screen-name" value={screen.name} onchange={(e) => editor.renameTarget(screen.id, e.currentTarget.value)} />
           </div>
           <p class="note">
-            The exported screen is a <code>tea.Model</code>: it keeps the size from <code>tea.WindowSizeMsg</code> and lays its blocks out
-            in it. Switch the size above the canvas to see the layout adapt.
+            The exported screen is a model with its widgets as fields. It keeps the size from <code>tea.WindowSizeMsg</code> and lays its
+            blocks out in it.
           </p>
           <button class="ghost danger" onclick={() => editor.deleteTarget()} disabled={editor.doc.screens.length === 1}>Delete screen</button>
         </section>
+        <section class="group" aria-label="Screen keys">
+          <h3 class="section-title" title="Key bindings of this screen. A help widget lists those with a help text.">Screen keys</h3>
+          <Bindings {editor} scope={screen.id} />
+        </section>
+        {#if focusOrder.length}
+          <section class="group" aria-label="Focus order">
+            <h3 class="section-title">Focus order</h3>
+            <ol class="focus-order">
+              {#each focusOrder as f, i (f.path)}
+                <li data-focus={f.path}>
+                  <span class="n mono">{i + 1}</span>
+                  <span class="flabel">{f.label}</span>
+                  <button class="ghost" aria-label="Move {f.label} up the focus order" disabled={i === 0} onclick={() => editor.moveFocus(f.path, -1)}>↑</button>
+                  <button
+                    class="ghost"
+                    aria-label="Move {f.label} down the focus order"
+                    disabled={i === focusOrder.length - 1}
+                    onclick={() => editor.moveFocus(f.path, 1)}>↓</button
+                  >
+                </li>
+              {/each}
+            </ol>
+            <p class="note">The first one has the keyboard at start. Bind keys to Focus next and Focus previous to move it.</p>
+          </section>
+        {/if}
       {:else if component}
         <section class="group">
           <h3 class="section-title">Component</h3>
@@ -189,7 +219,10 @@
             <label for="comp-name">Name</label>
             <input id="comp-name" value={component.name} onchange={(e) => editor.renameTarget(component.id, e.currentTarget.value)} />
           </div>
-          <p class="note">{usedText(instancesOf(editor.doc, component.id).length)}. It becomes a Go function in components.go.</p>
+          <p class="note">
+            {usedText(instancesOf(editor.doc, component.id).length)}. It becomes a Go function in components.go, or a model type when it
+            holds widgets.
+          </p>
           <div class="actions">
             <button class="ghost" onclick={() => editor.show({ type: 'screen', id: editor.doc.screens[0].id })}>Back to screens</button>
             <button class="ghost danger" onclick={() => editor.deleteTarget()}>Delete component</button>
@@ -223,6 +256,10 @@
         {#if moduleError}
           <p class="field-error" id="module-error" role="alert">{moduleError}. The export keeps the last valid module.</p>
         {/if}
+      </section>
+      <section class="group" aria-label="App keys">
+        <h3 class="section-title" title="Key bindings that work on every screen.">App keys</h3>
+        <Bindings {editor} scope="app" />
       </section>
       <section class="group keys">
         <button class="ghost help" aria-expanded={showKeys} onclick={() => (showKeys = !showKeys)} title="Keyboard shortcuts">
@@ -426,6 +463,39 @@
 
   .keys {
     border-bottom: 0;
+  }
+
+  .focus-order {
+    list-style: none;
+    margin: 0 0 6px;
+    padding: 0;
+    display: grid;
+    gap: 2px;
+  }
+
+  .focus-order li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+  }
+
+  .focus-order .n {
+    width: 16px;
+    color: var(--text-faint);
+    font-size: 10.5px;
+  }
+
+  .focus-order .flabel {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .focus-order .ghost {
+    padding: 0 5px;
+    color: var(--text-faint);
   }
 
   .help {

@@ -188,7 +188,7 @@ test('wrap, unwrap and add an overlay', async ({ page }) => {
 test('export the Go code: copy, download, and it builds', async ({ page }, testInfo) => {
   await page.getByRole('button', { name: 'Export Go' }).click();
   const code = page.getByTestId('code');
-  await expect(code).toContainText('func (m mainModel) View() tea.View');
+  await expect(code).toContainText('func (m mainModel) View() string');
   await expect(code).toContainText('"Hello from easel"');
   await page.getByRole('button', { name: 'Copy file' }).click();
   await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible();

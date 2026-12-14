@@ -174,9 +174,10 @@ test('screens and components: rename and delete', async ({ page }) => {
   await page.getByRole('button', { name: 'Screen', exact: true }).dblclick();
   await page.getByLabel('Screen name').fill('Help');
   await page.getByLabel('Screen name').press('Enter');
-  await expect(page.getByRole('button', { name: 'Help' })).toHaveClass(/current/);
+  const tab = page.getByRole('navigation', { name: 'Screens' }).getByRole('button', { name: 'Help' });
+  await expect(tab).toHaveClass(/current/);
   await page.getByRole('button', { name: 'Delete screen' }).click();
-  await expect(page.getByRole('button', { name: 'Help' })).toHaveCount(0);
+  await expect(tab).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Delete screen' })).toBeDisabled();
 
   await clickText(page, 'Hello from easel');
@@ -314,4 +315,22 @@ test('clearing the Go module goes back to the module made from the name', async 
   await page.getByRole('button', { name: 'Export Go' }).click();
   await page.getByRole('button', { name: 'go.mod' }).click();
   await expect(page.getByTestId('code')).toContainText('module my-app');
+});
+
+test('a stage 1 project in this browser opens, migrated, and its text is kept', async ({ page }) => {
+  const v1 = {
+    format: 'easel',
+    version: 1,
+    name: 'Old',
+    screens: [{ id: 's_main', name: 'Main', root: { id: 'n_root', kind: 'text', props: { text: 'from stage one' } } }],
+  };
+  const raw = JSON.stringify({ doc: v1, target: { type: 'screen', id: 's_main' } });
+  await openWithStored(page, raw);
+  await expect.poll(() => screenText(page)).toContain('from stage one');
+  const quit = page.getByRole('list', { name: 'App keys' }).locator('.binding').first();
+  await expect(quit.getByLabel('Binding name')).toHaveValue('Quit');
+  expect(await page.evaluate(() => localStorage.getItem('easel.document.v1.before-version-1'))).toBe(raw);
+  await page.waitForTimeout(400);
+  const saved = JSON.parse((await page.evaluate(() => localStorage.getItem('easel.document.v1')))!);
+  expect(saved.doc.version).toBe(2);
 });

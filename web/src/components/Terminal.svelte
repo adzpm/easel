@@ -5,6 +5,7 @@
   import { cssColor, TERMINAL_BG, TERMINAL_FG } from '../lib/colors';
   import { drawBoxChar, isBoxChar } from '../lib/boxdraw';
   import { findNode, isAncestor, nodeLabel } from '../lib/doc';
+  import { keystroke } from '../lib/keys';
 
   let { editor }: { editor: Editor } = $props();
 
@@ -223,13 +224,58 @@
     return `left:${r.x * metrics.w}px;top:${r.y * metrics.h}px;width:${r.w * metrics.w}px;height:${r.h * metrics.h}px`;
   }
 
+  // Play mode: the canvas takes the keyboard and the design runs.
+  const playing = $derived(!!editor.play);
+  $effect(() => {
+    if (playing && stage) stage.focus({ preventScroll: true });
+  });
+  // The terminal follows the preview size while playing.
+  $effect(() => {
+    const { w, h } = editor.size;
+    if (editor.play && (editor.play.frame.result.width !== w || editor.play.frame.result.height !== h)) {
+      editor.sendPlay([{ type: 'resize', width: w, height: h }]);
+    }
+  });
+  const playScreen = $derived(editor.play ? (editor.doc.screens.find((s) => s.id === editor.play!.frame.screen)?.name ?? '') : '');
+  const playFocus = $derived.by(() => {
+    const f = editor.play?.frame.focus;
+    if (!f) return '';
+    const id = f.split('/').pop()!;
+    const p = findNode(editor.doc, id);
+    return p ? nodeLabel(editor.doc, p.node, editor.kind(p.node.kind)) : '';
+  });
+
+  function onPlayKey(e: KeyboardEvent) {
+    if (!editor.play) return;
+    // Paste comes as a paste event, as a terminal's bracketed paste, and
+    // ⌘. or ctrl+. stops Play.
+    if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyV' || e.code === 'Period')) return;
+    const k = keystroke(e);
+    if (!k) return;
+    e.preventDefault();
+    e.stopPropagation();
+    editor.sendPlay([{ type: 'key', key: k }]);
+  }
+
+  function onPlayPaste(e: ClipboardEvent) {
+    if (!editor.play) return;
+    const text = e.clipboardData?.getData('text/plain') ?? '';
+    e.preventDefault();
+    if (text) editor.sendPlay([{ type: 'paste', text }]);
+  }
+
   function onPointerMove(e: PointerEvent) {
+    if (playing) return;
     if (editor.drag || e.buttons) return;
     const p = cellAt(e.clientX, e.clientY);
     hover = p ? (hit(p)?.id ?? null) : null;
   }
 
   function onPointerDown(e: PointerEvent) {
+    if (playing) {
+      stage?.focus({ preventScroll: true });
+      return;
+    }
     if (e.button !== 0) return;
     const p = cellAt(e.clientX, e.clientY);
     const b = p ? hit(p) : null;
@@ -255,6 +301,7 @@
   }
 
   function onDoubleClick() {
+    if (playing) return;
     const p = editor.selected;
     if (p && editor.kind(p.node.kind)?.props.some((s) => s.group === 'Content')) editor.focusProp = 'content';
   }
@@ -311,14 +358,19 @@
   role="presentation"
   onpointerdown={(e) => {
     // A click on the empty workspace around the terminal clears the selection.
-    if (e.button === 0 && !(e.target as HTMLElement).closest('.stage')) editor.select(null);
+    if (e.button === 0 && !playing && !(e.target as HTMLElement).closest('.stage')) editor.select(null);
   }}
 >
   <div class="frame-wrap">
     {#if result}
+      <!-- The canvas is a terminal: in Play mode it takes the keyboard like one. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
       <div
         class="stage"
+        class:playing
         bind:this={stage}
+        tabindex={playing ? 0 : -1}
+        data-playing={playing ? '' : undefined}
         data-testid="stage"
         data-cell-w={metrics.w}
         data-cell-h={metrics.h}
@@ -326,14 +378,16 @@
         data-rows={result.height}
         style="width:{result.width * metrics.w}px;height:{result.height * metrics.h}px"
         role="application"
-        aria-label="Canvas: {targetName} at {result.width} by {result.height}"
+        aria-label={playing ? `Playing ${playScreen}: keys go to the program` : `Canvas: ${targetName} at ${result.width} by ${result.height}`}
+        onkeydown={onPlayKey}
+        onpaste={onPlayPaste}
         onpointermove={onPointerMove}
         onpointerleave={() => (hover = null)}
         onpointerdown={onPointerDown}
         ondblclick={onDoubleClick}
       >
         <canvas bind:this={canvas} aria-hidden="true"></canvas>
-        {#if hoverBox && !editor.drag}
+        {#if hoverBox && !editor.drag && !playing}
           <div class="hover" style={px(hoverBox)}></div>
         {/if}
         {#if indicator}
@@ -349,7 +403,7 @@
             ></div>
           {/if}
         {/if}
-        {#if selectedBox && !editor.drag}
+        {#if selectedBox && !editor.drag && !playing}
           <div class="selection" style={px(selectedBox)} data-testid="selection">
             {#if resizable}
               <span class="handle e" role="presentation" data-handle="e" onpointerdown={(e) => startResize(e, 'x')}></span>
@@ -360,8 +414,12 @@
         {/if}
       </div>
       <p class="caption mono">
-        {targetName} · {result.width}×{result.height}
-        {#if selectedBox}
+        {#if playing}
+          <span class="live" data-testid="play-caption">▶ {playScreen} · {result.width}×{result.height}{playFocus ? ` · keys go to ${playFocus}` : ''}</span>
+        {:else}
+          {targetName} · {result.width}×{result.height}
+        {/if}
+        {#if selectedBox && !playing}
           <span class="picked" data-testid="selection-size">· {selectedLabel} <span class="size">{selectedBox.w}×{selectedBox.h}</span></span>
         {/if}
         {#if result.contentWidth > result.width || result.contentHeight > result.height}
@@ -403,6 +461,21 @@
 
   canvas {
     display: block;
+  }
+
+  .stage:focus {
+    outline: none;
+  }
+
+  .stage.playing {
+    cursor: text;
+    box-shadow:
+      0 0 0 1px rgba(158, 206, 106, 0.55),
+      0 18px 50px rgba(0, 0, 0, 0.55);
+  }
+
+  .live {
+    color: #9ece6a;
   }
 
   .hover {

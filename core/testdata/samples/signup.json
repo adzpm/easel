@@ -1,0 +1,557 @@
+{
+  "format": "easel",
+  "version": 2,
+  "name": "Sign up",
+  "keys": [
+    {
+      "id": "k_quit",
+      "name": "Quit",
+      "keys": [
+        "ctrl+c",
+        "q"
+      ],
+      "help": "quit",
+      "action": "quit"
+    },
+    {
+      "id": "k_next",
+      "name": "Next field",
+      "keys": [
+        "tab"
+      ],
+      "help": "next",
+      "action": "focusNext"
+    },
+    {
+      "id": "k_prev",
+      "name": "Previous field",
+      "keys": [
+        "shift+tab"
+      ],
+      "action": "focusPrev"
+    },
+    {
+      "id": "k_back",
+      "name": "Back",
+      "keys": [
+        "esc"
+      ],
+      "help": "back",
+      "action": "back"
+    },
+    {
+      "id": "k_refresh",
+      "name": "Refresh",
+      "keys": [
+        "ctrl+r"
+      ],
+      "action": "none"
+    },
+    {
+      "id": "k_home",
+      "name": "Form",
+      "keys": [
+        "f5"
+      ],
+      "help": "form",
+      "action": "screen",
+      "target": "s_form"
+    }
+  ],
+  "screens": [
+    {
+      "id": "s_form",
+      "name": "Form",
+      "keys": [
+        {
+          "id": "k_submit",
+          "name": "Submit",
+          "keys": [
+            "enter"
+          ],
+          "help": "sign up",
+          "action": "screen",
+          "target": "s_done"
+        },
+        {
+          "id": "k_terms",
+          "name": "Terms",
+          "keys": [
+            "ctrl+t"
+          ],
+          "help": "terms",
+          "action": "overlay",
+          "target": "n_terms"
+        },
+        {
+          "id": "k_check",
+          "name": "Check name",
+          "keys": [
+            "ctrl+k"
+          ],
+          "action": "none"
+        },
+        {
+          "id": "k_fnext",
+          "name": "Next",
+          "keys": [
+            "ctrl+n"
+          ],
+          "action": "focusNext"
+        },
+        {
+          "id": "k_fprev",
+          "name": "Previous",
+          "keys": [
+            "ctrl+p"
+          ],
+          "action": "focusPrev"
+        }
+      ],
+      "focus": [
+        "n_email",
+        "n_name",
+        "n_bio",
+        "n_card/n_cnote"
+      ],
+      "root": {
+        "id": "n_root",
+        "kind": "container",
+        "name": "Page",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          },
+          "padding": [
+            1,
+            2,
+            1,
+            2
+          ],
+          "gap": 1
+        },
+        "children": [
+          {
+            "id": "n_head",
+            "kind": "container",
+            "name": "Header",
+            "props": {
+              "direction": "row",
+              "width": {
+                "mode": "fill"
+              },
+              "gap": 1
+            },
+            "children": [
+              {
+                "id": "n_spin",
+                "kind": "spinner",
+                "name": "Busy",
+                "props": {
+                  "spinner": "dot",
+                  "foreground": "#bb9af7"
+                }
+              },
+              {
+                "id": "n_title",
+                "kind": "text",
+                "props": {
+                  "text": "Create an account",
+                  "bold": true
+                }
+              }
+            ]
+          },
+          {
+            "id": "n_name",
+            "kind": "textinput",
+            "name": "Name",
+            "props": {
+              "placeholder": "Your name",
+              "prompt": "Name  ",
+              "width": {
+                "mode": "fill"
+              },
+              "border": "rounded",
+              "borderColor": "#565f89",
+              "focusBorderColor": "#7aa2f7",
+              "promptColor": "#7aa2f7",
+              "textColor": "#c0caf5",
+              "placeholderColor": "#565f89",
+              "cursorColor": "#ff5f87",
+              "charLimit": 40,
+              "suggestions": [
+                {
+                  "text": "Ada Lovelace"
+                },
+                {
+                  "text": "Alan Turing"
+                }
+              ]
+            }
+          },
+          {
+            "id": "n_email",
+            "kind": "textinput",
+            "name": "Email",
+            "props": {
+              "prompt": "Email ",
+              "placeholder": "you@example.com",
+              "value": "ada@",
+              "width": {
+                "mode": "fixed",
+                "value": 30
+              },
+              "cursorBlink": false
+            }
+          },
+          {
+            "id": "n_pass",
+            "kind": "textinput",
+            "name": "Password",
+            "props": {
+              "prompt": "Pass  ",
+              "echo": "password",
+              "placeholder": "",
+              "focusable": false
+            }
+          },
+          {
+            "id": "n_bio",
+            "kind": "textarea",
+            "name": "Bio",
+            "props": {
+              "placeholder": "A few words",
+              "height": {
+                "mode": "fixed",
+                "value": 4
+              },
+              "lineNumbers": false,
+              "prompt": "│ ",
+              "textColor": "#9ece6a",
+              "placeholderColor": "#414868",
+              "promptColor": "#e0af68",
+              "lineNumberColor": "#565f89",
+              "charLimit": 500,
+              "cursorBlink": false
+            }
+          },
+          {
+            "id": "n_progress",
+            "kind": "progress",
+            "name": "Strength",
+            "props": {
+              "percent": 35,
+              "barColor": "#7aa2f7",
+              "barColor2": "#bb9af7",
+              "emptyColor": "#414868"
+            }
+          },
+          {
+            "id": "n_card",
+            "kind": "instance",
+            "props": {
+              "component": "c_note"
+            }
+          },
+          {
+            "id": "n_help",
+            "kind": "help",
+            "props": {
+              "width": {
+                "mode": "fill"
+              },
+              "keyColor": "#7aa2f7",
+              "descColor": "#a9b1d6",
+              "separatorColor": "#414868",
+              "separator": " · "
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_terms",
+          "kind": "container",
+          "name": "Terms",
+          "props": {
+            "anchor": "center",
+            "border": "rounded",
+            "padding": [
+              1,
+              2,
+              1,
+              2
+            ],
+            "hidden": true
+          },
+          "children": [
+            {
+              "id": "n_tscroll",
+              "kind": "viewport",
+              "name": "Terms text",
+              "props": {
+                "width": {
+                  "mode": "fixed",
+                  "value": 30
+                },
+                "height": {
+                  "mode": "fixed",
+                  "value": 4
+                },
+                "gap": 1
+              },
+              "children": [
+                {
+                  "id": "n_t1",
+                  "kind": "text",
+                  "props": {
+                    "text": "1. Be kind.",
+                    "width": {
+                      "mode": "fill"
+                    }
+                  }
+                },
+                {
+                  "id": "n_t2",
+                  "kind": "text",
+                  "props": {
+                    "text": "2. Keep your password to yourself, and change it when you think someone saw it.",
+                    "width": {
+                      "mode": "fill"
+                    }
+                  }
+                },
+                {
+                  "id": "n_t3",
+                  "kind": "text",
+                  "props": {
+                    "text": "3. Have fun.",
+                    "width": {
+                      "mode": "fill"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "s_done",
+      "name": "Done",
+      "keys": [
+        {
+          "id": "k_again",
+          "name": "Again",
+          "keys": [
+            "r"
+          ],
+          "help": "start over",
+          "action": "screen",
+          "target": "s_form"
+        },
+        {
+          "id": "k_dback",
+          "name": "Back",
+          "keys": [
+            "backspace"
+          ],
+          "help": "back",
+          "action": "back"
+        },
+        {
+          "id": "k_dquit",
+          "name": "Quit",
+          "keys": [
+            "x"
+          ],
+          "action": "quit"
+        }
+      ],
+      "root": {
+        "id": "n_droot",
+        "kind": "container",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          },
+          "align": "center",
+          "valign": "middle"
+        },
+        "children": [
+          {
+            "id": "n_dtext",
+            "kind": "text",
+            "props": {
+              "text": "Welcome aboard!",
+              "bold": true
+            }
+          },
+          {
+            "id": "n_dlog",
+            "kind": "viewport",
+            "name": "Log",
+            "props": {
+              "width": {
+                "mode": "fill"
+              },
+              "height": {
+                "mode": "hug"
+              },
+              "align": "center"
+            },
+            "children": [
+              {
+                "id": "n_dl1",
+                "kind": "text",
+                "props": {
+                  "text": "Account created."
+                }
+              }
+            ]
+          },
+          {
+            "id": "n_dspin",
+            "kind": "spinner",
+            "props": {
+              "spinner": "line"
+            }
+          },
+          {
+            "id": "n_dhelp",
+            "kind": "help",
+            "props": {
+              "full": true
+            }
+          },
+          {
+            "id": "n_dbadge",
+            "kind": "instance",
+            "props": {
+              "component": "c_badge"
+            }
+          },
+          {
+            "id": "n_dbusy",
+            "kind": "instance",
+            "props": {
+              "component": "c_busy"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "components": [
+    {
+      "id": "c_badge",
+      "name": "Badge",
+      "root": {
+        "id": "n_badge",
+        "kind": "text",
+        "props": {
+          "text": " NEW ",
+          "reverse": true
+        }
+      }
+    },
+    {
+      "id": "c_note",
+      "name": "Note card",
+      "root": {
+        "id": "n_croot",
+        "kind": "container",
+        "props": {
+          "border": "normal",
+          "width": {
+            "mode": "fill"
+          },
+          "padding": [
+            0,
+            1,
+            0,
+            1
+          ]
+        },
+        "children": [
+          {
+            "id": "n_crow",
+            "kind": "container",
+            "props": {
+              "direction": "row",
+              "gap": 1
+            },
+            "children": [
+              {
+                "id": "n_cspin",
+                "kind": "spinner",
+                "props": {
+                  "spinner": "miniDot"
+                }
+              },
+              {
+                "id": "n_cbadge",
+                "kind": "instance",
+                "props": {
+                  "component": "c_badge"
+                }
+              }
+            ]
+          },
+          {
+            "id": "n_cnote",
+            "kind": "textinput",
+            "name": "Note",
+            "props": {
+              "prompt": "✎ ",
+              "width": {
+                "mode": "fill"
+              }
+            }
+          },
+          {
+            "id": "n_chelp",
+            "kind": "help"
+          }
+        ]
+      }
+    },
+    {
+      "id": "c_busy",
+      "name": "Busy badge",
+      "root": {
+        "id": "n_busy",
+        "kind": "container",
+        "props": {
+          "direction": "row",
+          "gap": 1
+        },
+        "children": [
+          {
+            "id": "n_bspin",
+            "kind": "spinner",
+            "props": {
+              "spinner": "points",
+              "foreground": "#9ece6a"
+            }
+          },
+          {
+            "id": "n_btext",
+            "kind": "text",
+            "props": {
+              "text": "working"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

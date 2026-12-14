@@ -7,7 +7,9 @@ export interface Size {
   value?: number;
 }
 
-export type PropValue = string | number | boolean | number[] | boolean[] | Size;
+export type ListItem = Record<string, string | number | boolean>;
+
+export type PropValue = string | number | boolean | number[] | boolean[] | Size | ListItem[];
 
 export interface EaselNode {
   id: string;
@@ -17,11 +19,25 @@ export interface EaselNode {
   children?: EaselNode[];
 }
 
+export type Action = 'none' | 'screen' | 'back' | 'quit' | 'focusNext' | 'focusPrev' | 'overlay';
+
+/** A key binding: keys that run an action (core/doc.Binding). */
+export interface Binding {
+  id: string;
+  name?: string;
+  keys: string[];
+  help?: string;
+  action: Action;
+  target?: string;
+}
+
 export interface Screen {
   id: string;
   name: string;
   root: EaselNode;
   overlays?: EaselNode[];
+  keys?: Binding[];
+  focus?: string[];
 }
 
 export interface Component {
@@ -37,9 +53,10 @@ export interface EaselDocument {
   module?: string;
   screens: Screen[];
   components?: Component[];
+  keys?: Binding[];
 }
 
-export type PropType = 'string' | 'text' | 'int' | 'bool' | 'enum' | 'color' | 'sides' | 'edges' | 'size' | 'component';
+export type PropType = 'string' | 'text' | 'int' | 'bool' | 'enum' | 'color' | 'sides' | 'edges' | 'size' | 'component' | 'list';
 
 export interface PropSpec {
   name: string;
@@ -52,6 +69,9 @@ export interface PropSpec {
   max?: number;
   help?: string;
   scope?: 'overlay';
+  /** The fields of each item of a list prop. */
+  fields?: PropSpec[];
+  maxItems?: number;
 }
 
 export interface Kind {
@@ -65,6 +85,15 @@ export interface Kind {
   palette: boolean;
   props: PropSpec[];
   create?: Record<string, PropValue>;
+  /** Props added when the node is created in a row or a column. */
+  createIn?: Partial<Record<'row' | 'column', Record<string, PropValue>>>;
+  word: string;
+  /** Names nodes by the value of an enum prop (a container is a Row or a Column). */
+  variant?: { prop: string; labels: Record<string, string>; words: Record<string, string> };
+  /** The prop whose value names an unnamed node. */
+  nameProp?: string;
+  /** Set on stateful kinds (Bubbles widgets). */
+  widget?: { focusable?: boolean; text?: boolean };
 }
 
 export interface Rect {
@@ -83,6 +112,8 @@ export interface Box extends Rect {
   inner: Rect;
   dir?: 'row' | 'column';
   overlay?: boolean;
+  /** Set on the widget that has the keyboard. */
+  focus?: boolean;
 }
 
 export interface Run {
@@ -111,6 +142,25 @@ export interface RenderResult {
   grid: Grid;
   boxes: Box[];
   warnings: { id: string; message: string }[] | null;
+  /** The focus order of the screen. */
+  focus?: { path: string; label: string }[];
+}
+
+/** An event for a running design (core.Event). */
+export type PlayEvent =
+  | { type: 'resize'; width: number; height: number }
+  | { type: 'key'; key: string }
+  | { type: 'paste'; text: string }
+  | { type: 'tick'; screen?: string; path?: string };
+
+/** What Play mode shows after each step. */
+export interface Frame {
+  session: number;
+  result: RenderResult;
+  screen: string;
+  focus: string;
+  quit: boolean;
+  spinners: { screen: string; path: string; interval: number }[] | null;
 }
 
 export interface ExportFile {

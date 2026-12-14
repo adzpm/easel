@@ -47,14 +47,20 @@ func loadDocs(t *testing.T, pattern string) map[string]*doc.Document {
 }
 
 // TestSamplesCoverEveryKind keeps the samples honest: every registered
-// kind, size mode, border and alignment appears in at least one sample.
+// kind and every one of its props, every size mode, border and direction,
+// every binding action at both levels and every kind of model appear in at
+// least one sample, which the invariant then exports and runs.
 func TestSamplesCoverEveryKind(t *testing.T) {
 	seen := map[string]bool{}
 	for _, d := range loadSamples(t) {
+		a := analyze(Builtin, d)
 		visit := func(n *doc.Node) bool {
 			seen["kind:"+n.Kind] = true
 			k := Builtin.Kind(n.Kind)
 			p := props{node: n, kind: k}
+			for name := range n.Props {
+				seen["prop:"+n.Kind+"."+name] = true
+			}
 			for _, axis := range []string{"width", "height"} {
 				if k.has(axis) {
 					seen["size:"+p.Size(axis).Mode] = true
@@ -63,10 +69,13 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 			if k.has("border") {
 				seen["border:"+p.String("border")] = true
 			}
-			if k.Container {
+			if k.has("direction") {
 				seen["direction:"+p.String("direction")] = true
 			}
 			return true
+		}
+		for _, b := range d.Keys {
+			seen["app action:"+b.Action] = true
 		}
 		for _, s := range d.Screens {
 			doc.Walk(s.Root, visit)
@@ -74,17 +83,35 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 				seen["overlay"] = true
 				doc.Walk(o, visit)
 			}
+			for _, b := range s.Keys {
+				seen["screen action:"+b.Action] = true
+			}
+			if len(s.Focus) > 0 {
+				seen["focus order"] = true
+			}
 		}
 		for _, c := range d.Components {
 			doc.Walk(c.Root, visit)
+			stateful, sized := a.compState(c.ID)
+			seen[fmt.Sprintf("component stateful:%t sized:%t", stateful, sized)] = true
 		}
 	}
-	want := []string{"overlay", "size:hug", "size:fixed", "size:fill", "direction:row", "direction:column"}
+	want := []string{"overlay", "size:hug", "size:fixed", "size:fill", "direction:row", "direction:column", "focus order",
+		"component stateful:false sized:false", "component stateful:true sized:false", "component stateful:true sized:true"}
 	for _, k := range Builtin.Kinds() {
 		want = append(want, "kind:"+k.Name)
+		for _, p := range k.Props {
+			want = append(want, "prop:"+k.Name+"."+p.Name)
+		}
 	}
 	for _, o := range borderOptions {
 		want = append(want, "border:"+o.Value)
+	}
+	for _, a := range doc.Actions {
+		if a != doc.ActionOverlay {
+			want = append(want, "app action:"+a)
+		}
+		want = append(want, "screen action:"+a)
 	}
 	for _, w := range want {
 		if !seen[w] {
@@ -107,19 +134,51 @@ func TestInvariant(t *testing.T) {
 	for name, d := range loadDocs(t, "testdata/adversarial/*.json") {
 		docs["adversarial/"+name] = d
 	}
+	runs := map[string][]run{}
 	g := &randomDoc{r: rand.New(rand.NewPCG(1, 2)), reg: Builtin}
 	docs["random"] = g.doc(60)
+	runs["random"] = g.randomRuns(docs["random"], 12)
 	g2 := &randomDoc{r: rand.New(rand.NewPCG(7, 8)), reg: Builtin}
 	docs["random-names"] = g2.doc(40)
+	runs["random-names"] = g2.randomRuns(docs["random-names"], 12)
 	for name, d := range docs {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			checkInvariant(t, d)
+			checkInvariant(t, d, runs[name]...)
 		})
 	}
 }
 
-func checkInvariant(t *testing.T, d *doc.Document) {
+// run is a scripted session: the app starts on a screen and gets events
+// one by one; after each, the generated program's View must equal the
+// core's rendering of the same state.
+type run struct {
+	name   string
+	start  string
+	events []Event
+}
+
+// sizeRuns resizes each screen through every invariant size: the stage 1
+// guarantee that the canvas is what the program shows.
+func sizeRuns(d *doc.Document) []run {
+	var out []run
+	for _, s := range d.Screens {
+		r := run{name: s.Name + " sizes", start: s.ID}
+		for _, size := range invariantSizes {
+			r.events = append(r.events, Event{Type: "resize", Width: size[0], Height: size[1]})
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func checkInvariant(t *testing.T, d *doc.Document, extra ...run) {
+	checkRuns(t, d, append(sizeRuns(d), extra...))
+}
+
+// checkRuns generates the project, checks gofmt, vet and build, and runs a
+// test inside it that replays every run against the frames the core drew.
+func checkRuns(t *testing.T, d *doc.Document, runs []run) {
 	ex, err := Generate(Builtin, d)
 	if err != nil {
 		t.Fatal(err)
@@ -130,14 +189,45 @@ func checkInvariant(t *testing.T, d *doc.Document) {
 			t.Fatal(err)
 		}
 	}
-	var cases strings.Builder
+	consts := map[string]string{}
 	for _, s := range ex.Screens {
-		for _, size := range invariantSizes {
-			r, err := Render(Builtin, d, RenderRequest{Screen: s.ID, Width: size[0], Height: size[1]})
+		consts[s.ID] = s.Const
+	}
+	var cases strings.Builder
+	ticks := false
+	for _, r := range runs {
+		app, err := NewApp(Builtin, d, r.start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&cases, "\t{%q, %s, []easel_step{\n", r.name, consts[r.start])
+		for _, ev := range r.events {
+			msg, err := app.Msg(ev)
+			if err != nil {
+				t.Fatalf("%s: %v", r.name, err)
+			}
+			code, err := eventCode(Builtin, ev, ex)
+			if err != nil {
+				t.Fatalf("%s: %v", r.name, err)
+			}
+			ticks = ticks || ev.Type == "tick"
+			app.Send(msg)
+			if app.Quit {
+				fmt.Fprintf(&cases, "\t\t{func(a app) tea.Msg { return %s }, \"\", true},\n", code)
+				break
+			}
+			res, err := app.Render()
 			if err != nil {
 				t.Fatal(err)
 			}
-			fmt.Fprintf(&cases, "\t{%q, func() tea.Model { return %s() }, %d, %d, %s},\n", s.Name, s.New, size[0], size[1], strconv.Quote(r.View))
+			fmt.Fprintf(&cases, "\t\t{func(a app) tea.Msg { return %s }, %s, false},\n", code, strconv.Quote(res.View))
+		}
+		cases.WriteString("\t}},\n")
+	}
+	imports := "\ttea \"charm.land/bubbletea/v2\"\n"
+	if ticks {
+		for _, k := range tickKinds(Builtin) {
+			imports = "\t" + strconv.Quote(k.Widget.Package) + "\n" + imports
 		}
 	}
 	harness := `package main
@@ -145,22 +235,39 @@ func checkInvariant(t *testing.T, d *doc.Document) {
 import (
 	"testing"
 
-	tea "charm.land/bubbletea/v2"
-)
+` + imports + `)
 
-var easelCases = []struct {
+type easel_step struct {
+	msg  func(a app) tea.Msg
+	want string
+	quit bool
+}
+
+var easel_runs = []struct {
 	name  string
-	model func() tea.Model
-	w, h  int
-	want  string
+	start screenID
+	steps []easel_step
 }{
 ` + cases.String() + `}
 
-func TestEaselInvariant(t *testing.T) {
-	for _, c := range easelCases {
-		m, _ := c.model().Update(tea.WindowSizeMsg{Width: c.w, Height: c.h})
-		if got := m.View().Content; got != c.want {
-			t.Errorf("%s at %dx%d differs from the canvas:\ngot  %q\nwant %q", c.name, c.w, c.h, got, c.want)
+// TestEaselBehaviour replays scripted sessions: after every message, View
+// must equal what the easel core drew for the same state.
+func TestEaselBehaviour(t *testing.T) {
+	for _, r := range easel_runs {
+		var m tea.Model = newApp(r.start)
+		for i, s := range r.steps {
+			var cmd tea.Cmd
+			m, cmd = m.Update(s.msg(m.(app)))
+			if s.quit {
+				if cmd == nil || cmd() != tea.Quit() {
+					t.Errorf("%s: step %d should quit", r.name, i+1)
+				}
+				break
+			}
+			if got := m.View().Content; got != s.want {
+				t.Errorf("%s: step %d differs from the core:\ngot  %q\nwant %q", r.name, i+1, got, s.want)
+				break
+			}
 		}
 	}
 }
@@ -184,6 +291,38 @@ func TestEaselInvariant(t *testing.T) {
 	run("go", "vet", "./...")
 	run("go", "build", "-o", os.DevNull, ".")
 	run("go", "test", "-count=1", ".")
+}
+
+// declaredNames returns every identifier an export declares at package
+// level, every struct field and every method.
+func declaredNames(t *testing.T, ex *Export) []string {
+	t.Helper()
+	out := globalNames(t, ex)
+	fset := token.NewFileSet()
+	for _, f := range ex.Files {
+		if !strings.HasSuffix(f.Path, ".go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, f.Path, f.Content, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.FuncDecl:
+				if n.Recv != nil {
+					out = append(out, n.Name.Name)
+				}
+			case *ast.Field:
+				for _, id := range n.Names {
+					out = append(out, id.Name)
+				}
+			}
+			return true
+		})
+	}
+	sort.Strings(out)
+	return out
 }
 
 // globalNames returns every package-level identifier an export declares.
@@ -251,7 +390,24 @@ func TestInvariantWithGeneratedNames(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		names := globalNames(t, ex)
+		names := declaredNames(t, ex)
+		// Key bindings and screens take the names too: bindings become key
+		// map fields and handler methods, screens app fields.
+		for _, b := range d.Keys {
+			if r.IntN(2) == 0 {
+				b.Name = names[r.IntN(len(names))]
+			}
+		}
+		for _, s := range d.Screens {
+			for _, b := range s.Keys {
+				if r.IntN(2) == 0 {
+					b.Name = names[r.IntN(len(names))]
+				}
+			}
+			if r.IntN(5) == 0 {
+				s.Name = names[r.IntN(len(names))]
+			}
+		}
 		numbered := 0
 		for _, n := range names {
 			if c := n[len(n)-1]; c >= '0' && c <= '9' {
@@ -300,5 +456,5 @@ func TestInvariantWithGeneratedNames(t *testing.T) {
 			rename(c.Root)
 		}
 	}
-	checkInvariant(t, d)
+	checkInvariant(t, d, g.randomRuns(d, 8)...)
 }

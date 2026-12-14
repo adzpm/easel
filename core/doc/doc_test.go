@@ -1,6 +1,7 @@
 package doc
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -83,5 +84,47 @@ func TestSizeLimits(t *testing.T) {
 	_, err = Parse([]byte(`{"format":"easel","version":1,"name":"x","screens":[{"id":"s","name":"S","root":` + deep + `}]}`))
 	if err == nil || !strings.Contains(err.Error(), "levels deep") {
 		t.Fatalf("deep: %v", err)
+	}
+}
+
+func TestMigrateVersion1(t *testing.T) {
+	// A stage 1 document whose ID k_quit is taken: the migration picks
+	// another one, and adds the quit binding stage 1 exports had.
+	js := `{"format":"easel","version":1,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"k_quit","kind":"text"}}]}`
+	d, err := Parse([]byte(js))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Version != Version || len(d.Keys) != 1 {
+		t.Fatalf("version %d keys %+v", d.Version, d.Keys)
+	}
+	b := d.Keys[0]
+	if b.ID != "k_quit2" || b.Action != ActionQuit || strings.Join(b.Keys, ",") != "q,ctrl+c" {
+		t.Fatalf("quit binding %+v", b)
+	}
+	// A current document is left alone.
+	again, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d2, err := Parse(again)
+	if err != nil || len(d2.Keys) != 1 {
+		t.Fatalf("reparse: %v %+v", err, d2)
+	}
+	for _, bad := range []string{
+		`{"format":"easel","version":3,"name":"x","screens":[]}`,
+		`{"format":"easel","version":0,"name":"x","screens":[]}`,
+	} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
+
+func TestBindingIDsAreUnique(t *testing.T) {
+	js := `{"format":"easel","version":2,"name":"x","keys":[{"id":"r","keys":["q"],"action":"quit"}],
+		"screens":[{"id":"s","name":"S","root":{"id":"r","kind":"text"}}]}`
+	if _, err := Parse([]byte(js)); err == nil || !strings.Contains(err.Error(), "used twice") {
+		t.Fatalf("got %v", err)
 	}
 }

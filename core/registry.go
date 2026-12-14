@@ -36,6 +36,20 @@ type Kind struct {
 	// Create holds the props a node of this kind starts with when it is
 	// added from the palette (on top of the defaults).
 	Create map[string]any `json:"create,omitempty"`
+	// CreateIn adds props to Create when the node is added to a "row" or a
+	// "column".
+	CreateIn map[string]map[string]any `json:"createIn,omitempty"`
+
+	// Word names an unnamed node in Go code: a list is "items", so its
+	// variable is items, items2...
+	Word string `json:"word"`
+	// Variant names an unnamed node by the value of one of its enum props:
+	// a container is a "Row" (row) or a "Column" (column) by its direction.
+	Variant *Variant `json:"variant,omitempty"`
+	// NameProp is the prop whose value names an unnamed node, when it is a
+	// short label: the text of a text block. For a prop of type component,
+	// the component's name.
+	NameProp string `json:"nameProp,omitempty"`
 
 	// Content renders the inner content of a leaf node, before its box style
 	// (size, padding, border, margin, colors) is applied.
@@ -45,7 +59,45 @@ type Kind struct {
 	// Content in the generated code.
 	Emit func(g *Emitter, l *Leaf) string `json:"-"`
 
+	// Layout lays out the children of a container kind and wraps them. Nil
+	// is the plain join (lipgloss.JoinHorizontal or JoinVertical).
+	Layout *Layout `json:"-"`
+
+	// Widget makes the kind stateful: each node is a Bubbles model kept in a
+	// field of its screen (or component) model, which runs it.
+	Widget *Widget `json:"widget,omitempty"`
+
 	props map[string]*PropSpec
+}
+
+// Variant names nodes of a kind by the value of an enum prop.
+type Variant struct {
+	Prop   string            `json:"prop"`
+	Labels map[string]string `json:"labels"` // value -> label in the editor
+	Words  map[string]string `json:"words"`  // value -> word in Go code
+}
+
+// WordOf returns the word that names an unnamed node of the kind in Go.
+func (k *Kind) WordOf(n *doc.Node) string {
+	if v := k.Variant; v != nil {
+		if w := v.Words[(props{node: n, kind: k}).String(v.Prop)]; w != "" {
+			return w
+		}
+	}
+	if k.Word != "" {
+		return k.Word
+	}
+	return k.Name
+}
+
+// LabelOf returns how the editor names an unnamed node of the kind.
+func (k *Kind) LabelOf(n *doc.Node) string {
+	if v := k.Variant; v != nil {
+		if l := v.Labels[(props{node: n, kind: k}).String(v.Prop)]; l != "" {
+			return l
+		}
+	}
+	return k.Label
 }
 
 // Prop returns the spec of a property, or nil.
@@ -81,8 +133,17 @@ func (r *Registry) Register(k *Kind) {
 		}
 		k.props[p.Name] = p
 	}
-	if !k.Container && k.Name != "instance" && (k.Emit == nil || (k.Content == nil && k.Module == "")) {
+	if !k.Container && k.Name != "instance" && k.Widget == nil && (k.Emit == nil || (k.Content == nil && k.Module == "")) {
 		panic("easel: leaf kind without a renderer or an emitter: " + k.Name)
+	}
+	if k.Widget != nil && k.Widget.impl == nil {
+		panic("easel: widget kind without an implementation: " + k.Name)
+	}
+	if k.Layout != nil && (!k.Container || k.Layout.Render == nil || k.Layout.Emit == nil) {
+		panic("easel: layout of a kind that is not a container, or half a layout: " + k.Name)
+	}
+	if k.NameProp != "" && k.props[k.NameProp] == nil {
+		panic("easel: name prop that the kind does not have: " + k.Name)
 	}
 	r.kinds[k.Name] = k
 	r.order = append(r.order, k.Name)
@@ -151,11 +212,64 @@ func (r *Registry) Validate(d *doc.Document) error {
 	for _, c := range d.Components {
 		check("component "+c.Name, c.Root)
 	}
+	errs = append(errs, checkKeys(d)...)
 	if len(errs) > 0 {
 		return &ValidationError{Problems: errs}
 	}
 	return nil
 }
+
+// Limits of key bindings.
+const (
+	MaxBindings    = 200 // per screen, and for the app
+	MaxBindingKeys = 16  // keys of one binding
+)
+
+// checkKeys checks the keystrokes of the bindings: each is one Bubble Tea
+// can send, and no key does two things on a screen, counting the app-wide
+// bindings, which work on every screen.
+func checkKeys(d *doc.Document) []string {
+	var errs []string
+	scope := func(where string, used map[string]string, bs []*doc.Binding) {
+		if len(bs) > MaxBindings {
+			errs = append(errs, fmt.Sprintf("%s has more than %d key bindings", where, MaxBindings))
+			return
+		}
+		for _, b := range bs {
+			what := "the key binding " + strconvQuote(b.Name)
+			if len(b.Keys) > MaxBindingKeys {
+				errs = append(errs, fmt.Sprintf("%s: %s has more than %d keys", where, what, MaxBindingKeys))
+				continue
+			}
+			for _, k := range b.Keys {
+				if _, err := ParseKey(k); err != nil {
+					errs = append(errs, fmt.Sprintf("%s: %s: %v", where, what, err))
+					continue
+				}
+				if other, ok := used[k]; ok {
+					errs = append(errs, fmt.Sprintf("%s: %s uses %s, which %s already uses", where, what, k, other))
+					continue
+				}
+				used[k] = what
+			}
+		}
+	}
+	app := map[string]string{}
+	scope("the app", app, d.Keys)
+	for _, s := range d.Screens {
+		used := make(map[string]string, len(app))
+		for k, v := range app {
+			used[k] = v + " (on every screen)"
+		}
+		scope("screen "+s.Name, used, s.Keys)
+		if len(s.Focus) > doc.MaxNodes {
+			errs = append(errs, fmt.Sprintf("screen %s: the focus order is longer than the document", s.Name))
+		}
+	}
+	return errs
+}
+
+func strconvQuote(s string) string { return fmt.Sprintf("%q", s) }
 
 // ValidationError lists every problem found in a document.
 type ValidationError struct {
@@ -173,5 +287,7 @@ func (e *ValidationError) Error() string {
 var Builtin = func() *Registry {
 	r := NewRegistry()
 	registerLipgloss(r)
+	registerBubbles(r)
+	registerInstance(r)
 	return r
 }()

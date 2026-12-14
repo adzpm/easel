@@ -3,11 +3,13 @@
 
 import { Core, CoreError } from './core';
 import * as D from './doc';
-import type { Component, EaselDocument, EaselNode, Kind, PropValue, RenderResult, Target } from './types';
+import type { Action, Binding, Component, EaselDocument, EaselNode, Frame, Kind, PlayEvent, PropValue, RenderResult, Target } from './types';
 
 export const STORAGE_KEY = 'easel.document.v1';
 /** Where a stored project that could not be opened is kept, untouched. */
 export const BACKUP_PREFIX = 'easel.document.v1.unreadable.';
+/** Where a stored project of an earlier document version is kept, as it was, when it is first migrated. */
+export const MIGRATED_PREFIX = 'easel.document.v1.before-version-';
 const CLIP_MARK = 'easel-clipboard';
 
 export interface SizePreset {
@@ -105,6 +107,7 @@ export class Editor {
   constructor(core: Core) {
     this.core = core;
     const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
+    let migrated = false;
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -112,8 +115,20 @@ export class Editor {
           size?: { w: number; h: number };
         };
         if (!s || typeof s !== 'object' || !s.doc) throw new Error('it holds no easel document');
-        core.validate(s.doc);
-        this.doc = s.doc;
+        const version = (s.doc as { version?: unknown }).version;
+        const doc = core.migrate(s.doc);
+        if (typeof version === 'number' && version < doc.version) {
+          // Keep the stored text as it was: older versions of easel open it.
+          try {
+            const key = MIGRATED_PREFIX + version;
+            if (localStorage.getItem(key) === null) localStorage.setItem(key, saved);
+            migrated = true;
+          } catch {
+            // Storage is full: keep the stored text as it is; the migrated
+            // project saves on the next edit.
+          }
+        }
+        this.doc = doc;
         this.target = s.target ?? { type: 'screen', id: s.doc.screens[0].id };
         const size = s.size;
         if (size && Number.isInteger(size.w) && Number.isInteger(size.h) && size.w >= 1 && size.h >= 1 && size.w <= 1000 && size.h <= 1000) {
@@ -135,6 +150,8 @@ export class Editor {
       }
     }
     if (!D.roots(this.doc, this.target).length) this.target = { type: 'screen', id: this.doc.screens[0].id };
+    // The original is kept: save the project in the current version.
+    if (migrated) this.persist();
     if (typeof window !== 'undefined') {
       window.addEventListener('storage', (e) => {
         if (e.key === STORAGE_KEY && e.newValue !== null && e.newValue !== this.lastWritten && !this.recovery) {
@@ -160,9 +177,9 @@ export class Editor {
     if (!saved) return;
     try {
       const s = JSON.parse(saved) as Snapshot;
-      this.core.validate(s.doc);
+      const doc = this.core.migrate(s.doc);
       this.past.push(this.snapshot());
-      D.replaceDocument(this.doc, s.doc);
+      D.replaceDocument(this.doc, doc);
       this.target = D.roots(this.doc, s.target).length ? s.target : { type: 'screen', id: this.doc.screens[0].id };
       this.selection = null;
       this.lastWritten = saved;
@@ -183,14 +200,85 @@ export class Editor {
 
   /** The canvas content, rendered by the core whenever the document changes. */
   result = $derived.by((): { ok: RenderResult } | { error: string } => {
+    if (this.play) return { ok: this.play.frame.result };
     const t = this.target;
     try {
       const target = t.type === 'screen' ? { screen: t.id } : { component: t.id };
-      return { ok: this.core.render(this.doc, target, this.size.w, this.size.h) };
+      return { ok: this.core.render(this.doc, target, this.size.w, this.size.h, this.revealed) };
     } catch (e) {
       return { error: e instanceof CoreError ? e.message : String(e) };
     }
   });
+
+  /** The overlay being edited, drawn even when it starts hidden. */
+  get revealed(): string[] {
+    const p = this.selection ? D.findNode(this.doc, this.selection) : null;
+    if (!p?.screen) return [];
+    const overlay = (p.screen.overlays ?? []).find((o) => D.isAncestor(o, p.node.id));
+    return overlay ? [overlay.id] : [];
+  }
+
+  // ----- Play mode -----
+
+  /** The running design, while Play mode is on. */
+  play = $state<{ session: number; frame: Frame } | null>(null);
+  private playTimer: ReturnType<typeof setInterval> | undefined;
+  private playStarted = 0;
+  private ticked: Record<string, number> = {};
+
+  /** Runs the screen on the canvas: keys go to it, spinners turn, screens switch. */
+  startPlay() {
+    const t = this.target;
+    if (t.type !== 'screen') return this.say('Play runs a screen: open one first', 'error');
+    this.stopPlay();
+    try {
+      const frame = this.core.playStart($state.snapshot(this.doc) as EaselDocument, t.id, this.size.w, this.size.h);
+      this.play = { session: frame.session, frame };
+    } catch (e) {
+      return this.say('Cannot play: ' + (e as Error).message, 'error');
+    }
+    this.playStarted = performance.now();
+    this.ticked = {};
+    this.playTimer = setInterval(() => this.tick(), 50);
+  }
+
+  stopPlay() {
+    clearInterval(this.playTimer);
+    if (this.play) this.core.playStop(this.play.session);
+    this.play = null;
+  }
+
+  /** Sends events to the running design. */
+  sendPlay(events: PlayEvent[]) {
+    if (!this.play || !events.length) return;
+    try {
+      const frame = this.core.playSend(this.play.session, events);
+      this.play = { session: frame.session, frame };
+      if (frame.quit) {
+        this.stopPlay();
+        this.say('The program quit: Play stopped');
+      }
+    } catch (e) {
+      this.stopPlay();
+      this.say('Play stopped: ' + (e as Error).message, 'error');
+    }
+  }
+
+  /** Sends the spinner ticks that are due. */
+  private tick() {
+    if (!this.play) return;
+    const now = performance.now() - this.playStarted;
+    const events: PlayEvent[] = [];
+    for (const sp of this.play.frame.spinners ?? []) {
+      const key = sp.screen + ' ' + sp.path;
+      const due = Math.floor(now / Math.max(16, sp.interval));
+      if (due > (this.ticked[key] ?? 0)) {
+        this.ticked[key] = due;
+        events.push({ type: 'tick', screen: sp.screen, path: sp.path });
+      }
+    }
+    this.sendPlay(events);
+  }
 
   kind(name: string): Kind | undefined {
     return this.core.kind(name);
@@ -216,6 +304,8 @@ export class Editor {
   edit(fn: (doc: EaselDocument) => void, coalesce?: string, what = 'That change'): boolean {
     const before = this.snapshot();
     fn(this.doc);
+    // Deleting a screen or an overlay takes the bindings that show it along.
+    const dropped = D.dropDanglingBindings(this.doc);
     // Nothing the core rejects enters the history or the browser storage:
     // a document that does not validate could not be opened again.
     try {
@@ -234,6 +324,7 @@ export class Editor {
     this.lastTime = now;
     this.future = [];
     this.afterChange();
+    if (dropped) this.say(`Removed ${dropped} key binding${dropped > 1 ? 's' : ''} that showed what was deleted`);
     return true;
   }
 
@@ -256,6 +347,8 @@ export class Editor {
   }
 
   private afterChange() {
+    // Play runs the design as it was: a change ends it.
+    if (this.play) this.stopPlay();
     this.canUndo = this.past.length > 0;
     this.canRedo = this.future.length > 0;
     this.persist();
@@ -303,6 +396,8 @@ export class Editor {
   }
 
   show(target: Target) {
+    // Play runs one screen: moving to another one ends it.
+    if (this.play) this.stopPlay();
     this.target = target;
     this.selection = null;
     this.persist();
@@ -400,18 +495,10 @@ export class Editor {
       if (item.type === 'new') {
         const kind = this.kind(item.kind)!;
         const parent = D.findNode(doc, at.parentId)?.node;
-        const extra: Record<string, PropValue> = {};
-        // In a column, text-like blocks take the full width by default so
-        // that backgrounds line up; spacers and dividers already fill.
-        if (parent?.props?.direction !== 'row' && ['text', 'list', 'table', 'tree'].includes(kind.name)) {
-          extra.width = { mode: 'fill' };
-        }
-        if (kind.name === 'divider' && parent?.props?.direction === 'row') {
-          extra.orientation = 'vertical';
-          extra.width = { mode: 'hug' };
-          extra.height = { mode: 'fill' };
-        }
-        node = D.createNode(doc, kind, extra);
+        // Each kind says what it starts with in a row or a column: text takes
+        // the full width of a column, a divider stands up in a row.
+        const dir = parent?.props?.direction === 'row' ? 'row' : 'column';
+        node = D.createNode(doc, kind, D.clone(kind.createIn?.[dir] ?? {}));
       } else {
         node = { id: D.newId(doc), kind: 'instance', props: { component: item.component } };
       }
@@ -664,6 +751,84 @@ export class Editor {
     this.select(id);
   }
 
+  // ----- key bindings and focus -----
+
+  /** The bindings of the app ('app') or of a screen. */
+  bindingsOf(doc: EaselDocument, scope: string): Binding[] | undefined {
+    if (scope === 'app') return doc.keys;
+    return doc.screens.find((s) => s.id === scope)?.keys;
+  }
+
+  addBinding(scope: string) {
+    this.edit((doc) => {
+      const all = [...(doc.keys ?? []), ...doc.screens.flatMap((s) => s.keys ?? [])];
+      const b = D.newBinding(doc, D.uniqueName(all.map((x) => x.name ?? ''), 'Key'), [], 'none');
+      // A binding needs a key: the first free one of ctrl+a…z.
+      const used = all.flatMap((x) => x.keys);
+      const free = 'abdefghijklmnopqrstuvwxyz'.split('').map((c) => 'ctrl+' + c).find((k) => !used.includes(k));
+      b.keys = [free ?? 'f1'];
+      if (scope === 'app') {
+        if (!doc.keys) doc.keys = [];
+        doc.keys.push(b);
+      } else {
+        const s = doc.screens.find((x) => x.id === scope);
+        if (!s) return;
+        if (!s.keys) s.keys = [];
+        s.keys.push(b);
+      }
+    }, undefined, 'The new binding');
+  }
+
+  updateBinding(scope: string, id: string, patch: Partial<Binding>, coalesce = true) {
+    this.edit(
+      (doc) => {
+        const b = this.bindingsOf(doc, scope)?.find((x) => x.id === id);
+        if (!b) return;
+        Object.assign(b, patch);
+        if (patch.action && patch.action !== 'screen' && patch.action !== 'overlay') delete b.target;
+        if (b.help === '') delete b.help;
+      },
+      coalesce ? `binding:${id}:${Object.keys(patch).join()}` : undefined,
+      'That key binding',
+    );
+  }
+
+  /** Sets the action of a binding, with a target it can take. */
+  setBindingAction(scope: string, id: string, action: Action) {
+    let target: string | undefined;
+    if (action === 'screen') target = this.doc.screens.find((s) => s.id !== scope)?.id ?? this.doc.screens[0].id;
+    if (action === 'overlay') target = this.doc.screens.find((s) => s.id === scope)?.overlays?.[0]?.id;
+    if (action === 'overlay' && !target) return this.say('The screen has no overlay to show', 'error');
+    this.updateBinding(scope, id, target ? { action, target } : { action }, false);
+  }
+
+  removeBinding(scope: string, id: string) {
+    this.edit((doc) => {
+      const list = this.bindingsOf(doc, scope);
+      const i = list?.findIndex((b) => b.id === id) ?? -1;
+      if (list && i >= 0) list.splice(i, 1);
+      if (scope === 'app' && doc.keys?.length === 0) delete doc.keys;
+      const s = doc.screens.find((x) => x.id === scope);
+      if (s && s.keys?.length === 0) delete s.keys;
+    });
+  }
+
+  /** Moves a widget one place up or down the focus order of the screen on the canvas. */
+  moveFocus(path: string, delta: -1 | 1) {
+    const t = this.target;
+    const r = this.result;
+    if (t.type !== 'screen' || !('ok' in r)) return;
+    const order = (r.ok.focus ?? []).map((f) => f.path);
+    const i = order.indexOf(path);
+    const j = i + delta;
+    if (i < 0 || j < 0 || j >= order.length) return;
+    [order[i], order[j]] = [order[j], order[i]];
+    this.edit((doc) => {
+      const s = doc.screens.find((x) => x.id === t.id);
+      if (s) s.focus = order;
+    });
+  }
+
   setDocName(name: string) {
     this.edit((doc) => {
       doc.name = name;
@@ -700,8 +865,7 @@ export class Editor {
   open(text: string, fileName = 'the file') {
     let doc: EaselDocument;
     try {
-      doc = documentOf(JSON.parse(text));
-      this.core.validate(doc);
+      doc = this.core.migrate(documentOf(JSON.parse(text)));
     } catch (e) {
       return this.say(`Cannot open ${fileName}: ${(e as Error).message}`, 'error');
     }

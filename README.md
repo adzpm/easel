@@ -2,16 +2,18 @@
 
 Visual editor for terminal UIs: design screens in the browser, export Go code for [Bubble Tea](https://github.com/charmbracelet/bubbletea), [Lip Gloss](https://github.com/charmbracelet/lipgloss), Bubbles, Huh, Glamour and Harmonica.
 
-![The easel editor: layers and palette on the left, the terminal canvas in the middle, properties on the right](docs/screenshot.png)
+![The easel editor: palette, components and layers on the left, the terminal canvas in the middle, the screen's keys and focus order on the right](docs/screenshot.png)
 
-You build a screen as a tree of blocks (rows and columns that stack their children, text, lists, tables, trees, dividers, spacers), size each block to hug its content, a fixed number of cells, or fill the space left, and see it on a canvas drawn by the real charm libraries. **Export Go** gives you a project with one file per screen that `go run .` starts as is.
+You build a screen as a tree of blocks (rows and columns that stack their children, text, lists, tables, trees, dividers, spacers) and Bubbles widgets (text inputs, text areas, spinners, progress bars, viewports, help), size each block to hug its content, a fixed number of cells, or fill the space left, and see it on a canvas drawn by the real charm libraries. Give the app and each screen key bindings (go to a screen, back, quit, move the focus, show an overlay, or your own code), order the focus, and press **Play** to run it on the canvas: type into the inputs, press the keys, watch the spinners. **Export Go** gives you a Bubble Tea project that `go run .` starts as is.
 
 Open it at **https://adzpm.github.io/easel/**. There is no server: projects stay in your browser and save to a `.easel.json` file.
 
 ## How it works
 
 - **The core is Go compiled to WebAssembly** (`core/`, `cmd/wasm/`). It lays the screen out with Lip Gloss, renders it to an ANSI string, decodes that with Ultraviolet (the cell library Bubble Tea draws with) and hands the browser the grid of styled cells plus the box of every block. The canvas only paints those cells and draws selection and drop targets on the boxes, so what you see is what a terminal prints.
-- **The code generator lives in the same core.** The renderer and the generator share the layout plan and the Lip Gloss style chains, and a test holds them together (see below).
+- **Widgets are the real Bubbles models.** The core runs a design the way the exported program does (`core/state.go`): the same constructors, the same message routing, the same focus changes, on the same `textinput.Model`, `spinner.Model`… The canvas shows the initial state; **Play** sends your keys, pastes and spinner ticks to it.
+- **The code generator lives in the same core.** The renderer and the generator share the layout plan, the Lip Gloss style chains and the widget setup (each setting is one value that the runtime applies and the generator prints), and a test holds them together (see below).
+- **The WebAssembly build** replaces `github.com/atotto/clipboard`, which Bubbles' text input and text area import and which has no js build, by the stub in `wasm/clipboard` (`web/scripts/wasm-modfile.mjs` writes a copy of `go.mod` with the `replace`). Tests and exported projects use the real module.
 - **The editor** (`web/`) is TypeScript and Svelte 5, built with Vite. Its only runtime dependency is Svelte. The canvas uses the bundled JetBrains Mono font (SIL Open Font License, `web/src/fonts/OFL.txt`) and draws box-drawing and block characters as shapes, so borders join at every zoom level.
 
 ### The layout model
@@ -23,26 +25,67 @@ A screen is what Lip Gloss can express:
 | Container (row or column, gap, alignment) | `lipgloss.JoinHorizontal` / `JoinVertical` inside a `Style` |
 | Padding, margin, border, colors, bold, italic… | `lipgloss.Style` |
 | Width / height: hug, fixed, fill | `Style.Width` / `Height`, computed from `tea.WindowSizeMsg` for fill |
-| Overlay | `lipgloss.NewLayer` / `NewCompositor`, placed by anchor and offset |
-| Your components | a Go function each (`renderCard`), in `components.go` |
+| Overlay | `lipgloss.NewLayer` / `NewCompositor`, placed by anchor and offset; shown or hidden by a key |
+| Text input, text area, spinner, progress, viewport, help | `bubbles/textinput`, `textarea`, `spinner`, `progress`, `viewport`, `help`: a field of the screen model |
+| Key binding | a `key.Binding` field of a key map (`bubbles/key`) |
+| Your components | a Go function each (`renderCard`), or a model type (`cardModel`) when it holds widgets |
 
 Fill blocks share the space their container leaves after the other blocks, so a screen adapts to the terminal: switch the preview between 80×24, 100×30, 120×40 or any size to see it.
 
+### Interactions
+
+Interactions live in the properties panel, with nothing selected:
+
+- **Keys.** The app has keys that work on every screen (a new project quits on q and ctrl+c), and each screen has its own. A binding has a name, keys (click *+ key* and press it), an action and a help text. The actions: show a screen, back, quit, focus next, focus previous, show or hide an overlay of the screen, or *your code*, which gives you a method to fill in. A key can only do one thing on a screen.
+- **Focus.** Text inputs, text areas and viewports take the keyboard in the screen's focus order, which you reorder there; a widget's *Takes focus* switch takes it out. The first one has the keyboard at start. While a widget that takes text has it, typed characters go to it rather than to the bindings, so *q* types a q in a field and quits elsewhere. Inputs can have a different border color while they have the keyboard.
+- **Play** (▶ above the canvas, or ⌘.) runs the screen in the core: keys go to the focused widget, bindings fire, spinners turn, screens switch and overlays open. Stop returns to the design, which Play never changes.
+
 ### The export
 
-For a design with screens *Inbox* and *Settings* you get:
+For a design with screens *Login* and *Home* you get:
 
 ```
 my-app/
   README.md
-  go.mod, go.sum   charm.land/bubbletea/v2 and charm.land/lipgloss/v2, pinned
-  main.go            picks a screen with -screen, quits on q or ctrl+c
-  inbox_screen.go    type inboxModel: Init, Update (keeps the window size), View
-  settings_screen.go
-  components.go      your reusable components (renderCard, …), if any
+  go.mod, go.sum     charm.land/bubbletea/v2, bubbles/v2 and lipgloss/v2, pinned
+  main.go            the app: app-wide keys, the screen shown, the moves between screens
+  login_screen.go    loginKeys, type loginModel: widgets as fields, Update, View
+  home_screen.go
+  components.go      your components (renderCard, or cardModel when it holds widgets), if any
 ```
 
-Each screen file declares its styles as package variables and has one view method per container, written the way you would by hand. Block names become Go names (a block called "Body" gives `bodyView`); easel keeps them from clashing with each other, with Go keywords and with the generated package-level names:
+`main.go` holds the `app` model. It passes key presses to the screen shown after the app-wide bindings (`appKeys`) and the screen's bindings that lead to another screen, and every other message to every screen, so hidden screens keep their size and their spinners keep turning. Each screen is a model with its widgets as named fields, so your code can read and set them (`m.username.Value()`):
+
+```go
+// loginModel is the screen "Login". Its widgets are fields: read and set them
+// from your own code.
+type loginModel struct {
+	width  int
+	height int
+	// focus is the place in the focus order of the widget that has the
+	// keyboard: 0 username, 1 password.
+	focus int
+
+	username textinput.Model
+	password textinput.Model
+	busy     spinner.Model
+	help     help.Model
+}
+```
+
+**Your own code** goes in the handler methods easel writes for bindings whose action is *your code*, one per binding, named after it:
+
+```go
+// checkName runs when the key binding "Check name" (ctrl+k) is pressed on this screen.
+// It does nothing yet: this is the place for your code.
+func (m loginModel) checkName() (loginModel, tea.Cmd) {
+	return m, nil
+}
+```
+
+Navigation is in `app.keyPress` in `main.go`, where a binding that shows a screen reads `return a.show(homeScreen), nil`.
+
+Each screen file declares its styles as package variables and has one view method per container, written the way you would by hand. Block names become Go names (a block called "Body" gives `bodyView`); easel keeps them from clashing with each other, with Go keywords, with the generated package-level names and with the fields and methods of the models:
 
 ```go
 func (m inboxModel) bodyView(width, height int) string {
@@ -56,11 +99,11 @@ func (m inboxModel) bodyView(width, height int) string {
 }
 ```
 
-The code has no easel dependency; it is gofmt-clean and passes `go vet`.
+Screens whose layout gives widgets their size (a text input that fills its row, a viewport) end `Update` with a layout pass, so the widgets know their size before the next key. The code has no easel dependency; it is gofmt-clean and passes `go vet`.
 
 ### The invariant
 
-`core/invariant_test.go` is the test that matters most. For every sample document in `core/testdata/samples` and a random document of 60 screens that uses every component and property, it generates the Go project, checks `gofmt`, runs `go vet` and `go build`, and runs a test inside the project that sends `tea.WindowSizeMsg` to each screen at seven terminal sizes (from 1×1 to 203×61) and compares `View()` byte for byte with what the core rendered for the canvas.
+`core/invariant_test.go` is the test that matters most. For every sample document in `core/testdata/samples`, the adversarial documents and two random documents of 60 and 40 screens that use every kind, property, binding action and focus order at random, it generates the Go project, checks `gofmt`, runs `go vet` and `go build` with `-mod=readonly`, and runs a test inside the project that replays sessions: each screen through seven terminal sizes (from 1×1 to 203×61), then scripted and random sequences of window sizes, key presses (typed text, editing keys, every binding), pastes and spinner ticks. After every message, the program's `View()` must equal, byte for byte, what the core rendered for the same state. Time never enters: spinners move only on tick messages the test sends, so every frame is deterministic.
 
 ## Run it locally
 
@@ -93,14 +136,18 @@ go run ./cmd/easel export -o /tmp/mail core/testdata/samples/mail.json
 
 ## The document
 
-A design is JSON with a `format` and `version`, its screens and your components; [`schema/document.schema.json`](schema/document.schema.json) describes it. Every block kind, with its properties, defaults, rendering and code generation, is one entry of the registry in `core/` (`kinds.go`, `kinds_data.go`); the editor builds its palette and properties panel from it.
+A design is JSON with a `format` and `version` (now 2), its screens with their key bindings and focus order, the app's key bindings and your components; [`schema/document.schema.json`](schema/document.schema.json) describes it. Version 1 documents (stage 1) open as they are: the core migrates them and adds the q / ctrl+c quit binding their exports had. The editor keeps the stored version 1 text in this browser before it saves the migrated project.
+
+Every block kind, with its properties, defaults, rendering, code generation and, for widgets, its state, is one entry of the registry in `core/` (`kinds.go`, `kinds_data.go`, `kinds_bubbles.go`); the editor builds its palette and properties panel from it.
 
 ## Roadmap
 
-1. **Foundation** (this release): the Go core in WebAssembly, the canvas, Lip Gloss layout (containers, text, spacer, divider, list, tree, table, overlays), your own components, Go export.
-2. **Bubbles and Bubble Tea**: every Bubbles component (list, table, text input, viewport, spinner, progress…), screen states, keys and navigation between screens.
+1. **Foundation** (done): the Go core in WebAssembly, the canvas, Lip Gloss layout (containers, text, spacer, divider, list, tree, table, overlays), your own components, Go export.
+2. **Bubbles and Bubble Tea**
+   - **2a** (this release): stateful widgets (text input, text area, spinner, progress, viewport, help), key bindings, focus, navigation between screens, Play mode, and the behavioural invariant.
+   - **2b**: the rest of Bubbles (list, table, paginator, timer, stopwatch, file picker), backgrounds without holes in joins and gaps, and editor speed on large documents.
 3. **Huh and Glamour**: forms, and Markdown blocks rendered by a second, lazily loaded wasm binary.
-4. **Harmonica**: spring animations with a live preview.
+4. **Harmonica**: spring animations with a live preview (the progress bar's animation among them).
 
 ## License
 

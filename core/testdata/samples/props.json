@@ -1,0 +1,1301 @@
+{
+  "format": "easel",
+  "version": 2,
+  "name": "Every prop",
+  "screens": [
+    {
+      "id": "s_container",
+      "name": "Container props",
+      "root": {
+        "id": "n_container_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_container_plain",
+            "kind": "container"
+          },
+          {
+            "id": "n_container_set",
+            "kind": "container",
+            "name": "Container set",
+            "props": {
+              "align": "center",
+              "background": "#e0af68",
+              "border": "normal",
+              "borderBackground": "#e0af68",
+              "borderColor": "#e0af68",
+              "borderSides": [
+                true,
+                false,
+                true,
+                true
+              ],
+              "direction": "row",
+              "foreground": "#e0af68",
+              "gap": 3,
+              "height": {
+                "mode": "fixed",
+                "value": 5
+              },
+              "margin": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "padding": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "valign": "middle",
+              "width": {
+                "mode": "fixed",
+                "value": 26
+              }
+            },
+            "children": [
+              {
+                "id": "n_container_child",
+                "kind": "text",
+                "props": {
+                  "text": "child of the Container"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_container_over",
+          "kind": "container",
+          "name": "Container overlay",
+          "props": {
+            "anchor": "topLeft",
+            "hidden": true,
+            "offsetX": 3,
+            "offsetY": 3
+          },
+          "children": [
+            {
+              "id": "n_container_ochild",
+              "kind": "text",
+              "props": {
+                "text": "overlay child"
+              }
+            }
+          ]
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_container_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_container_over"
+        }
+      ]
+    },
+    {
+      "id": "s_text",
+      "name": "Text props",
+      "root": {
+        "id": "n_text_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_text_plain",
+            "kind": "text"
+          },
+          {
+            "id": "n_text_set",
+            "kind": "text",
+            "name": "Text set",
+            "props": {
+              "align": "center",
+              "background": "#e0af68",
+              "blink": true,
+              "bold": true,
+              "border": "normal",
+              "borderBackground": "#e0af68",
+              "borderColor": "#e0af68",
+              "borderSides": [
+                true,
+                false,
+                true,
+                true
+              ],
+              "faint": true,
+              "foreground": "#e0af68",
+              "height": {
+                "mode": "fixed",
+                "value": 5
+              },
+              "italic": true,
+              "margin": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "padding": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "reverse": true,
+              "strikethrough": true,
+              "text": "Line one\nline two",
+              "underline": true,
+              "valign": "middle",
+              "width": {
+                "mode": "fixed",
+                "value": 26
+              }
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_text_over",
+          "kind": "text",
+          "name": "Text overlay",
+          "props": {
+            "anchor": "topLeft",
+            "hidden": true,
+            "offsetX": 3,
+            "offsetY": 3
+          }
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_text_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_text_over"
+        }
+      ]
+    },
+    {
+      "id": "s_spacer",
+      "name": "Spacer props",
+      "root": {
+        "id": "n_spacer_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_spacer_plain",
+            "kind": "spacer"
+          },
+          {
+            "id": "n_spacer_set",
+            "kind": "spacer",
+            "name": "Spacer set",
+            "props": {
+              "background": "#e0af68",
+              "height": {
+                "mode": "fixed",
+                "value": 5
+              },
+              "width": {
+                "mode": "fixed",
+                "value": 26
+              }
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_spacer_over",
+          "kind": "spacer",
+          "name": "Spacer overlay",
+          "props": {
+            "anchor": "topLeft",
+            "hidden": true,
+            "offsetX": 3,
+            "offsetY": 3
+          }
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_spacer_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_spacer_over"
+        }
+      ]
+    },
+    {
+      "id": "s_divider",
+      "name": "Divider props",
+      "root": {
+        "id": "n_divider_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_divider_plain",
+            "kind": "divider"
+          },
+          {
+            "id": "n_divider_set",
+            "kind": "divider",
+            "name": "Divider set",
+            "props": {
+              "background": "#e0af68",
+              "foreground": "#e0af68",
+              "height": {
+                "mode": "fixed",
+                "value": 5
+              },
+              "line": "thick",
+              "margin": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "orientation": "vertical",
+              "width": {
+                "mode": "fixed",
+                "value": 26
+              }
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_divider_over",
+          "kind": "divider",
+          "name": "Divider overlay",
+          "props": {
+            "anchor": "topLeft",
+            "hidden": true,
+            "offsetX": 3,
+            "offsetY": 3
+          }
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_divider_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_divider_over"
+        }
+      ]
+    },
+    {
+      "id": "s_list",
+      "name": "List props",
+      "root": {
+        "id": "n_list_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_list_plain",
+            "kind": "list"
+          },
+          {
+            "id": "n_list_set",
+            "kind": "list",
+            "name": "List set",
+            "props": {
+              "align": "center",
+              "background": "#e0af68",
+              "blink": true,
+              "bold": true,
+              "border": "normal",
+              "borderBackground": "#e0af68",
+              "borderColor": "#e0af68",
+              "borderSides": [
+                true,
+                false,
+                true,
+                true
+              ],
+              "enumerator": "dash",
+              "enumeratorColor": "#e0af68",
+              "faint": true,
+              "foreground": "#e0af68",
+              "height": {
+                "mode": "fixed",
+                "value": 5
+              },
+              "italic": true,
+              "items": "One\n  Nested\nTwo",
+              "margin": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "padding": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "reverse": true,
+              "strikethrough": true,
+              "underline": true,
+              "valign": "middle",
+              "width": {
+                "mode": "fixed",
+                "value": 26
+              }
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_list_over",
+          "kind": "list",
+          "name": "List overlay",
+          "props": {
+            "anchor": "topLeft",
+            "hidden": true,
+            "offsetX": 3,
+            "offsetY": 3
+          }
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_list_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_list_over"
+        }
+      ]
+    },
+    {
+      "id": "s_tree",
+      "name": "Tree props",
+      "root": {
+        "id": "n_tree_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_tree_plain",
+            "kind": "tree"
+          },
+          {
+            "id": "n_tree_set",
+            "kind": "tree",
+            "name": "Tree set",
+            "props": {
+              "align": "center",
+              "background": "#e0af68",
+              "blink": true,
+              "bold": true,
+              "border": "normal",
+              "borderBackground": "#e0af68",
+              "borderColor": "#e0af68",
+              "borderSides": [
+                true,
+                false,
+                true,
+                true
+              ],
+              "enumerator": "rounded",
+              "enumeratorColor": "#e0af68",
+              "faint": true,
+              "foreground": "#e0af68",
+              "height": {
+                "mode": "fixed",
+                "value": 5
+              },
+              "italic": true,
+              "items": "One\n  Nested\nTwo",
+              "margin": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "padding": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "reverse": true,
+              "root": "Sample root",
+              "strikethrough": true,
+              "underline": true,
+              "valign": "middle",
+              "width": {
+                "mode": "fixed",
+                "value": 26
+              }
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_tree_over",
+          "kind": "tree",
+          "name": "Tree overlay",
+          "props": {
+            "anchor": "topLeft",
+            "hidden": true,
+            "offsetX": 3,
+            "offsetY": 3
+          }
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_tree_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_tree_over"
+        }
+      ]
+    },
+    {
+      "id": "s_table",
+      "name": "Table props",
+      "root": {
+        "id": "n_table_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_table_plain",
+            "kind": "table"
+          },
+          {
+            "id": "n_table_set",
+            "kind": "table",
+            "name": "Table set",
+            "props": {
+              "align": "center",
+              "background": "#e0af68",
+              "blink": true,
+              "bold": true,
+              "cellPadding": 4,
+              "columnLines": false,
+              "faint": true,
+              "foreground": "#e0af68",
+              "headerBold": false,
+              "headerColor": "#e0af68",
+              "height": {
+                "mode": "fixed",
+                "value": 5
+              },
+              "italic": true,
+              "lineColor": "#e0af68",
+              "margin": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "padding": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "reverse": true,
+              "rowLines": true,
+              "rows": "Key | Value\nA | 1\nB | 2",
+              "strikethrough": true,
+              "tableBorder": "normal",
+              "underline": true,
+              "valign": "middle",
+              "width": {
+                "mode": "fixed",
+                "value": 26
+              }
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_table_over",
+          "kind": "table",
+          "name": "Table overlay",
+          "props": {
+            "anchor": "topLeft",
+            "hidden": true,
+            "offsetX": 3,
+            "offsetY": 3
+          }
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_table_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_table_over"
+        }
+      ]
+    },
+    {
+      "id": "s_textinput",
+      "name": "Text input props",
+      "root": {
+        "id": "n_textinput_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_textinput_plain",
+            "kind": "textinput"
+          },
+          {
+            "id": "n_textinput_set",
+            "kind": "textinput",
+            "name": "Text input set",
+            "props": {
+              "background": "#e0af68",
+              "border": "normal",
+              "borderBackground": "#e0af68",
+              "borderColor": "#e0af68",
+              "borderSides": [
+                true,
+                false,
+                true,
+                true
+              ],
+              "charLimit": 3,
+              "cursorBlink": false,
+              "cursorColor": "#e0af68",
+              "echo": "password",
+              "focusBorderColor": "#e0af68",
+              "focusable": false,
+              "foreground": "#e0af68",
+              "margin": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "padding": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "placeholder": "Sample placeholder",
+              "placeholderColor": "#e0af68",
+              "prompt": "› ",
+              "promptColor": "#e0af68",
+              "suggestions": [
+                {
+                  "text": "first"
+                },
+                {
+                  "text": "second"
+                }
+              ],
+              "textColor": "#e0af68",
+              "value": "Sample value",
+              "width": {
+                "mode": "fixed",
+                "value": 26
+              }
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_textinput_over",
+          "kind": "textinput",
+          "name": "Text input overlay",
+          "props": {
+            "anchor": "topLeft",
+            "hidden": true,
+            "offsetX": 3,
+            "offsetY": 3
+          }
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_textinput_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_textinput_over"
+        }
+      ]
+    },
+    {
+      "id": "s_textarea",
+      "name": "Text area props",
+      "root": {
+        "id": "n_textarea_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_textarea_plain",
+            "kind": "textarea"
+          },
+          {
+            "id": "n_textarea_set",
+            "kind": "textarea",
+            "name": "Text area set",
+            "props": {
+              "background": "#e0af68",
+              "border": "normal",
+              "borderBackground": "#e0af68",
+              "borderColor": "#e0af68",
+              "borderSides": [
+                true,
+                false,
+                true,
+                true
+              ],
+              "charLimit": 3,
+              "cursorBlink": false,
+              "cursorColor": "#e0af68",
+              "focusBorderColor": "#e0af68",
+              "focusable": false,
+              "foreground": "#e0af68",
+              "height": {
+                "mode": "fill"
+              },
+              "lineNumberColor": "#e0af68",
+              "lineNumbers": false,
+              "margin": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "padding": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "placeholder": "Sample placeholder",
+              "placeholderColor": "#e0af68",
+              "prompt": "› ",
+              "promptColor": "#e0af68",
+              "textColor": "#e0af68",
+              "value": "Line one\nline two",
+              "width": {
+                "mode": "fixed",
+                "value": 26
+              }
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_textarea_over",
+          "kind": "textarea",
+          "name": "Text area overlay",
+          "props": {
+            "anchor": "topLeft",
+            "hidden": true,
+            "offsetX": 3,
+            "offsetY": 3
+          }
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_textarea_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_textarea_over"
+        }
+      ]
+    },
+    {
+      "id": "s_spinner",
+      "name": "Spinner props",
+      "root": {
+        "id": "n_spinner_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_spinner_plain",
+            "kind": "spinner"
+          },
+          {
+            "id": "n_spinner_set",
+            "kind": "spinner",
+            "name": "Spinner set",
+            "props": {
+              "align": "center",
+              "background": "#e0af68",
+              "blink": true,
+              "bold": true,
+              "border": "normal",
+              "borderBackground": "#e0af68",
+              "borderColor": "#e0af68",
+              "borderSides": [
+                true,
+                false,
+                true,
+                true
+              ],
+              "faint": true,
+              "foreground": "#e0af68",
+              "height": {
+                "mode": "fixed",
+                "value": 5
+              },
+              "italic": true,
+              "margin": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "padding": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "reverse": true,
+              "spinner": "line",
+              "strikethrough": true,
+              "underline": true,
+              "valign": "middle",
+              "width": {
+                "mode": "fixed",
+                "value": 26
+              }
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_spinner_over",
+          "kind": "spinner",
+          "name": "Spinner overlay",
+          "props": {
+            "anchor": "topLeft",
+            "hidden": true,
+            "offsetX": 3,
+            "offsetY": 3
+          }
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_spinner_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_spinner_over"
+        }
+      ]
+    },
+    {
+      "id": "s_progress",
+      "name": "Progress props",
+      "root": {
+        "id": "n_progress_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_progress_plain",
+            "kind": "progress"
+          },
+          {
+            "id": "n_progress_set",
+            "kind": "progress",
+            "name": "Progress set",
+            "props": {
+              "background": "#e0af68",
+              "barColor": "#e0af68",
+              "barColor2": "#e0af68",
+              "border": "normal",
+              "borderBackground": "#e0af68",
+              "borderColor": "#e0af68",
+              "borderSides": [
+                true,
+                false,
+                true,
+                true
+              ],
+              "emptyColor": "#e0af68",
+              "fill": "half",
+              "foreground": "#e0af68",
+              "margin": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "padding": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "percent": 43,
+              "showPercent": false,
+              "width": {
+                "mode": "fixed",
+                "value": 26
+              }
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_progress_over",
+          "kind": "progress",
+          "name": "Progress overlay",
+          "props": {
+            "anchor": "topLeft",
+            "hidden": true,
+            "offsetX": 3,
+            "offsetY": 3
+          }
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_progress_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_progress_over"
+        }
+      ]
+    },
+    {
+      "id": "s_viewport",
+      "name": "Viewport props",
+      "root": {
+        "id": "n_viewport_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_viewport_plain",
+            "kind": "viewport"
+          },
+          {
+            "id": "n_viewport_set",
+            "kind": "viewport",
+            "name": "Viewport set",
+            "props": {
+              "align": "center",
+              "background": "#e0af68",
+              "border": "normal",
+              "borderBackground": "#e0af68",
+              "borderColor": "#e0af68",
+              "borderSides": [
+                true,
+                false,
+                true,
+                true
+              ],
+              "focusable": false,
+              "foreground": "#e0af68",
+              "gap": 3,
+              "height": {
+                "mode": "fixed",
+                "value": 5
+              },
+              "margin": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "padding": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "width": {
+                "mode": "fixed",
+                "value": 26
+              }
+            },
+            "children": [
+              {
+                "id": "n_viewport_child",
+                "kind": "text",
+                "props": {
+                  "text": "child of the Viewport"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_viewport_over",
+          "kind": "viewport",
+          "name": "Viewport overlay",
+          "props": {
+            "anchor": "topLeft",
+            "hidden": true,
+            "offsetX": 3,
+            "offsetY": 3
+          },
+          "children": [
+            {
+              "id": "n_viewport_ochild",
+              "kind": "text",
+              "props": {
+                "text": "overlay child"
+              }
+            }
+          ]
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_viewport_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_viewport_over"
+        }
+      ]
+    },
+    {
+      "id": "s_help",
+      "name": "Help props",
+      "root": {
+        "id": "n_help_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_help_plain",
+            "kind": "help"
+          },
+          {
+            "id": "n_help_set",
+            "kind": "help",
+            "name": "Help set",
+            "props": {
+              "background": "#e0af68",
+              "border": "normal",
+              "borderBackground": "#e0af68",
+              "borderColor": "#e0af68",
+              "borderSides": [
+                true,
+                false,
+                true,
+                true
+              ],
+              "descColor": "#e0af68",
+              "foreground": "#e0af68",
+              "full": true,
+              "keyColor": "#e0af68",
+              "margin": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "padding": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "separator": " · ",
+              "separatorColor": "#e0af68",
+              "width": {
+                "mode": "fixed",
+                "value": 26
+              }
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_help_over",
+          "kind": "help",
+          "name": "Help overlay",
+          "props": {
+            "anchor": "topLeft",
+            "hidden": true,
+            "offsetX": 3,
+            "offsetY": 3
+          }
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_help_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_help_over"
+        }
+      ]
+    },
+    {
+      "id": "s_instance",
+      "name": "Instance props",
+      "root": {
+        "id": "n_instance_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_instance_plain",
+            "kind": "instance",
+            "props": {
+              "component": "c_part"
+            }
+          },
+          {
+            "id": "n_instance_set",
+            "kind": "instance",
+            "name": "Instance set",
+            "props": {
+              "component": "c_part"
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_instance_over",
+          "kind": "instance",
+          "name": "Instance overlay",
+          "props": {
+            "anchor": "topLeft",
+            "component": "c_part",
+            "hidden": true,
+            "offsetX": 3,
+            "offsetY": 3
+          }
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_instance_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_instance_over"
+        }
+      ]
+    }
+  ],
+  "components": [
+    {
+      "id": "c_part",
+      "name": "Part",
+      "root": {
+        "id": "n_part",
+        "kind": "text",
+        "props": {
+          "text": "part"
+        }
+      }
+    }
+  ],
+  "keys": [
+    {
+      "id": "k_quit",
+      "name": "Quit",
+      "keys": [
+        "ctrl+c"
+      ],
+      "help": "quit",
+      "action": "quit"
+    }
+  ]
+}

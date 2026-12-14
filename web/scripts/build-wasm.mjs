@@ -6,6 +6,7 @@ import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync 
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import { writeWasmModfile } from './wasm-modfile.mjs';
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const root = resolve(web, '..');
@@ -24,7 +25,7 @@ try {
 const raw = join(tmp, 'easel.wasm');
 execFileSync(
   'go',
-  ['build', '-trimpath', `-ldflags=-s -w -X main.version=${version}`, '-o', raw, './cmd/wasm'],
+  ['build', '-modfile=' + writeWasmModfile(), '-trimpath', `-ldflags=-s -w -X main.version=${version}`, '-o', raw, './cmd/wasm'],
   { cwd: root, stdio: 'inherit', env: { ...process.env, GOOS: 'js', GOARCH: 'wasm' } },
 );
 const bytes = readFileSync(raw);

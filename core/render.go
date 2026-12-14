@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
 	"github.com/adzpm/easel/core/doc"
@@ -20,6 +21,16 @@ type RenderRequest struct {
 	// External holds content rendered by another wasm binary for kinds whose
 	// Module is not the core, keyed by ExternalKey.
 	External map[string]string `json:"external,omitempty"`
+
+	// Show lists overlays to draw even though they start hidden: the editor
+	// shows the one being edited.
+	Show []string `json:"show,omitempty"`
+
+	// State is the running app to draw (Play mode). Nil draws the screen in
+	// its initial state: as the exported program draws it after the first
+	// tea.WindowSizeMsg of the given size. Stage 4 animations keep their
+	// frames in the same state.
+	State *App `json:"-"`
 }
 
 // Rect is a rectangle of cells.
@@ -46,6 +57,8 @@ type Box struct {
 	Dir string `json:"dir,omitempty"`
 	// Overlay is set on the root of a screen overlay.
 	Overlay bool `json:"overlay,omitempty"`
+	// Focus is set on the widget that has the keyboard.
+	Focus bool `json:"focus,omitempty"`
 }
 
 // Warning points at a node that renders in a way the user may not expect.
@@ -85,16 +98,52 @@ type RenderResult struct {
 	Boxes         []Box             `json:"boxes"`
 	Warnings      []Warning         `json:"warnings"`
 	Missing       []ExternalRequest `json:"missing,omitempty"`
+	// Focus lists the screen's focus order: the focus path and the label of
+	// each widget that takes the keyboard.
+	Focus []FocusEntry `json:"focus,omitempty"`
+}
+
+// FocusEntry is one place of a screen's focus order.
+type FocusEntry struct {
+	Path  string `json:"path"`
+	Label string `json:"label"`
 }
 
 // RenderContext is the state of one render.
 type RenderContext struct {
+	a        *analysis
 	reg      *Registry
 	doc      *doc.Document
 	external map[string]string
 	warnings []Warning
 	missing  []ExternalRequest
 	stack    []string // component IDs being rendered, against runaway recursion
+
+	model   *modelState     // the widgets of the screen or component drawn
+	keys    helpKeys        // what help widgets show here
+	appKeys helpKeys        // the app-wide bindings
+	show    map[string]bool // hidden overlays to draw anyway
+	focused live            // the widget that has the keyboard
+}
+
+func (a *analysis) context(external map[string]string) *RenderContext {
+	appKeys := withHelp(newBindings(a.doc.Keys))
+	return &RenderContext{a: a, reg: a.reg, doc: a.doc, external: external, appKeys: appKeys, keys: appKeys}
+}
+
+func (c *RenderContext) result(view string, boxes []Box, width, height int) *RenderResult {
+	w, h := lipgloss.Size(view)
+	return &RenderResult{
+		View:          view,
+		Width:         width,
+		Height:        height,
+		ContentWidth:  w,
+		ContentHeight: h,
+		Grid:          NewGrid(view, width, height),
+		Boxes:         boxes,
+		Warnings:      c.warnings,
+		Missing:       c.missing,
+	}
 }
 
 // MaxTerminal is the largest terminal size the core renders.
@@ -105,45 +154,90 @@ func Render(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResult, e
 	if req.Width < 1 || req.Height < 1 || req.Width > MaxTerminal || req.Height > MaxTerminal {
 		return nil, fmt.Errorf("terminal size %dx%d is out of range", req.Width, req.Height)
 	}
+	if req.State != nil {
+		return req.State.Render()
+	}
 	if err := reg.Validate(d); err != nil {
 		return nil, err
 	}
-	c := &RenderContext{reg: reg, doc: d, external: req.External}
+	a := analyze(reg, d)
+	c := a.context(req.External)
 	var view string
 	var boxes []Box
+	var focus []FocusEntry
 	switch {
 	case req.Screen != "":
 		s := d.Screen(req.Screen)
 		if s == nil {
 			return nil, fmt.Errorf("no screen %q", req.Screen)
 		}
-		view, boxes = c.screen(s, req.Width, req.Height)
+		// The screen as the program shows it after its first window size.
+		st := a.newScreen(s)
+		st.send(tea.WindowSizeMsg{Width: req.Width, Height: req.Height})
+		c.show = map[string]bool{}
+		for _, id := range req.Show {
+			c.show[id] = true
+		}
+		view, boxes = c.screen(st.copy())
+		for _, stop := range st.stops {
+			focus = append(focus, FocusEntry{Path: stop.path, Label: a.focusLabel(stop)})
+		}
 	case req.Component != "":
 		comp := d.Component(req.Component)
 		if comp == nil {
 			return nil, fmt.Errorf("no component %q", req.Component)
 		}
+		c.model = a.newModel(comp.Root)
 		r := c.node(comp.Root, req.Width, req.Height, true, true, inherit{}, 0, "")
 		view, boxes = r.s, r.boxes
 	default:
 		return nil, errors.New("render needs a screen or a component")
 	}
-	w, h := lipgloss.Size(view)
-	return &RenderResult{
-		View:          view,
-		Width:         req.Width,
-		Height:        req.Height,
-		ContentWidth:  w,
-		ContentHeight: h,
-		Grid:          NewGrid(view, req.Width, req.Height),
-		Boxes:         boxes,
-		Warnings:      c.warnings,
-		Missing:       c.missing,
-	}, nil
+	res := c.result(view, boxes, req.Width, req.Height)
+	res.Focus = focus
+	return res, nil
 }
 
-// screen renders a screen: its root, then its overlays as Lip Gloss layers.
-func (c *RenderContext) screen(s *doc.Screen, width, height int) (string, []Box) {
+// focusLabel names a focus stop in the editor: the instances that lead to
+// it, then the widget.
+func (a *analysis) focusLabel(st focusStop) string {
+	var parts []string
+	for _, in := range st.insts {
+		parts = append(parts, a.label(in))
+	}
+	return strings.Join(append(parts, a.label(st.node)), " › ")
+}
+
+// label is how the editor names a node.
+func (a *analysis) label(n *doc.Node) string {
+	if n.Name != "" {
+		return n.Name
+	}
+	k := a.reg.Kind(n.Kind)
+	if k.NameProp != "" {
+		p := props{node: n, kind: k}
+		if k.Prop(k.NameProp).Type == TypeComponent {
+			if comp := a.doc.Component(p.String(k.NameProp)); comp != nil {
+				return comp.Name
+			}
+		} else if line := strings.TrimSpace(strings.SplitN(p.String(k.NameProp), "\n", 2)[0]); line != "" {
+			return line
+		}
+	}
+	return k.LabelOf(n)
+}
+
+// screen renders a screen from its state: its root, then its overlays as
+// Lip Gloss layers, as the generated View does.
+func (c *RenderContext) screen(st *screenState) (string, []Box) {
+	s := st.screen
+	width, height := st.width, st.height
+	c.model = st.model
+	c.keys = withHelp(st.keys, newBindings(c.doc.Keys))
+	c.focused = nil
+	if len(st.stops) > 0 {
+		c.focused = st.model.widget(st.stops[st.focus])
+	}
 	root := c.node(s.Root, width, height, true, true, inherit{}, 0, "")
 	if len(s.Overlays) == 0 {
 		return root.s, root.boxes
@@ -151,6 +245,9 @@ func (c *RenderContext) screen(s *doc.Screen, width, height int) (string, []Box)
 	boxes := root.boxes
 	layers := []*lipgloss.Layer{lipgloss.NewLayer(root.s)}
 	for i, o := range s.Overlays {
+		if st.hidden[o.ID] && !c.show[o.ID] {
+			continue
+		}
 		r := c.node(o, width, height, true, true, inherit{}, 0, "")
 		k := c.reg.Kind(o.Kind)
 		p := props{node: o, kind: k}
@@ -261,16 +358,41 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 
 	var content string
 	var kids []Box
+	var lv live
+	if k.Widget != nil {
+		lv = c.model.widgets[n.ID]
+	}
+	l := &Leaf{Node: n, P: b.p, text: b.text, fg: b.fg, bg: b.bg, InnerW: innerW, InnerH: innerH, KnownW: knownW, KnownH: knownH, keys: keyScope{runtime: c.keys}}
+	wd := dim{ok: knownW, n: innerW}
+	hd := dim{ok: knownH, n: innerH}
 	switch {
 	case k.Container:
-		content, kids = c.layout(n, b, innerW, innerH, knownW, knownH, depth)
+		lay := k.Layout
+		if lay != nil && lay.Unbounded {
+			content, kids = c.layout(n, b, innerW, 0, knownW, false, depth, true)
+		} else {
+			content, kids = c.layout(n, b, innerW, innerH, knownW, knownH, depth, lay != nil && lay.Column)
+		}
+		if lay != nil {
+			var dx, dy int
+			content, dx, dy = lay.Render(l, lv, content, wd, hd)
+			cw, ch := lipgloss.Size(content)
+			kids = clipBoxes(kids, dx, dy, cw, ch)
+		}
+	case k.Widget != nil:
+		content = k.Widget.impl.render(l, lv, wd, hd)
 	case k.Content != nil:
-		content = k.Content(c, &Leaf{Node: n, P: b.p, text: b.text, fg: b.fg, bg: b.bg, InnerW: innerW, InnerH: innerH, KnownW: knownW, KnownH: knownH})
+		content = k.Content(c, l)
 	default:
 		content = c.externalContent(n, k, innerW, innerH)
 	}
 
-	st := b.style.Style()
+	spec := b.style
+	isFocused := lv != nil && lv == c.focused
+	if b.focusStyle != nil && lv != nil && lv.focused() {
+		spec = b.focusStyle
+	}
+	st := spec.Style()
 	fillW, fillH := b.width.Mode == Fill && hasW, b.height.Mode == Fill && hasH
 	if fillW {
 		st = st.Width(boxW)
@@ -279,7 +401,7 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 		st = st.Height(boxH)
 	}
 	out := content
-	if len(b.style) > 0 || fillW || fillH {
+	if len(spec) > 0 || fillW || fillH {
 		// The generated code skips an empty style too.
 		out = st.Render(content)
 	}
@@ -290,7 +412,7 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 		c.warn(n.ID, fmt.Sprintf("Its content is %d cells wide but only %d fit, so Lip Gloss wraps it.", cw, innerW))
 	}
 
-	self := Box{ID: n.ID, Parent: parent, Kind: n.Kind, Depth: depth}
+	self := Box{ID: n.ID, Parent: parent, Kind: n.Kind, Depth: depth, Focus: isFocused}
 	self.Outer = Rect{0, 0, ow, oh}
 	self.Rect = Rect{b.margin[3], b.margin[0], max(0, ow-b.margin.H()), max(0, oh-b.margin.V())}
 	self.Inner = Rect{
@@ -300,7 +422,10 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 		H: max(0, self.H-b.border.V()-b.padding.V()),
 	}
 	if k.Container {
-		self.Dir = props{node: n, kind: k}.String("direction")
+		self.Dir = "column"
+		if isRow(k, b.p) {
+			self.Dir = "row"
+		}
 	}
 	boxes := []Box{self}
 	if len(kids) > 0 {
@@ -358,7 +483,13 @@ func (c *RenderContext) instance(n *doc.Node, aw, ah int, hasW, hasH bool, depth
 		return rendered{s: "", w: 0, h: 1, boxes: []Box{{ID: n.ID, Parent: parent, Kind: n.Kind, Depth: depth}}}
 	}
 	c.stack = append(c.stack, ref)
-	defer func() { c.stack = c.stack[:len(c.stack)-1] }()
+	model, keys := c.model, c.keys
+	defer func() { c.stack, c.model, c.keys = c.stack[:len(c.stack)-1], model, keys }()
+	if part := c.model.parts[n.ID]; part != nil {
+		c.model = part
+	}
+	// In a component, help shows the app-wide bindings.
+	c.keys = c.appKeys
 	// The component function takes a size argument for every axis its root
 	// fills; without space on that axis the caller passes 0.
 	w, h := c.sizes(comp.Root)
@@ -403,8 +534,8 @@ type slot struct {
 //     earlier ones taking the odd cells.
 //
 // A child cannot fill the main axis of a container that hugs it; it hugs.
-func (c *RenderContext) layout(n *doc.Node, b *box, innerW, innerH int, knownW, knownH bool, depth int) (string, []Box) {
-	row := b.p.String("direction") == "row"
+func (c *RenderContext) layout(n *doc.Node, b *box, innerW, innerH int, knownW, knownH bool, depth int, column bool) (string, []Box) {
+	row := !column && isRow(b.kind, b.p)
 	gap := b.p.Int("gap")
 	mainKnown, crossKnown := knownW, knownH
 	mainInner, crossInner := innerW, innerH
@@ -534,6 +665,31 @@ func (c *RenderContext) layout(n *doc.Node, b *box, innerW, innerH int, knownW, 
 		pos += mainOf(s.r)
 	}
 	return content, boxes
+}
+
+// isRow reports whether a container lays its children out in a row.
+func isRow(k *Kind, p props) bool {
+	return k.has("direction") && p.String("direction") == "row"
+}
+
+// clipBoxes moves the boxes of children a container widget scrolled, and
+// keeps the part of each inside the w x h block it shows.
+func clipBoxes(boxes []Box, dx, dy, w, h int) []Box {
+	clip := func(r Rect) Rect {
+		x0, y0 := max(0, r.X), max(0, r.Y)
+		x1, y1 := min(w, r.X+r.W), min(h, r.Y+r.H)
+		return Rect{x0, y0, max(0, x1-x0), max(0, y1-y0)}
+	}
+	var out []Box
+	for _, b := range boxes {
+		b = b.shift(dx, dy)
+		if b.Outer.Y >= h || b.Outer.Y+b.Outer.H <= 0 || b.Outer.X >= w || b.Outer.X+b.Outer.W <= 0 {
+			continue
+		}
+		b.Rect, b.Outer, b.Inner = clip(b.Rect), clip(b.Outer), clip(b.Inner)
+		out = append(out, b)
+	}
+	return out
 }
 
 // gapString is the block put between two children of a container.

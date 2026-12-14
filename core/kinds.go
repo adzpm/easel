@@ -64,7 +64,13 @@ var overlayProps = []PropSpec{
 		}},
 	{Name: "offsetX", Label: "Offset X", Type: TypeInt, Group: "Overlay", Default: 0.0, Min: intp(-MaxTerminal), Max: intp(MaxTerminal), Scope: "overlay"},
 	{Name: "offsetY", Label: "Offset Y", Type: TypeInt, Group: "Overlay", Default: 0.0, Min: intp(-MaxTerminal), Max: intp(MaxTerminal), Scope: "overlay"},
+	{Name: "hidden", Label: "Hidden at start", Type: TypeBool, Group: "Overlay", Default: false, Scope: "overlay",
+		Help: "Start with the overlay hidden; a key binding of the screen shows it."},
 }
+
+// fillInColumn makes a block take the full width of a column when it is
+// added to one, so that backgrounds line up.
+var fillInColumn = map[string]map[string]any{"column": {"width": map[string]any{"mode": Fill}}}
 
 func group(parts ...[]PropSpec) []PropSpec {
 	var out []PropSpec
@@ -77,6 +83,7 @@ func group(parts ...[]PropSpec) []PropSpec {
 func registerLipgloss(r *Registry) {
 	r.Register(&Kind{
 		Name: "container", Label: "Container", Category: "Layout", Icon: "▭", Palette: true, Container: true,
+		Variant:     &Variant{Prop: "direction", Labels: map[string]string{"row": "Row", "column": "Column"}, Words: map[string]string{"row": "row", "column": "column"}},
 		Description: "Stacks its children in a row or a column (lipgloss.JoinHorizontal / JoinVertical).",
 		Props: group([]PropSpec{
 			{Name: "direction", Label: "Direction", Type: TypeEnum, Group: "Layout", Default: "column",
@@ -88,7 +95,7 @@ func registerLipgloss(r *Registry) {
 	})
 
 	r.Register(&Kind{
-		Name: "text", Label: "Text", Category: "Content", Icon: "T", Palette: true,
+		Name: "text", Label: "Text", Category: "Content", Icon: "T", Palette: true, Word: "text", NameProp: "text", CreateIn: fillInColumn,
 		Description: "Styled text (lipgloss.Style.Render). It wraps when its width is fixed or fills.",
 		Props: group([]PropSpec{
 			{Name: "text", Label: "Text", Type: TypeText, Group: "Content", Default: "Text"},
@@ -98,7 +105,7 @@ func registerLipgloss(r *Registry) {
 	})
 
 	r.Register(&Kind{
-		Name: "spacer", Label: "Spacer", Category: "Layout", Icon: "␣", Palette: true,
+		Name: "spacer", Label: "Spacer", Category: "Layout", Icon: "␣", Palette: true, Word: "spacer",
 		Description: "Empty space. Filling, it pushes its siblings apart.",
 		Props: group(sizeProps(Fill, Fill), []PropSpec{
 			{Name: "background", Label: "Background", Type: TypeColor, Group: "Style", Default: "", Help: "Empty inherits from the container."},
@@ -108,7 +115,8 @@ func registerLipgloss(r *Registry) {
 	})
 
 	r.Register(&Kind{
-		Name: "divider", Label: "Divider", Category: "Layout", Icon: "─", Palette: true,
+		Name: "divider", Label: "Divider", Category: "Layout", Icon: "─", Palette: true, Word: "rule",
+		CreateIn:    map[string]map[string]any{"row": {"orientation": "vertical", "width": map[string]any{"mode": Hug}, "height": map[string]any{"mode": Fill}}},
 		Description: "A horizontal or vertical line as long as its box.",
 		Props: group([]PropSpec{
 			{Name: "orientation", Label: "Orientation", Type: TypeEnum, Group: "Content", Default: "horizontal",
@@ -122,9 +130,13 @@ func registerLipgloss(r *Registry) {
 	})
 
 	registerData(r)
+}
 
+// registerInstance registers the kind of placed components. It comes last,
+// after every kind a component can hold.
+func registerInstance(r *Registry) {
 	r.Register(&Kind{
-		Name: "instance", Label: "Instance", Category: "Components", Icon: "◇",
+		Name: "instance", Label: "Instance", Category: "Components", Icon: "◇", Word: "part", NameProp: "component",
 		Description: "A placed copy of one of your components. Edit the component and every instance follows.",
 		Props: group([]PropSpec{
 			{Name: "component", Label: "Component", Type: TypeComponent, Group: "Component", Default: ""},

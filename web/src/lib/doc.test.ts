@@ -143,3 +143,45 @@ describe('overlay placement', () => {
     expect(copy.props).toMatchObject({ anchor: 'bottomRight', offsetX: -2, text: 'Hi' });
   });
 });
+
+describe('key bindings', () => {
+  function withToggle(): EaselDocument {
+    const d = doc();
+    d.screens[0].overlays = [{ id: 'n_ov', kind: 'text', props: { text: 'Hi', hidden: true } }];
+    d.screens[0].keys = [{ id: 'k_t', name: 'Toggle', keys: ['?'], action: 'overlay', target: 'n_ov' }];
+    return d;
+  }
+
+  it('follow an overlay through wrap, unwrap, make component and detach', () => {
+    const d = withToggle();
+    const target = () => d.screens[0].keys![0].target;
+    const box = D.wrapNode(d, 'n_ov', 'row')!;
+    expect(target()).toBe(box.id);
+    expect(box.props?.hidden).toBe(true);
+    D.unwrapNode(d, box.id);
+    expect(target()).toBe('n_ov');
+    D.makeComponent(d, 'n_ov', 'Tip');
+    const inst = d.screens[0].overlays![0];
+    expect(target()).toBe(inst.id);
+    const copy = D.detachInstance(d, inst.id)!;
+    expect(target()).toBe(copy.id);
+    expect(D.dropDanglingBindings(d)).toBe(0);
+  });
+
+  it('go when what they show is deleted', () => {
+    const d = withToggle();
+    d.keys!.push(D.newBinding(d, 'Go', ['g'], 'screen', 's_gone'));
+    d.screens[0].overlays = [];
+    expect(D.dropDanglingBindings(d)).toBe(2);
+    expect(d.keys!.map((b) => b.name)).toEqual(['Quit']);
+    expect(d.screens[0].keys).toEqual([]);
+  });
+
+  it('take IDs no node uses', () => {
+    const d = withToggle();
+    expect(D.allIds(d).has('k_t')).toBe(true);
+    expect(D.allIds(d).has('k_quit')).toBe(true);
+    const b = D.newBinding(d, 'X', ['x'], 'none');
+    expect(D.allIds(d).has(b.id)).toBe(false);
+  });
+});

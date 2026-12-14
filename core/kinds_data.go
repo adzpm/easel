@@ -95,7 +95,7 @@ func registerData(r *Registry) {
 		{Name: "enumeratorColor", Label: "Marker color", Type: TypeColor, Group: "Content", Default: "", Help: "Empty uses the text color."},
 	}
 	r.Register(&Kind{
-		Name: "list", Label: "List", Category: "Content", Icon: "•", Palette: true,
+		Name: "list", Label: "List", Category: "Content", Icon: "•", Palette: true, Word: "items", CreateIn: fillInColumn,
 		Description: "A list (lipgloss/list). Indent a line by two spaces to nest it.",
 		Props: group([]PropSpec{
 			{Name: "items", Label: "Items", Type: TypeText, Group: "Content", Default: "First\nSecond\nThird"},
@@ -106,7 +106,7 @@ func registerData(r *Registry) {
 		Emit:    listEmit,
 	})
 	r.Register(&Kind{
-		Name: "tree", Label: "Tree", Category: "Content", Icon: "├", Palette: true,
+		Name: "tree", Label: "Tree", Category: "Content", Icon: "├", Palette: true, Word: "outline", CreateIn: fillInColumn,
 		Description: "A tree (lipgloss/tree). Indent a line by two spaces to make it a child of the line above.",
 		Props: group([]PropSpec{
 			{Name: "root", Label: "Root", Type: TypeString, Group: "Content", Default: ".", Help: "Leave empty for a tree without a root line."},
@@ -119,7 +119,7 @@ func registerData(r *Registry) {
 	})
 	tableBorders := []Option{{"normal", "Normal"}, {"rounded", "Rounded"}, {"thick", "Thick"}, {"double", "Double"}, {"hidden", "Hidden"}, {"ascii", "ASCII"}, {"markdown", "Markdown"}}
 	r.Register(&Kind{
-		Name: "table", Label: "Table", Category: "Content", Icon: "▦", Palette: true,
+		Name: "table", Label: "Table", Category: "Content", Icon: "▦", Palette: true, Word: "rows", CreateIn: fillInColumn,
 		Description: "A table (lipgloss/table). One row per line, cells split by |, the first line is the header.",
 		Props: group([]PropSpec{
 			{Name: "rows", Label: "Rows", Type: TypeText, Group: "Content", Default: "Name | Role\nAda | Admin\nLinus | Maintainer"},

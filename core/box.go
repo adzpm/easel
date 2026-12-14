@@ -31,6 +31,9 @@ type box struct {
 	// style is the static part of the node's style: everything but the
 	// sizes that depend on the terminal.
 	style styleSpec
+	// focusStyle replaces style while the node's widget has the keyboard;
+	// nil when it looks the same.
+	focusStyle styleSpec
 	// text is the color and attribute part alone, for kinds that style their
 	// own items (lists, trees, tables).
 	text styleSpec
@@ -98,28 +101,40 @@ func resolveBox(n *doc.Node, k *Kind, inh inherit) *box {
 	}
 	b.text = text
 
-	s := append(styleSpec(nil), text...)
-	s.align(b.hAlign, b.vAlign)
-	s.padding(b.padding)
-	s.margin(b.margin)
-	if !b.margin.Zero() {
-		s.marginBackground(inh.bg)
-	}
-	s.border(borderName, sides)
-	if !b.border.Zero() {
-		bbg := p.String("borderBackground")
-		if bbg == "" {
-			bbg = b.bg
+	build := func(borderColor string) styleSpec {
+		s := append(styleSpec(nil), text...)
+		s.align(b.hAlign, b.vAlign)
+		s.padding(b.padding)
+		s.margin(b.margin)
+		if !b.margin.Zero() {
+			s.marginBackground(inh.bg)
 		}
-		s.borderColors(p.String("borderColor"), bbg)
+		s.border(borderName, sides)
+		if !b.border.Zero() {
+			bbg := p.String("borderBackground")
+			if bbg == "" {
+				bbg = b.bg
+			}
+			s.borderColors(borderColor, bbg)
+		}
+		if b.width.Mode == Fixed {
+			s.width(b.width.Value)
+		}
+		if b.height.Mode == Fixed {
+			s.height(b.height.Value)
+		}
+		return s
 	}
-	if b.width.Mode == Fixed {
-		s.width(b.width.Value)
+	bc := ""
+	if k.has("borderColor") {
+		bc = p.String("borderColor")
 	}
-	if b.height.Mode == Fixed {
-		s.height(b.height.Value)
+	b.style = build(bc)
+	if k.has("focusBorderColor") && !b.border.Zero() {
+		if fc := p.String("focusBorderColor"); fc != "" && fc != bc {
+			b.focusStyle = build(fc)
+		}
 	}
-	b.style = s
 	return b
 }
 
@@ -148,6 +163,16 @@ type Leaf struct {
 	// W and H are the same sizes as Go expressions when emitting, "" when
 	// the box hugs its content on that axis.
 	W, H string
+
+	// keys is the key map help widgets show here.
+	keys keyScope
+}
+
+// keyScope is a key map: the Go expression of the generated one and the
+// runtime's.
+type keyScope struct {
+	code    string
+	runtime helpKeys
 }
 
 // TextStyle is the node's colors and text attributes as a Lip Gloss style.

@@ -15,8 +15,13 @@ import (
 // Format is the value of the "format" field of every easel document.
 const Format = "easel"
 
-// Version is the document version this build reads and writes.
-const Version = 1
+// Version is the document version this build writes. Parse reads every
+// earlier version too and migrates it (see Migrate).
+//
+//   - 1: stage 1, layout only; exported apps quit on q and ctrl+c.
+//   - 2: key bindings (app-wide and per screen), the focus order of each
+//     screen and the Bubbles widgets. Quitting became a binding.
+const Version = 2
 
 // Document is an easel project.
 type Document struct {
@@ -26,6 +31,8 @@ type Document struct {
 	Module     string       `json:"module,omitempty"`
 	Screens    []*Screen    `json:"screens"`
 	Components []*Component `json:"components,omitempty"`
+	// Keys are the key bindings that work on every screen.
+	Keys []*Binding `json:"keys,omitempty"`
 }
 
 // Screen is one screen of the application. Root is laid out in the terminal;
@@ -36,6 +43,51 @@ type Screen struct {
 	Name     string  `json:"name"`
 	Root     *Node   `json:"root"`
 	Overlays []*Node `json:"overlays,omitempty"`
+	// Keys are the key bindings of this screen.
+	Keys []*Binding `json:"keys,omitempty"`
+	// Focus orders the widgets that take the keyboard, by focus path (see
+	// FocusPath). Paths that lead nowhere are ignored, and focusable widgets
+	// it does not list come after the listed ones, in document order.
+	Focus []string `json:"focus,omitempty"`
+}
+
+// Binding is a key binding: keys that run an action.
+type Binding struct {
+	ID string `json:"id"`
+	// Name names the binding in the Go code (a field of the key map) and is
+	// what the help shows when Help is empty.
+	Name string `json:"name,omitempty"`
+	// Keys are keystrokes as Bubble Tea writes them: "q", "ctrl+c", "enter",
+	// "shift+tab", "space".
+	Keys []string `json:"keys"`
+	// Help is the description the help widget shows next to the first key.
+	// A binding without one is left out of the help.
+	Help   string `json:"help,omitempty"`
+	Action string `json:"action"`
+	// Target is the screen ID of ActionScreen and the overlay root ID of
+	// ActionOverlay.
+	Target string `json:"target,omitempty"`
+}
+
+// Binding actions.
+const (
+	ActionNone      = "none"      // nothing built in: a handler method for your own code
+	ActionScreen    = "screen"    // show the Target screen
+	ActionBack      = "back"      // show the previous screen
+	ActionQuit      = "quit"      // quit the program
+	ActionFocusNext = "focusNext" // give the keyboard to the next widget
+	ActionFocusPrev = "focusPrev" // give the keyboard to the previous widget
+	ActionOverlay   = "overlay"   // show or hide the Target overlay
+)
+
+// Actions lists every binding action.
+var Actions = []string{ActionNone, ActionScreen, ActionBack, ActionQuit, ActionFocusNext, ActionFocusPrev, ActionOverlay}
+
+// FocusPath is the focus path of a widget: the IDs of the instances that
+// lead to it, then its own, joined by "/". A widget placed directly on the
+// screen has its node ID as path.
+func FocusPath(instances []string, id string) string {
+	return strings.Join(append(append([]string(nil), instances...), id), "/")
 }
 
 // Component is a reusable piece of UI the user made. Instances of it are
@@ -56,16 +108,84 @@ type Node struct {
 	Children []*Node        `json:"children,omitempty"`
 }
 
-// Parse decodes and checks a document.
+// Parse decodes a document, migrates it to the current version and checks
+// it.
 func Parse(data []byte) (*Document, error) {
 	var d Document
 	if err := json.Unmarshal(data, &d); err != nil {
 		return nil, fmt.Errorf("document is not valid JSON: %w", err)
 	}
+	if err := d.Migrate(); err != nil {
+		return nil, err
+	}
 	if err := d.Check(); err != nil {
 		return nil, err
 	}
 	return &d, nil
+}
+
+// Migrate brings a document of an earlier version to the current one, in
+// place. A document of the current version is left as it is.
+func (d *Document) Migrate() error {
+	if d.Format != Format {
+		return fmt.Errorf("not an easel document (format %q)", d.Format)
+	}
+	if d.Version < 1 {
+		return fmt.Errorf("document version %d is not valid", d.Version)
+	}
+	if d.Version > Version {
+		return fmt.Errorf("document version %d is newer than this easel (version %d): update easel to open it", d.Version, Version)
+	}
+	if d.Version == 1 {
+		// Stage 1 exports quit on q and ctrl+c: keep that, as a binding.
+		ids := d.ids()
+		id := "k_quit"
+		for i := 2; ids[id]; i++ {
+			id = "k_quit" + strconv.Itoa(i)
+		}
+		d.Keys = append([]*Binding{{ID: id, Name: "Quit", Keys: []string{"q", "ctrl+c"}, Help: "quit", Action: ActionQuit}}, d.Keys...)
+		d.Version = 2
+	}
+	return nil
+}
+
+// ids returns every ID the document uses, without checking them.
+func (d *Document) ids() map[string]bool {
+	ids := map[string]bool{}
+	visit := func(n *Node) bool {
+		if n != nil {
+			ids[n.ID] = true
+		}
+		return true
+	}
+	for _, s := range d.Screens {
+		if s == nil {
+			continue
+		}
+		ids[s.ID] = true
+		Walk(s.Root, visit)
+		for _, o := range s.Overlays {
+			Walk(o, visit)
+		}
+		for _, b := range s.Keys {
+			if b != nil {
+				ids[b.ID] = true
+			}
+		}
+	}
+	for _, c := range d.Components {
+		if c == nil {
+			continue
+		}
+		ids[c.ID] = true
+		Walk(c.Root, visit)
+	}
+	for _, b := range d.Keys {
+		if b != nil {
+			ids[b.ID] = true
+		}
+	}
+	return ids
 }
 
 var idPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
@@ -77,11 +197,11 @@ func (d *Document) Check() error {
 	if d.Format != Format {
 		return fmt.Errorf("not an easel document (format %q)", d.Format)
 	}
-	if d.Version < 1 {
-		return fmt.Errorf("document version %d is not valid", d.Version)
-	}
-	if d.Version > Version {
-		return fmt.Errorf("document version %d is newer than this easel (version %d): update easel to open it", d.Version, Version)
+	if d.Version != Version {
+		if d.Version > Version {
+			return fmt.Errorf("document version %d is newer than this easel (version %d): update easel to open it", d.Version, Version)
+		}
+		return fmt.Errorf("document version %d needs migrating to version %d", d.Version, Version)
 	}
 	if len(d.Screens) == 0 {
 		return errors.New("a document needs at least one screen")
@@ -152,10 +272,72 @@ func (d *Document) Check() error {
 			return err
 		}
 	}
+	if err := d.checkBindings(use); err != nil {
+		return err
+	}
 	if path := d.componentCycle(); path != nil {
 		return fmt.Errorf("component %q contains itself (%s)", path[0], strings.Join(path, " → "))
 	}
 	return d.checkSize()
+}
+
+// checkBindings checks the key bindings: unique IDs, known actions and
+// targets. Keystrokes are checked by the core, which knows Bubble Tea's key
+// names.
+func (d *Document) checkBindings(use func(id, what string) error) error {
+	screens := map[string]bool{}
+	for _, s := range d.Screens {
+		screens[s.ID] = true
+	}
+	check := func(b *Binding, s *Screen) error {
+		if b == nil {
+			return errors.New("a key binding is null")
+		}
+		if err := use(b.ID, "key binding "+b.Name); err != nil {
+			return err
+		}
+		what := "the key binding " + strconv.Quote(b.Name)
+		if len(b.Keys) == 0 {
+			return fmt.Errorf("%s has no keys", what)
+		}
+		switch b.Action {
+		case ActionNone, ActionBack, ActionQuit, ActionFocusNext, ActionFocusPrev:
+			if b.Target != "" {
+				return fmt.Errorf("%s has a target its action does not take", what)
+			}
+		case ActionScreen:
+			if !screens[b.Target] {
+				return fmt.Errorf("%s shows a screen that does not exist (%q)", what, b.Target)
+			}
+		case ActionOverlay:
+			if s == nil {
+				return fmt.Errorf("%s works on every screen, so it cannot show or hide an overlay", what)
+			}
+			found := false
+			for _, o := range s.Overlays {
+				found = found || o.ID == b.Target
+			}
+			if !found {
+				return fmt.Errorf("%s shows or hides an overlay that is not on the screen %q (%q)", what, s.Name, b.Target)
+			}
+		default:
+			return fmt.Errorf("%s has an unknown action %q", what, b.Action)
+		}
+		return nil
+	}
+	for _, b := range d.Keys {
+		if err := check(b, nil); err != nil {
+			return err
+		}
+	}
+	for _, s := range d.Screens {
+		for _, b := range s.Keys {
+			if err := check(b, s); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Limits keep a hostile or broken document from freezing the editor: the
