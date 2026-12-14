@@ -122,7 +122,7 @@ func (g *randomDoc) node(depth int, overlay bool) *doc.Node {
 	k := g.reg.Kind(name)
 	n := &doc.Node{ID: g.id(), Kind: name, Props: map[string]any{}}
 	if g.r.IntN(3) == 0 {
-		n.Name = g.text(2, 1)
+		n.Name = g.name()
 	}
 	if name == "instance" {
 		n.Props["component"] = g.comps[g.r.IntN(len(g.comps))].ID
@@ -149,15 +149,43 @@ func (g *randomDoc) node(depth int, overlay bool) *doc.Node {
 	return n
 }
 
+// trickyNames are names that collide with what the generator writes:
+// package-level names, locals, imports, keywords, initialisms.
+var trickyNames = []string{
+	"main", "app", "screens", "base", "width", "height", "w", "h", "m", "rest", "stretch",
+	"lipgloss", "tea", "list", "table", "tree", "strings", "func", "type", "string", "int8",
+	"View", "Init", "Update", "Card", "Card view", "render card", "Home", "Home Style", "home style",
+	"new Home Model", "Home Model", "Screen 1", "Screen 1 Style", "Part 0", "render Part 0", "part0 Style",
+	"ASCII table", "url", "Id", "42 things", "_", "日本", "column", "Column View",
+}
+
+func (g *randomDoc) name() string {
+	if g.r.IntN(2) == 0 {
+		return trickyNames[g.r.IntN(len(trickyNames))]
+	}
+	return g.text(2, 1)
+}
+
 func (g *randomDoc) doc(screens int) *doc.Document {
 	d := &doc.Document{Format: doc.Format, Version: doc.Version, Name: "Random"}
-	for i := range 2 {
-		c := &doc.Component{ID: fmt.Sprintf("c%d", i), Name: fmt.Sprintf("Part %d", i), Root: g.node(1, false)}
+	compNames := []string{"Part 0", "Card", "Home", "Card", "Main"}
+	for i := range 5 {
+		// Later components can nest earlier ones, several levels deep.
+		c := &doc.Component{ID: fmt.Sprintf("c%d", i), Name: compNames[i], Root: g.node(1, false)}
 		g.comps = append(g.comps, c)
 		d.Components = append(d.Components, c)
 	}
+	screenNames := []string{"Main", "Components", "Home", "App", "main!", "Card"}
 	for i := range screens {
-		s := &doc.Screen{ID: fmt.Sprintf("s%d", i), Name: fmt.Sprintf("Screen %d", i), Root: g.node(0, false)}
+		name := fmt.Sprintf("Screen %d", i)
+		if i < len(screenNames) {
+			name = screenNames[i]
+		}
+		root := 0
+		if !g.borders && g.r.IntN(8) == 0 {
+			root = 1 // any kind, not only a container
+		}
+		s := &doc.Screen{ID: fmt.Sprintf("s%d", i), Name: name, Root: g.node(root, false)}
 		if !g.borders && g.r.IntN(3) == 0 {
 			for range 1 + g.r.IntN(2) {
 				s.Overlays = append(s.Overlays, g.node(1, true))

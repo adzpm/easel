@@ -1,0 +1,110 @@
+{
+ "format": "easel",
+ "version": 1,
+ "name": "S",
+ "screens": [
+  {
+   "id": "s1",
+   "name": "Z",
+   "root": {
+    "id": "r",
+    "kind": "container",
+    "props": {
+     "width": {
+      "mode": "fixed",
+      "value": 0
+     },
+     "height": {
+      "mode": "fixed",
+      "value": 1
+     },
+     "border": "thick",
+     "padding": [
+      3,
+      3,
+      3,
+      3
+     ]
+    },
+    "children": [
+     {
+      "id": "c",
+      "kind": "container",
+      "props": {
+       "direction": "row",
+       "width": {
+        "mode": "hug"
+       }
+      },
+      "children": [
+       {
+        "id": "f1",
+        "kind": "text",
+        "props": {
+         "text": "fill",
+         "width": {
+          "mode": "fill"
+         },
+         "height": {
+          "mode": "fill"
+         }
+        }
+       },
+       {
+        "id": "f2",
+        "kind": "divider",
+        "props": {
+         "orientation": "vertical",
+         "height": {
+          "mode": "fill"
+         }
+        }
+       },
+       {
+        "id": "f3",
+        "kind": "table",
+        "props": {
+         "width": {
+          "mode": "fill"
+         }
+        }
+       }
+      ]
+     },
+     {
+      "id": "c2",
+      "kind": "container",
+      "props": {
+       "width": {
+        "mode": "fill"
+       },
+       "height": {
+        "mode": "fill"
+       },
+       "margin": [
+        1,
+        2,
+        1,
+        2
+       ]
+      },
+      "children": [
+       {
+        "id": "x",
+        "kind": "spacer"
+       },
+       {
+        "id": "y",
+        "kind": "divider"
+       },
+       {
+        "id": "z",
+        "kind": "spacer"
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

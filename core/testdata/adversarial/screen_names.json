@@ -1,0 +1,71 @@
+{
+ "format": "easel",
+ "version": 1,
+ "name": "S",
+ "screens": [
+  {
+   "id": "s1",
+   "name": "main",
+   "root": {
+    "id": "r1",
+    "kind": "container"
+   }
+  },
+  {
+   "id": "s2",
+   "name": "Main",
+   "root": {
+    "id": "r2",
+    "kind": "container"
+   }
+  },
+  {
+   "id": "s3",
+   "name": "components",
+   "root": {
+    "id": "r3",
+    "kind": "container"
+   }
+  },
+  {
+   "id": "s4",
+   "name": "go",
+   "root": {
+    "id": "r4",
+    "kind": "container"
+   }
+  },
+  {
+   "id": "s5",
+   "name": "",
+   "root": {
+    "id": "r5",
+    "kind": "container"
+   }
+  },
+  {
+   "id": "s6",
+   "name": "日本",
+   "root": {
+    "id": "r6",
+    "kind": "container"
+   }
+  },
+  {
+   "id": "s7",
+   "name": "foo_test",
+   "root": {
+    "id": "r7",
+    "kind": "container"
+   }
+  },
+  {
+   "id": "s8",
+   "name": "x windows",
+   "root": {
+    "id": "r8",
+    "kind": "container"
+   }
+  }
+ ]
+}

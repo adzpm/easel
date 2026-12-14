@@ -18,7 +18,12 @@ var invariantSizes = [][2]int{{80, 24}, {120, 40}, {44, 14}, {20, 6}, {7, 3}, {1
 
 func loadSamples(t *testing.T) map[string]*doc.Document {
 	t.Helper()
-	files, err := filepath.Glob("testdata/samples/*.json")
+	return loadDocs(t, "testdata/samples/*.json")
+}
+
+func loadDocs(t *testing.T, pattern string) map[string]*doc.Document {
+	t.Helper()
+	files, err := filepath.Glob(pattern)
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no samples: %v", err)
 	}
@@ -93,8 +98,15 @@ func TestInvariant(t *testing.T) {
 		t.Skip("builds Go projects")
 	}
 	docs := loadSamples(t)
+	// Documents written to break the generator: names that clash with
+	// generated identifiers, hostile text, odd roots and sizes.
+	for name, d := range loadDocs(t, "testdata/adversarial/*.json") {
+		docs["adversarial/"+name] = d
+	}
 	g := &randomDoc{r: rand.New(rand.NewPCG(1, 2)), reg: Builtin}
 	docs["random"] = g.doc(60)
+	g2 := &randomDoc{r: rand.New(rand.NewPCG(7, 8)), reg: Builtin}
+	docs["random-names"] = g2.doc(40)
 	for name, d := range docs {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

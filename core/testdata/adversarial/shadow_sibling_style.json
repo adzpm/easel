@@ -1,0 +1,38 @@
+{
+ "format": "easel",
+ "version": 1,
+ "name": "S",
+ "screens": [
+  {
+   "id": "s1",
+   "name": "Home",
+   "root": {
+    "id": "r",
+    "kind": "container",
+    "props": {
+     "width": {
+      "mode": "fill"
+     }
+    },
+    "children": [
+     {
+      "id": "t1",
+      "kind": "text",
+      "name": "Home Footer Style",
+      "props": {
+       "text": "a"
+      }
+     },
+     {
+      "id": "t2",
+      "kind": "text",
+      "name": "Footer",
+      "props": {
+       "text": "b"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

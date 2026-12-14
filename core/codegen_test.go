@@ -31,7 +31,7 @@ func TestGeneratedNamesDoNotClash(t *testing.T) {
 		}
 		types[s.Type], flags[s.Flag] = true, true
 	}
-	if ex.Screens[0].File == "main.go" || ex.Screens[1].File == "components.go" {
+	if ex.Screens[0].File != "main_screen.go" || ex.Screens[1].File != "components_screen.go" {
 		t.Errorf("first screen: %+v", ex.Screens[0])
 	}
 	if ex.Module != "names" {
@@ -50,7 +50,7 @@ func TestGeneratedCodeReads(t *testing.T) {
 	}
 	var src string
 	for _, f := range ex.Files {
-		if f.Path == "home.go" {
+		if f.Path == "home_screen.go" {
 			src = f.Content
 		}
 	}
@@ -58,7 +58,7 @@ func TestGeneratedCodeReads(t *testing.T) {
 		`homeTitleStyle = lipgloss.NewStyle().Bold(true)`,
 		`func (m homeModel) pageView(width, height int) string {`,
 		`w := max(0, width-homeStyle.GetHorizontalFrameSize())`,
-		`body := homeBodyStyle.Width(w).Height(rest).Render("x")`,
+		`body := lipgloss.NewStyle().Width(w).Height(rest).Render("x")`,
 		`return tea.NewView(m.pageView(m.width, m.height))`,
 	} {
 		if !strings.Contains(src, want) {

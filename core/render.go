@@ -271,13 +271,18 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 	}
 
 	st := b.style.Style()
-	if b.width.Mode == Fill && hasW {
+	fillW, fillH := b.width.Mode == Fill && hasW, b.height.Mode == Fill && hasH
+	if fillW {
 		st = st.Width(boxW)
 	}
-	if b.height.Mode == Fill && hasH {
+	if fillH {
 		st = st.Height(boxH)
 	}
-	out := st.Render(content)
+	out := content
+	if len(b.style) > 0 || fillW || fillH {
+		// The generated code skips an empty style too.
+		out = st.Render(content)
+	}
 	ow, oh := lipgloss.Size(out)
 
 	cw, ch := lipgloss.Size(content)

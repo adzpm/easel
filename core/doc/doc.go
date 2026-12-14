@@ -8,7 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
+
+	"golang.org/x/mod/module"
 )
 
 // Format is the value of the "format" field of every easel document.
@@ -85,6 +88,9 @@ func (d *Document) Check() error {
 	if len(d.Screens) == 0 {
 		return errors.New("a document needs at least one screen")
 	}
+	if err := CheckModule(d.Module); err != nil {
+		return err
+	}
 	ids := map[string]bool{}
 	use := func(id, what string) error {
 		if !idPattern.MatchString(id) {
@@ -151,40 +157,148 @@ func (d *Document) Check() error {
 			return err
 		}
 	}
+	if path := d.componentCycle(); path != nil {
+		return fmt.Errorf("component %q contains itself (%s)", path[0], strings.Join(path, " → "))
+	}
+	return d.checkSize()
+}
+
+// Limits keep a hostile or broken document from freezing the editor: the
+// core renders on the browser's main thread.
+const (
+	MaxDepth = 64     // nesting of nodes, instances included
+	MaxNodes = 20000  // nodes in the document
+	MaxDrawn = 100000 // nodes drawn for one screen, with every instance expanded
+)
+
+// componentCycle returns the names along a chain of components that leads
+// back to its start, or nil. Components are told apart by ID: two may share
+// a name.
+func (d *Document) componentCycle() []string {
+	const (
+		unseen = iota
+		open
+		done
+	)
+	state := map[string]int{}
+	var stack []*Component
+	var visit func(c *Component) []string
+	visit = func(c *Component) []string {
+		switch state[c.ID] {
+		case open:
+			var names []string
+			for i := len(stack) - 1; i >= 0; i-- {
+				names = append([]string{stack[i].Name}, names...)
+				if stack[i].ID == c.ID {
+					break
+				}
+			}
+			return append(names, c.Name)
+		case done:
+			return nil
+		}
+		state[c.ID] = open
+		stack = append(stack, c)
+		var found []string
+		Walk(c.Root, func(n *Node) bool {
+			if found == nil && n.Kind == "instance" {
+				if ref := d.Component(instanceRef(n)); ref != nil {
+					found = visit(ref)
+				}
+			}
+			return found == nil
+		})
+		stack = stack[:len(stack)-1]
+		state[c.ID] = done
+		return found
+	}
 	for _, c := range d.Components {
-		if path := d.cycle(c.ID, nil); path != nil {
-			return fmt.Errorf("component %q contains itself (%s)", c.Name, strings.Join(path, " → "))
+		if p := visit(c); p != nil {
+			return p
 		}
 	}
 	return nil
 }
 
-// cycle returns the chain of component names that leads back to id, or nil.
-func (d *Document) cycle(id string, seen []string) []string {
-	c := d.Component(id)
-	if c == nil {
-		return nil
-	}
-	for _, s := range seen {
-		if s == c.Name {
-			return append(seen, c.Name)
-		}
-	}
-	seen = append(seen, c.Name)
-	var found []string
-	Walk(c.Root, func(n *Node) bool {
-		if found != nil {
-			return false
-		}
+func instanceRef(n *Node) string {
+	s, _ := n.Props["component"].(string)
+	return s
+}
+
+// checkSize enforces MaxDepth, MaxNodes and MaxDrawn. It runs after the
+// cycle check, so instance expansion terminates.
+func (d *Document) checkSize() error {
+	type measure struct{ depth, drawn int }
+	memo := map[string]measure{}
+	var size func(n *Node) measure
+	size = func(n *Node) measure {
+		m := measure{depth: 1, drawn: 1}
 		if n.Kind == "instance" {
-			ref, _ := n.Props["component"].(string)
-			if p := d.cycle(ref, append([]string(nil), seen...)); p != nil {
-				found = p
+			if c := d.Component(instanceRef(n)); c != nil {
+				cm, ok := memo[c.ID]
+				if !ok {
+					cm = size(c.Root)
+					memo[c.ID] = cm
+				}
+				m.depth += cm.depth
+				m.drawn = min(MaxDrawn+1, m.drawn+cm.drawn)
 			}
 		}
-		return true
-	})
-	return found
+		for _, ch := range n.Children {
+			cm := size(ch)
+			m.depth = max(m.depth, cm.depth+1)
+			m.drawn = min(MaxDrawn+1, m.drawn+cm.drawn)
+		}
+		return m
+	}
+	nodes := 0
+	count := func(n *Node) bool { nodes++; return true }
+	check := func(where string, roots ...*Node) error {
+		drawn := 0
+		for _, r := range roots {
+			Walk(r, count)
+			m := size(r)
+			if m.depth > MaxDepth {
+				return fmt.Errorf("%s nests %d levels deep, more than the %d easel handles", where, m.depth, MaxDepth)
+			}
+			drawn += m.drawn
+		}
+		if drawn > MaxDrawn {
+			return fmt.Errorf("%s draws more than %d blocks once its components are expanded", where, MaxDrawn)
+		}
+		return nil
+	}
+	for _, s := range d.Screens {
+		if err := check("screen "+strconv.Quote(s.Name), append([]*Node{s.Root}, s.Overlays...)...); err != nil {
+			return err
+		}
+	}
+	for _, c := range d.Components {
+		if err := check("component "+strconv.Quote(c.Name), c.Root); err != nil {
+			return err
+		}
+	}
+	if nodes > MaxNodes {
+		return fmt.Errorf("the document has %d blocks, more than the %d easel handles", nodes, MaxNodes)
+	}
+	return nil
+}
+
+// CheckModule reports whether path can be the module path of an exported
+// project ("" means: derive it from the document name).
+func CheckModule(path string) error {
+	if path == "" {
+		return nil
+	}
+	for _, elem := range strings.Split(path, "/") {
+		if strings.HasPrefix(elem, ".") {
+			return fmt.Errorf("the Go module %q is not valid: a path element starts with a dot", path)
+		}
+	}
+	if err := module.CheckImportPath(path); err != nil {
+		return fmt.Errorf("the Go module %q is not valid: %s", path, strings.TrimPrefix(err.Error(), "malformed import path "+strconv.Quote(path)+": "))
+	}
+	return nil
 }
 
 // Screen returns the screen with the given ID, or nil.

@@ -65,11 +65,11 @@ func Generate(reg *Registry, d *doc.Document) (*Export, error) {
 	// reserved as they are declared.
 	prefixes := map[string]bool{}
 	for _, c := range d.Components {
-		base := unique(lowerCamel(c.Name, "component"), prefixes)
+		base := uniquePrefix(lowerCamel(c.Name, "component"), prefixes)
 		g.compBase[c.ID] = base
-		g.compFunc[c.ID] = g.globalName(base + "View")
+		g.compFunc[c.ID] = g.globalName("render" + upperCamel(base))
 	}
-	files := map[string]bool{"main": true, "components": true}
+	files := map[string]bool{}
 	flags := map[string]bool{}
 	type screenNames struct {
 		base string
@@ -77,12 +77,12 @@ func Generate(reg *Registry, d *doc.Document) (*Export, error) {
 	}
 	var sn []screenNames
 	for _, s := range d.Screens {
-		base := unique(lowerCamel(s.Name, "screen"), prefixes)
+		base := uniquePrefix(lowerCamel(s.Name, "screen"), prefixes)
 		info := ExportScreen{ID: s.ID, Name: s.Name}
 		info.Type = g.globalName(base + "Model")
-		info.New = g.globalName("new" + upperFirst(base) + "Model")
-		info.Flag = unique(kebab(s.Name, "screen"), flags)
-		info.File = unique(strings.ToLower(base), files) + ".go"
+		info.New = g.globalName("new" + upperCamel(base) + "Model")
+		info.Flag = uniquePrefix(kebab(s.Name, "screen"), flags)
+		info.File = uniquePrefix(strings.ReplaceAll(kebab(s.Name, "main"), "-", "_"), files) + "_screen.go"
 		sn = append(sn, screenNames{base, info})
 	}
 
@@ -136,10 +136,10 @@ func fileOrder(p string) string {
 	return "4" + p
 }
 
-var modulePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._~/-]*[a-z0-9]$|^[a-z0-9]$`)
-
+// moduleName is the module path of the export: the document's, which
+// doc.Check has validated, or one made from its name.
 func moduleName(d *doc.Document) string {
-	if d.Module != "" && modulePattern.MatchString(d.Module) {
+	if d.Module != "" {
 		return d.Module
 	}
 	return kebab(d.Name, "app")
@@ -150,9 +150,22 @@ func (g *generator) globalName(name string) string {
 	return unique(name, g.global)
 }
 
+// unique numbers name until it is unused (and not a reserved word), then
+// marks it used.
 func unique(name string, used map[string]bool) string {
 	n := name
 	for i := 2; used[n] || reserved[n]; i++ {
+		n = name + strconv.Itoa(i)
+	}
+	used[n] = true
+	return n
+}
+
+// uniquePrefix is unique for identifier prefixes and file names, which are
+// never identifiers on their own, so Go's reserved words are fine.
+func uniquePrefix(name string, used map[string]bool) string {
+	n := name
+	for i := 2; used[n]; i++ {
 		n = name + strconv.Itoa(i)
 	}
 	used[n] = true
@@ -209,26 +222,84 @@ func upperFirst(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
+// initialisms are written in capitals inside identifiers, as Go does.
+var initialisms = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields("acl api ascii cpu css dns eof gid guid html http https id ip json lhs qps ram rhs rpc sla smtp sql ssh tcp tls ttl udp ui uid uri url utf8 uuid vm xml xmpp xsrf xss") {
+		initialisms[w] = true
+	}
+}
+
 // lowerCamel turns a display name into a Go identifier.
 func lowerCamel(s, fallback string) string {
 	ws := words(s)
+	for len(ws) > 0 && unicode.IsDigit(rune(ws[0][0])) {
+		ws[0] = strings.TrimLeftFunc(ws[0], unicode.IsDigit)
+		if ws[0] == "" {
+			ws = ws[1:]
+		}
+	}
 	if len(ws) > 4 {
 		ws = ws[:4]
+	}
+	if len(ws) == 0 {
+		return fallback
 	}
 	var b strings.Builder
 	for i, w := range ws {
 		w = strings.ToLower(w)
-		if i > 0 {
+		switch {
+		case i == 0:
+		case initialisms[w]:
+			w = strings.ToUpper(w)
+		default:
 			w = upperFirst(w)
 		}
 		b.WriteString(w)
 	}
-	id := b.String()
-	for id != "" && unicode.IsDigit(rune(id[0])) {
-		id = id[1:]
+	return b.String()
+}
+
+// upperCamel capitalizes a lowerCamel identifier, initialisms included:
+// asciiTable becomes ASCIITable.
+func upperCamel(id string) string {
+	i := strings.IndexFunc(id, func(r rune) bool { return !unicode.IsLower(r) && !unicode.IsDigit(r) })
+	if i < 0 {
+		i = len(id)
 	}
-	if id == "" {
-		return fallback
+	if initialisms[id[:i]] {
+		return strings.ToUpper(id[:i]) + id[i:]
+	}
+	return upperFirst(id)
+}
+
+// Package-level names all have one of these shapes, and local names never
+// do, so a local variable cannot shadow a style, a component function or a
+// model type, whatever the user calls a block.
+func globalShaped(id string) bool {
+	upperAfter := func(prefix string) bool {
+		return len(id) > len(prefix) && strings.HasPrefix(id, prefix) && unicode.IsUpper(rune(id[len(prefix)]))
+	}
+	return strings.HasSuffix(id, "Style") || strings.HasSuffix(id, "Model") || upperAfter("render") || upperAfter("new") ||
+		id == "main" || id == "app" || id == "screens"
+}
+
+// localName turns a candidate into a safe local identifier: one that is not
+// a Go keyword or predeclared name, an import, a variable the generated code
+// uses, or shaped like a package-level name.
+func localName(id, kindWord string) string {
+	for range 3 {
+		switch {
+		case reserved[id] || id == "main" || id == "app" || id == "screens":
+			id += upperFirst(kindWord)
+		case strings.HasPrefix(id, "render") || strings.HasPrefix(id, "new"):
+			id = kindWord + upperCamel(id)
+		case globalShaped(id):
+			id += upperFirst(kindWord)
+		default:
+			return id
+		}
 	}
 	return id
 }
@@ -259,6 +330,8 @@ type Emitter struct {
 	local       map[string]bool
 	idents      map[*doc.Node]string
 	styles      map[*doc.Node]string
+	roots       map[*doc.Node]bool
+	styleCode   map[string]string // declared style name -> its code
 }
 
 // ordered is a declaration with its place in the file.
@@ -270,7 +343,7 @@ type ordered struct {
 func (g *generator) newEmitter(base, recv string) *Emitter {
 	return &Emitter{
 		gen: g, imports: map[string]bool{"charm.land/lipgloss/v2": true},
-		base: base, recv: recv, order: map[*doc.Node]int{},
+		base: base, recv: recv, order: map[*doc.Node]int{}, styleCode: map[string]string{},
 	}
 }
 
@@ -281,6 +354,7 @@ func (e *Emitter) resetScope(base, recv string, roots ...*doc.Node) {
 	e.local = map[string]bool{}
 	e.idents = map[*doc.Node]string{}
 	e.styles = map[*doc.Node]string{}
+	e.roots = map[*doc.Node]bool{}
 	e.scope += 1 << 20
 	i := e.scope
 	for _, r := range roots {
@@ -300,6 +374,28 @@ func (e *Emitter) key(n *doc.Node, sub int) int {
 // Import adds an import to the file.
 func (e *Emitter) Import(path string) { e.imports[path] = true }
 
+// kindWord names a block of a kind when the user did not.
+func kindWord(n *doc.Node) string {
+	switch n.Kind {
+	case "container":
+		if d, _ := n.Props["direction"].(string); d == "row" {
+			return "row"
+		}
+		return "column"
+	case "list":
+		return "items"
+	case "tree":
+		return "outline"
+	case "table":
+		return "rows"
+	case "divider":
+		return "rule"
+	case "instance":
+		return "part"
+	}
+	return n.Kind
+}
+
 // ident returns the local identifier of a node, unique in its screen or
 // component.
 func (e *Emitter) ident(n *doc.Node) string {
@@ -311,32 +407,30 @@ func (e *Emitter) ident(n *doc.Node) string {
 		switch n.Kind {
 		case "text":
 			name = textName(n.Props["text"])
-		case "container":
-			if d, _ := n.Props["direction"].(string); d == "row" {
-				name = "row"
-			} else {
-				name = "column"
-			}
 		case "instance":
 			if c := e.gen.doc.Component(instanceRef(n)); c != nil {
 				name = c.Name
 			}
 		}
 	}
-	id := lowerCamel(name, n.Kind)
-	if reserved[id] {
-		id += "Block"
-	}
-	id = unique(id, e.local)
+	kw := kindWord(n)
+	id := unique(localName(lowerCamel(name, kw), kw), e.local)
 	e.idents[n] = id
 	return id
 }
 
+// textName names a text block by its text when that is a short label
+// ("Folders", "Are you sure?"), and not otherwise.
 func textName(v any) string {
 	s, _ := v.(string)
 	ws := words(s)
-	if len(ws) > 3 {
-		ws = ws[:3]
+	if len(ws) == 0 || len(ws) > 3 || len(strings.Join(ws, "")) > 16 {
+		return ""
+	}
+	for _, w := range ws {
+		if len(w) < 2 || !unicode.IsLetter(rune(w[0])) {
+			return ""
+		}
 	}
 	return strings.Join(ws, " ")
 }
@@ -346,23 +440,34 @@ func (e *Emitter) styleBase(n *doc.Node, root bool) string {
 	if root {
 		return e.base
 	}
-	return e.base + upperFirst(e.ident(n))
+	return e.base + upperCamel(e.ident(n))
 }
 
-// declareStyle adds a package-level style variable about node n.
+// declareStyle adds a package-level style variable about node n and returns
+// its name. An empty style is not declared: it returns "".
 func (e *Emitter) declareStyle(n *doc.Node, name string, spec styleSpec) string {
+	if len(spec) == 0 {
+		return ""
+	}
 	name = e.gen.globalName(name)
-	e.vars = append(e.vars, ordered{e.key(n, 0), name + " = " + spec.Code(1)})
+	e.vars = append(e.vars, ordered{e.key(n, 0), name + " = " + spec.Code(0)})
+	e.styleCode[name] = spec.Code(0)
 	return name
 }
 
 // LocalStyle declares an extra style of a leaf, such as the header style of
-// a table, and returns its name.
+// a table, and returns the Go expression for it.
 func (e *Emitter) LocalStyle(l *Leaf, suffix string, spec styleSpec) string {
-	base := e.styles[l.Node]
-	base = strings.TrimSuffix(base, "Style")
-	return e.declareStyle(l.Node, base+suffix+"Style", spec)
+	if len(spec) == 0 {
+		return "lipgloss.NewStyle()"
+	}
+	if own := e.styles[l.Node]; own != "" && spec.Code(0) == e.styleCode[own] {
+		return own // the same as the block's own style
+	}
+	return e.declareStyle(l.Node, e.styleBase(l.Node, e.isRoot(l.Node))+suffix+"Style", spec)
 }
+
+func (e *Emitter) isRoot(n *doc.Node) bool { return e.roots[n] }
 
 // call returns the Go expression that calls a view helper.
 func (e *Emitter) call(fn string, args []string) string {
@@ -409,6 +514,7 @@ func (e *Emitter) node(n *doc.Node, aw, ah string, inh inherit, root bool) strin
 	}
 	k := e.gen.reg.Kind(n.Kind)
 	b := resolveBox(n, k, inh)
+	e.roots[n] = root
 	style := e.declareStyle(n, e.styleBase(n, root)+"Style", b.style)
 	e.styles[n] = style
 
@@ -416,12 +522,14 @@ func (e *Emitter) node(n *doc.Node, aw, ah string, inh inherit, root bool) strin
 	fillH := b.height.Mode == Fill && ah != ""
 
 	if k.Container {
-		fn := e.ident(n) + "View"
-		if e.recv == "" {
-			fn = e.gen.globalName(e.styleBase(n, root) + "View")
-			if root {
-				fn = e.gen.compFunc[e.currentComp]
-			}
+		var fn string
+		switch {
+		case e.recv != "":
+			fn = e.ident(n) + "View"
+		case root:
+			fn = e.gen.compFunc[e.currentComp]
+		default:
+			fn = e.gen.globalName("render" + upperCamel(e.base) + upperCamel(e.ident(n)))
 		}
 		var params, args []string
 		if fillW {
@@ -448,7 +556,12 @@ func (e *Emitter) node(n *doc.Node, aw, ah string, inh inherit, root bool) strin
 		l.H = sub(ah, b.frameV() == 0, style+".GetVerticalFrameSize()")
 	}
 	content := k.Emit(e, l)
-	expr := style
+	if style == "" && !fillW && !fillH {
+		// No style at all: Lip Gloss would hand the content back unchanged,
+		// and the renderer skips it too.
+		return content
+	}
+	expr := or(style, "lipgloss.NewStyle()")
 	if fillW {
 		expr += ".Width(" + sub(aw, b.margin.H() == 0, style+".GetHorizontalMargins()") + ")"
 	}
@@ -629,19 +742,22 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 	default:
 		join = "lipgloss.JoinVertical(" + hAlign[b.hAlign].code + ", " + strings.Join(parts, ", ") + ")"
 	}
-	ret := style
-	if fillW {
-		ret += ".\n\t\tWidth(" + sub("width", b.margin.H() == 0, style+".GetHorizontalMargins()") + ")"
+	var ret string
+	switch {
+	case style == "" && !fillW && !fillH:
+		ret = join
+	case !fillW && !fillH:
+		ret = style + ".Render(" + join + ")"
+	default:
+		ret = or(style, "lipgloss.NewStyle()")
+		if fillW {
+			ret += ".\n\t\tWidth(" + sub("width", b.margin.H() == 0, style+".GetHorizontalMargins()") + ")"
+		}
+		if fillH {
+			ret += ".\n\t\tHeight(" + sub("height", b.margin.V() == 0, style+".GetVerticalMargins()") + ")"
+		}
+		ret += ".\n\t\tRender(" + join + ")"
 	}
-	if fillH {
-		ret += ".\n\t\tHeight(" + sub("height", b.margin.V() == 0, style+".GetVerticalMargins()") + ")"
-	}
-	if fillW || fillH {
-		ret += ".\n\t\t"
-	} else {
-		ret += "."
-	}
-	ret += "Render(" + join + ")"
 	lines = append(lines, "return "+ret)
 
 	src := strings.Join(lines, "\n\t")
@@ -657,7 +773,11 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 	if len(decls) > 0 {
 		src = strings.Join(decls, "\n\t") + "\n\t" + src
 	}
-	comment := fmt.Sprintf("// %s renders %s", fn, describe(n))
+	what := describe(n)
+	if e.recv == "" && e.roots[n] {
+		what = "the component " + strconv.Quote(e.gen.doc.Component(e.currentComp).Name)
+	}
+	comment := fmt.Sprintf("// %s renders %s", fn, what)
 	if len(params) > 0 {
 		comment += " in the given " + strings.Join(params, " and ")
 	}
@@ -749,7 +869,7 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen) string {
 			k := e.gen.reg.Kind(o.Kind)
 			p := props{node: o, kind: k}
 			x, y := overlayCode(p.String("anchor"), name, p.Int("offsetX"), p.Int("offsetY"))
-			layers = append(layers, fmt.Sprintf("lipgloss.NewLayer(%s).X(%s).Y(%s).Z(%d)", name, x, y, i+1))
+			layers = append(layers, fmt.Sprintf("lipgloss.NewLayer(%s).\n\t\t\tX(%s).\n\t\t\tY(%s).\n\t\t\tZ(%d)", name, x, y, i+1))
 		}
 		lines = append(lines, "return tea.NewView(lipgloss.NewCompositor(\n\t\t"+strings.Join(layers, ",\n\t\t")+",\n\t).Render())")
 		view = strings.Join(lines, "\n\t")
@@ -816,11 +936,49 @@ func overlayCode(anchor, name string, dx, dy int) (string, string) {
 
 // file assembles and formats the Go file.
 func (e *Emitter) file(design, body string) (string, error) {
+	var c strings.Builder
+	sort.SliceStable(e.vars, func(i, j int) bool { return e.vars[i].key < e.vars[j].key })
+	sort.SliceStable(e.funcs, func(i, j int) bool { return e.funcs[i].key < e.funcs[j].key })
+	// Short styles share a var block; each longer one gets its own var, so
+	// gofmt does not push its continuation lines far to the right.
+	var short, long []string
+	for _, v := range e.vars {
+		if strings.Contains(v.code, "\n") {
+			long = append(long, v.code)
+		} else {
+			short = append(short, v.code)
+		}
+	}
+	switch len(short) {
+	case 0:
+	case 1:
+		c.WriteString("var " + short[0] + "\n\n")
+	default:
+		c.WriteString("var (\n")
+		for _, v := range short {
+			c.WriteString("\t" + v + "\n")
+		}
+		c.WriteString(")\n\n")
+	}
+	for _, v := range long {
+		c.WriteString("var " + v + "\n\n")
+	}
+	if body != "" {
+		c.WriteString(body + "\n")
+	}
+	for _, f := range e.funcs {
+		c.WriteString(f.code + "\n\n")
+	}
+	code := c.String()
+
 	var b strings.Builder
 	fmt.Fprintf(&b, fileHeader, design)
-	b.WriteString("package main\n\nimport (\n")
+	b.WriteString("package main\n\n")
 	var std, other []string
 	for p := range e.imports {
+		if p == "charm.land/lipgloss/v2" && !strings.Contains(code, "lipgloss.") {
+			continue
+		}
 		if strings.Contains(strings.Split(p, "/")[0], ".") {
 			other = append(other, p)
 		} else {
@@ -829,6 +987,9 @@ func (e *Emitter) file(design, body string) (string, error) {
 	}
 	sort.Strings(std)
 	sort.Strings(other)
+	if len(std)+len(other) > 0 {
+		b.WriteString("import (\n")
+	}
 	for _, p := range std {
 		b.WriteString("\t" + strconv.Quote(p) + "\n")
 	}
@@ -842,22 +1003,10 @@ func (e *Emitter) file(design, body string) (string, error) {
 			b.WriteString("\t" + strconv.Quote(p) + "\n")
 		}
 	}
-	b.WriteString(")\n\n")
-	sort.SliceStable(e.vars, func(i, j int) bool { return e.vars[i].key < e.vars[j].key })
-	sort.SliceStable(e.funcs, func(i, j int) bool { return e.funcs[i].key < e.funcs[j].key })
-	if len(e.vars) > 0 {
-		b.WriteString("var (\n")
-		for _, v := range e.vars {
-			b.WriteString("\t" + v.code + "\n")
-		}
+	if len(std)+len(other) > 0 {
 		b.WriteString(")\n\n")
 	}
-	if body != "" {
-		b.WriteString(body + "\n")
-	}
-	for _, f := range e.funcs {
-		b.WriteString(f.code + "\n\n")
-	}
+	b.WriteString(code)
 	src, err := format.Source([]byte(b.String()))
 	if err != nil {
 		return "", fmt.Errorf("easel generated invalid Go (please report it): %w\n%s", err, b.String())

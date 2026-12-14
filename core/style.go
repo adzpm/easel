@@ -34,12 +34,12 @@ func (s styleSpec) Code(indent int) string {
 	if len(s) == 0 {
 		return "lipgloss.NewStyle()"
 	}
-	if len(s) <= 2 {
-		parts := []string{"lipgloss.NewStyle()"}
-		for _, c := range s {
-			parts = append(parts, c.code)
-		}
-		return strings.Join(parts, ".")
+	parts := []string{"lipgloss.NewStyle()"}
+	for _, c := range s {
+		parts = append(parts, c.code)
+	}
+	if line := strings.Join(parts, "."); len(line) <= 72 || len(s) == 1 {
+		return line
 	}
 	var b strings.Builder
 	b.WriteString("lipgloss.NewStyle().")
