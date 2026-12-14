@@ -1,0 +1,47 @@
+{
+ "format": "easel",
+ "version": 1,
+ "name": "S",
+ "screens": [
+  {
+   "id": "s1",
+   "name": "Home",
+   "root": {
+    "id": "r",
+    "kind": "container",
+    "props": {
+     "width": {
+      "mode": "fill"
+     }
+    },
+    "children": [
+     {
+      "id": "t0",
+      "kind": "text",
+      "props": {
+       "text": "x"
+      }
+     }
+    ]
+   },
+   "overlays": [
+    {
+     "id": "o1",
+     "kind": "text",
+     "name": "Home Toast Style",
+     "props": {
+      "text": "a"
+     }
+    },
+    {
+     "id": "o2",
+     "kind": "text",
+     "name": "Toast",
+     "props": {
+      "text": "b"
+     }
+    }
+   ]
+  }
+ ]
+}

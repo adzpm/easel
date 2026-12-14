@@ -1,0 +1,78 @@
+{
+ "format": "easel",
+ "version": 1,
+ "name": "S",
+ "screens": [
+  {
+   "id": "s1",
+   "name": "Leaf Root",
+   "root": {
+    "id": "r",
+    "kind": "text",
+    "props": {
+     "text": "just text",
+     "width": {
+      "mode": "fill"
+     },
+     "height": {
+      "mode": "fill"
+     },
+     "border": "rounded"
+    }
+   }
+  },
+  {
+   "id": "s2",
+   "name": "Inst Root",
+   "root": {
+    "id": "r2",
+    "kind": "instance",
+    "props": {
+     "component": "c1"
+    }
+   },
+   "overlays": [
+    {
+     "id": "o1",
+     "kind": "instance",
+     "props": {
+      "component": "c1",
+      "anchor": "bottomRight",
+      "offsetX": -2
+     }
+    }
+   ]
+  }
+ ],
+ "components": [
+  {
+   "id": "c1",
+   "name": "Panel",
+   "root": {
+    "id": "cr",
+    "kind": "container",
+    "props": {
+     "width": {
+      "mode": "fill"
+     },
+     "height": {
+      "mode": "fill"
+     },
+     "border": "normal"
+    },
+    "children": [
+     {
+      "id": "ct",
+      "kind": "text",
+      "props": {
+       "text": "panel",
+       "width": {
+        "mode": "fill"
+       }
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

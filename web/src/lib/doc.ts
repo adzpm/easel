@@ -1,0 +1,407 @@
+// Operations on an easel document. They mutate the document in place; the
+// editor takes a snapshot for undo before each edit.
+
+import type { Component, EaselDocument, EaselNode, Kind, PropValue, Screen, Target } from './types';
+
+export const FORMAT = 'easel';
+export const VERSION = 1;
+
+// Note: never write `(x.list ??= []).push(v)` here. On Svelte state the
+// assigned array is wrapped in a proxy and the original is not watched.
+
+/** Deep copy of plain JSON data (works on Svelte state proxies too). */
+export function clone<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T;
+}
+
+function randomId(prefix: string): string {
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return prefix + Array.from(bytes, (b) => (b % 36).toString(36)).join('');
+}
+
+/** Every ID in use in the document. */
+export function allIds(doc: EaselDocument): Set<string> {
+  const ids = new Set<string>();
+  const walk = (n: EaselNode) => {
+    ids.add(n.id);
+    n.children?.forEach(walk);
+  };
+  for (const s of doc.screens) {
+    ids.add(s.id);
+    walk(s.root);
+    s.overlays?.forEach(walk);
+  }
+  for (const c of doc.components ?? []) {
+    ids.add(c.id);
+    walk(c.root);
+  }
+  return ids;
+}
+
+export function newId(doc: EaselDocument, prefix = 'n'): string {
+  const ids = allIds(doc);
+  let id = randomId(prefix);
+  while (ids.has(id)) id = randomId(prefix);
+  return id;
+}
+
+/** Deep copy of a node with fresh IDs. */
+export function cloneNode(doc: EaselDocument, node: EaselNode, taken = allIds(doc)): EaselNode {
+  const copy = clone(node) as EaselNode;
+  const renew = (n: EaselNode) => {
+    let id = randomId('n');
+    while (taken.has(id)) id = randomId('n');
+    taken.add(id);
+    n.id = id;
+    n.children?.forEach(renew);
+  };
+  renew(copy);
+  return copy;
+}
+
+/** Where a node lives. */
+export interface Place {
+  node: EaselNode;
+  parent: EaselNode | null;
+  /** The array holding the node: a parent's children or a screen's overlays. */
+  list: EaselNode[] | null;
+  index: number;
+  screen?: Screen;
+  component?: Component;
+  root: boolean;
+  overlay: boolean;
+}
+
+export function roots(doc: EaselDocument, target: Target): EaselNode[] {
+  if (target.type === 'screen') {
+    const s = doc.screens.find((x) => x.id === target.id);
+    return s ? [s.root, ...(s.overlays ?? [])] : [];
+  }
+  const c = doc.components?.find((x) => x.id === target.id);
+  return c ? [c.root] : [];
+}
+
+export function findNode(doc: EaselDocument, id: string): Place | null {
+  const search = (n: EaselNode, parent: EaselNode | null, list: EaselNode[] | null, index: number): Omit<Place, 'root' | 'overlay'> | null => {
+    if (n.id === id) return { node: n, parent, list, index };
+    const kids = n.children ?? [];
+    for (let i = 0; i < kids.length; i++) {
+      const r = search(kids[i], n, kids, i);
+      if (r) return r;
+    }
+    return null;
+  };
+  for (const s of doc.screens) {
+    const r = search(s.root, null, null, 0);
+    if (r) return { ...r, screen: s, root: r.node === s.root, overlay: false };
+    const overlays = s.overlays ?? [];
+    for (let i = 0; i < overlays.length; i++) {
+      const o = search(overlays[i], null, overlays, i);
+      if (o) return { ...o, screen: s, root: false, overlay: o.node === overlays[i] };
+    }
+  }
+  for (const c of doc.components ?? []) {
+    const r = search(c.root, null, null, 0);
+    if (r) return { ...r, component: c, root: r.node === c.root, overlay: false };
+  }
+  return null;
+}
+
+export function isAncestor(ancestor: EaselNode, id: string): boolean {
+  if (ancestor.id === id) return true;
+  return (ancestor.children ?? []).some((c) => isAncestor(c, id));
+}
+
+/** Creates a node of a kind with the props it starts with. */
+export function createNode(doc: EaselDocument, kind: Kind, extra: Record<string, PropValue> = {}): EaselNode {
+  const props = { ...(clone(kind.create ?? {}) as Record<string, PropValue>), ...extra };
+  const n: EaselNode = { id: newId(doc), kind: kind.name };
+  if (Object.keys(props).length) n.props = props;
+  if (kind.container) n.children = [];
+  return n;
+}
+
+export function insertNode(doc: EaselDocument, parentId: string, index: number, node: EaselNode): void {
+  const p = findNode(doc, parentId);
+  if (!p) throw new Error('no parent ' + parentId);
+  if (!p.node.children) p.node.children = [];
+  const kids = p.node.children;
+  kids.splice(Math.max(0, Math.min(index, kids.length)), 0, node);
+}
+
+/** Removes a node (not a root) and returns it. */
+export function removeNode(doc: EaselDocument, id: string): EaselNode | null {
+  const p = findNode(doc, id);
+  if (!p || !p.list) return null;
+  p.list.splice(p.index, 1);
+  if (p.parent && p.parent.children?.length === 0) p.parent.children = [];
+  return p.node;
+}
+
+/** Moves a node into a container at an index (counted before the move). */
+export function moveNode(doc: EaselDocument, id: string, parentId: string, index: number): boolean {
+  const from = findNode(doc, id);
+  const to = findNode(doc, parentId);
+  if (!from || !from.list || !to || isAncestor(from.node, parentId)) return false;
+  let i = index;
+  if (from.parent && from.parent.id === parentId && from.index < index) i--;
+  from.list.splice(from.index, 1);
+  if (!to.node.children) to.node.children = [];
+  const kids = to.node.children;
+  kids.splice(Math.max(0, Math.min(i, kids.length)), 0, from.node);
+  return true;
+}
+
+export function setProp(node: EaselNode, name: string, value: PropValue | undefined): void {
+  if (value === undefined) {
+    if (node.props) delete node.props[name];
+    if (node.props && Object.keys(node.props).length === 0) delete node.props;
+    return;
+  }
+  // Assign, then read back: on Svelte state the stored value is a proxy.
+  if (!node.props) node.props = {};
+  node.props[name] = value;
+}
+
+/** Wraps a node in a new container that takes its place. */
+export function wrapNode(doc: EaselDocument, id: string, direction: 'row' | 'column'): EaselNode | null {
+  const p = findNode(doc, id);
+  if (!p || !p.list) return null;
+  const box: EaselNode = { id: newId(doc), kind: 'container', children: [p.node] };
+  if (direction === 'row') box.props = { direction: 'row' };
+  const w = p.node.props?.width;
+  if (w) setProp(box, 'width', clone(w));
+  if (p.overlay) movePlacement(p.node, box);
+  p.list[p.index] = box;
+  return box;
+}
+
+/** The props that place the root of an overlay on the screen. */
+export const PLACEMENT = ['anchor', 'offsetX', 'offsetY'] as const;
+
+/** Moves an overlay's placement from one node to another. */
+export function movePlacement(from: EaselNode, to: EaselNode, keep = false): void {
+  for (const k of PLACEMENT) {
+    const v = from.props?.[k];
+    if (v === undefined) continue;
+    setProp(to, k, v);
+    if (!keep) setProp(from, k, undefined);
+  }
+}
+
+/** Replaces a container by its children. */
+export function unwrapNode(doc: EaselDocument, id: string): boolean {
+  const p = findNode(doc, id);
+  if (!p || !p.list || p.node.kind !== 'container') return false;
+  const kids = p.node.children ?? [];
+  if (p.overlay) for (const k of kids) movePlacement(p.node, k, true);
+  p.list.splice(p.index, 1, ...kids);
+  return true;
+}
+
+/** Turns a node into a component and leaves an instance in its place. */
+export function makeComponent(doc: EaselDocument, id: string, name: string): Component | null {
+  const p = findNode(doc, id);
+  if (!p || !p.list) return null;
+  const comp: Component = { id: newId(doc, 'c'), name, root: p.node };
+  const inst: EaselNode = { id: newId(doc), kind: 'instance', props: { component: comp.id } };
+  for (const k of ['anchor', 'offsetX', 'offsetY']) {
+    const v = p.node.props?.[k];
+    if (v !== undefined && p.overlay) {
+      setProp(inst, k, v);
+      setProp(p.node, k, undefined);
+    }
+  }
+  p.list[p.index] = inst;
+  if (!doc.components) doc.components = [];
+  doc.components.push(comp);
+  return comp;
+}
+
+/** Replaces an instance with a copy of its component's tree. */
+export function detachInstance(doc: EaselDocument, id: string): EaselNode | null {
+  const p = findNode(doc, id);
+  if (!p || !p.list || p.node.kind !== 'instance') return null;
+  const comp = doc.components?.find((c) => c.id === p.node.props?.component);
+  if (!comp) return null;
+  const copy = cloneNode(doc, comp.root);
+  if (p.overlay) {
+    for (const k of PLACEMENT) setProp(copy, k, undefined);
+    movePlacement(p.node, copy);
+  }
+  p.list[p.index] = copy;
+  return copy;
+}
+
+/** The IDs of the components a tree uses, directly or through others. */
+export function usedComponents(nodes: EaselNode[], components: Component[]): Set<string> {
+  const byId = new Map(components.map((c) => [c.id, c]));
+  const used = new Set<string>();
+  const walk = (n: EaselNode) => {
+    const ref = n.kind === 'instance' ? n.props?.component : undefined;
+    if (typeof ref === 'string' && !used.has(ref)) {
+      used.add(ref);
+      const c = byId.get(ref);
+      if (c) walk(c.root);
+    }
+    n.children?.forEach(walk);
+  };
+  nodes.forEach(walk);
+  return used;
+}
+
+/** A component as JSON without its node IDs, to compare two copies. */
+function shape(c: Component): string {
+  return JSON.stringify({ name: c.name, root: c.root }, (k, v) => (k === 'id' ? undefined : v));
+}
+
+function remapRefs(n: EaselNode, map: Map<string, string>) {
+  const ref = n.kind === 'instance' ? n.props?.component : undefined;
+  if (typeof ref === 'string' && map.has(ref)) setProp(n, 'component', map.get(ref)!);
+  n.children?.forEach((c) => remapRefs(c, map));
+}
+
+/**
+ * Brings blocks copied from any easel document into this one. The
+ * components they use, also through other components, come along; one
+ * that this document already has unchanged is shared, and one whose ID is
+ * taken here by something else gets a new ID. Returns the copies to insert.
+ */
+export function importNodes(doc: EaselDocument, nodes: EaselNode[], components: Component[]): EaselNode[] {
+  const taken = allIds(doc);
+  const map = new Map<string, string>();
+  const incoming = components.filter((c) => usedComponents(nodes, components).has(c.id));
+  const added: Component[] = [];
+  for (const c of incoming) {
+    const local = doc.components?.find((x) => x.id === c.id);
+    if (local && shape(local) === shape(c)) continue;
+    let id = c.id;
+    if (taken.has(id)) {
+      id = randomId('c');
+      while (taken.has(id)) id = randomId('c');
+      map.set(c.id, id);
+    }
+    taken.add(id);
+    added.push({ id, name: c.name, root: cloneNode(doc, c.root, taken) });
+  }
+  for (const c of added) {
+    remapRefs(c.root, map);
+    if (!doc.components) doc.components = [];
+    doc.components.push(c);
+  }
+  return nodes.map((n) => {
+    const copy = cloneNode(doc, n, taken);
+    remapRefs(copy, map);
+    return copy;
+  });
+}
+
+/** Instances of a component anywhere in the document. */
+export function instancesOf(doc: EaselDocument, componentId: string): EaselNode[] {
+  const out: EaselNode[] = [];
+  const walk = (n: EaselNode) => {
+    if (n.kind === 'instance' && n.props?.component === componentId) out.push(n);
+    n.children?.forEach(walk);
+  };
+  for (const s of doc.screens) {
+    walk(s.root);
+    s.overlays?.forEach(walk);
+  }
+  for (const c of doc.components ?? []) walk(c.root);
+  return out;
+}
+
+/** Whether placing an instance of componentId inside target would make a component contain itself. */
+export function wouldCycle(doc: EaselDocument, target: Target, componentId: string): boolean {
+  if (target.type !== 'component') return false;
+  if (target.id === componentId) return true;
+  const comp = doc.components?.find((c) => c.id === componentId);
+  if (!comp) return false;
+  let found = false;
+  const walk = (n: EaselNode) => {
+    if (found) return;
+    if (n.kind === 'instance' && typeof n.props?.component === 'string') {
+      if (wouldCycle(doc, target, n.props.component)) found = true;
+    }
+    n.children?.forEach(walk);
+  };
+  walk(comp.root);
+  return found;
+}
+
+export function uniqueName(taken: string[], base: string): string {
+  if (!taken.includes(base)) return base;
+  for (let i = 2; ; i++) if (!taken.includes(`${base} ${i}`)) return `${base} ${i}`;
+}
+
+/** Empties a document object in place, keeping the same object. */
+export function replaceDocument(target: EaselDocument, next: EaselDocument): void {
+  for (const k of Object.keys(target)) delete (target as unknown as Record<string, unknown>)[k];
+  Object.assign(target, clone(next));
+}
+
+export function newScreen(doc: EaselDocument, name: string): Screen {
+  return {
+    id: newId(doc, 's'),
+    name,
+    root: {
+      id: newId(doc),
+      kind: 'container',
+      props: { width: { mode: 'fill' }, height: { mode: 'fill' } },
+      children: [],
+    },
+  };
+}
+
+/** The document a new project starts with. */
+export function starterDocument(): EaselDocument {
+  return {
+    format: FORMAT,
+    version: VERSION,
+    name: 'My app',
+    screens: [
+      {
+        id: 's_main',
+        name: 'Main',
+        root: {
+          id: 'n_root',
+          kind: 'container',
+          name: 'App',
+          props: { width: { mode: 'fill' }, height: { mode: 'fill' }, padding: [1, 2, 1, 2] },
+          children: [
+            { id: 'n_title', kind: 'text', name: 'Title', props: { text: 'Hello from easel', bold: true, foreground: '#c4b5fd' } },
+            {
+              id: 'n_intro',
+              kind: 'text',
+              name: 'Intro',
+              props: {
+                text: 'Drag blocks in from the left, size them on the canvas, then export the Go code.',
+                width: { mode: 'fill' },
+                margin: [1, 0, 0, 0],
+              },
+            },
+            { id: 'n_space', kind: 'spacer' },
+            { id: 'n_help', kind: 'text', name: 'Help', props: { text: 'q quit', faint: true } },
+          ],
+        },
+      },
+    ],
+    components: [],
+  };
+}
+
+/** A short label for a node in the layer tree. */
+export function nodeLabel(doc: EaselDocument, n: EaselNode, kind?: Kind): string {
+  if (n.name) return n.name;
+  if (n.kind === 'instance') {
+    const c = doc.components?.find((x) => x.id === n.props?.component);
+    return c ? c.name : 'Missing component';
+  }
+  if (n.kind === 'text' && typeof n.props?.text === 'string') {
+    const line = n.props.text.split('\n')[0].trim();
+    return line.length > 28 ? line.slice(0, 27) + '…' : line || 'Text';
+  }
+  if (n.kind === 'container') return n.props?.direction === 'row' ? 'Row' : 'Column';
+  return kind?.label ?? n.kind;
+}
