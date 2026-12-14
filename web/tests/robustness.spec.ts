@@ -289,3 +289,29 @@ test('drag from the palette into the layer tree', async ({ page }) => {
   expect((await screenText(page)).split('\n')[intr.row + 2]).toMatch(/─{10}/);
   void cell;
 });
+
+test('clearing the Go module goes back to the module made from the name', async ({ page }) => {
+  await openEditor(page);
+  const box = (await stage(page).boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y - 20);
+  const field = page.getByLabel('Go module');
+  await field.click();
+  await page.keyboard.type('example.com/tui');
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Export Go' }).click();
+  await page.getByRole('button', { name: 'go.mod' }).click();
+  await expect(page.getByTestId('code')).toContainText('module example.com/tui');
+  await page.getByRole('button', { name: 'Close' }).click();
+  // Clear it with the keyboard.
+  await field.click();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.press('Backspace');
+  await expect(page.locator('#module-error')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(field).toHaveValue('');
+  await expect(field).toHaveAttribute('placeholder', 'from the name');
+  await expect(field).not.toHaveAttribute('aria-invalid', 'true');
+  await page.getByRole('button', { name: 'Export Go' }).click();
+  await page.getByRole('button', { name: 'go.mod' }).click();
+  await expect(page.getByTestId('code')).toContainText('module my-app');
+});

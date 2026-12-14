@@ -672,7 +672,9 @@ export class Editor {
 
   /** Why a Go module path cannot be used, or "" when it can. */
   checkModule(module: string): string {
-    return this.core.checkModule(module.trim());
+    // Empty means: derive the module from the project name.
+    const m = module.trim();
+    return m === '' ? '' : this.core.checkModule(m);
   }
 
   setModule(module: string) {
