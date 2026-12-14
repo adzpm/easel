@@ -402,7 +402,10 @@ export class Editor {
       for (const c of data.components ?? []) {
         if (c && !doc.components?.some((x) => x.id === c.id)) {
           const used = data.nodes.some((n) => JSON.stringify(n).includes(`"${c.id}"`));
-          if (used) (doc.components ??= []).push(structuredClone(c));
+          if (used) {
+            if (!doc.components) doc.components = [];
+            doc.components.push(D.clone(c));
+          }
         }
       }
       let i = at.index;
@@ -553,7 +556,8 @@ export class Editor {
         anchor: 'center',
       });
       n.name = D.uniqueName((s.overlays ?? []).map((o) => o.name ?? ''), 'Overlay');
-      (s.overlays ??= []).push(n);
+      if (!s.overlays) s.overlays = [];
+      s.overlays.push(n);
       id = n.id;
     });
     this.select(id);

@@ -1,0 +1,81 @@
+import { expect, type Locator, type Page } from '@playwright/test';
+
+/** Opens easel on a fresh project (or the given document). */
+export async function openEditor(page: Page, doc?: unknown) {
+  await page.addInitScript((state) => {
+    if (sessionStorage.getItem('easel-test-init')) return;
+    sessionStorage.setItem('easel-test-init', '1');
+    localStorage.clear();
+    if (state) localStorage.setItem('easel.document.v1', state);
+  }, doc ? JSON.stringify({ doc, target: { type: 'screen', id: (doc as { screens: { id: string }[] }).screens[0].id } }) : '');
+  await page.goto('/');
+  await expect(page.getByTestId('stage')).toBeVisible();
+}
+
+export function stage(page: Page): Locator {
+  return page.getByTestId('stage');
+}
+
+/** The terminal screen as text, one line per row. */
+export async function screenText(page: Page): Promise<string> {
+  return (await page.getByTestId('screen-text').textContent()) ?? '';
+}
+
+/** Client coordinates of the middle of a cell. */
+export async function cell(page: Page, col: number, row: number): Promise<{ x: number; y: number }> {
+  const s = stage(page);
+  const box = (await s.boundingBox())!;
+  const cw = Number(await s.getAttribute('data-cell-w'));
+  const ch = Number(await s.getAttribute('data-cell-h'));
+  return { x: box.x + (col + 0.5) * cw, y: box.y + (row + 0.5) * ch };
+}
+
+export async function cellSize(page: Page): Promise<{ w: number; h: number }> {
+  const s = stage(page);
+  return { w: Number(await s.getAttribute('data-cell-w')), h: Number(await s.getAttribute('data-cell-h')) };
+}
+
+/** Where a text first appears on the canvas, in cells. */
+export async function find(page: Page, text: string): Promise<{ col: number; row: number }> {
+  const lines = (await screenText(page)).split('\n');
+  for (let row = 0; row < lines.length; row++) {
+    const col = [...lines[row]].join('').indexOf(text);
+    if (col >= 0) return { col, row };
+  }
+  throw new Error(`"${text}" is not on the canvas:\n${lines.join('\n')}`);
+}
+
+/** Clicks the middle of a text on the canvas. */
+export async function clickText(page: Page, text: string) {
+  const { col, row } = await find(page, text);
+  const p = await cell(page, col + Math.floor(text.length / 2), row);
+  await page.mouse.click(p.x, p.y);
+}
+
+export function layer(page: Page, label: string): Locator {
+  return page.locator('[role=treeitem]', { has: page.locator('.label', { hasText: new RegExp(`^${escape(label)}$`) }) });
+}
+
+export async function layerLabels(page: Page): Promise<string[]> {
+  return page.locator('[role=treeitem] .label').allTextContents();
+}
+
+function escape(s: string) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Drags with real mouse events, in small steps. */
+export async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  const steps = 8;
+  for (let i = 1; i <= steps; i++) {
+    await page.mouse.move(from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps);
+  }
+  await page.mouse.up();
+}
+
+export async function center(l: Locator): Promise<{ x: number; y: number }> {
+  const b = (await l.boundingBox())!;
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+}

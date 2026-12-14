@@ -6,6 +6,14 @@ import type { Component, EaselDocument, EaselNode, Kind, PropValue, Screen, Targ
 export const FORMAT = 'easel';
 export const VERSION = 1;
 
+// Note: never write `(x.list ??= []).push(v)` here. On Svelte state the
+// assigned array is wrapped in a proxy and the original is not watched.
+
+/** Deep copy of plain JSON data (works on Svelte state proxies too). */
+export function clone<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T;
+}
+
 function randomId(prefix: string): string {
   const bytes = new Uint8Array(6);
   crypto.getRandomValues(bytes);
@@ -40,7 +48,7 @@ export function newId(doc: EaselDocument, prefix = 'n'): string {
 
 /** Deep copy of a node with fresh IDs. */
 export function cloneNode(doc: EaselDocument, node: EaselNode, taken = allIds(doc)): EaselNode {
-  const copy = structuredClone(node) as EaselNode;
+  const copy = clone(node) as EaselNode;
   const renew = (n: EaselNode) => {
     let id = randomId('n');
     while (taken.has(id)) id = randomId('n');
@@ -107,7 +115,7 @@ export function isAncestor(ancestor: EaselNode, id: string): boolean {
 
 /** Creates a node of a kind with the props it starts with. */
 export function createNode(doc: EaselDocument, kind: Kind, extra: Record<string, PropValue> = {}): EaselNode {
-  const props = { ...(structuredClone(kind.create ?? {}) as Record<string, PropValue>), ...extra };
+  const props = { ...(clone(kind.create ?? {}) as Record<string, PropValue>), ...extra };
   const n: EaselNode = { id: newId(doc), kind: kind.name };
   if (Object.keys(props).length) n.props = props;
   if (kind.container) n.children = [];
@@ -117,7 +125,8 @@ export function createNode(doc: EaselDocument, kind: Kind, extra: Record<string,
 export function insertNode(doc: EaselDocument, parentId: string, index: number, node: EaselNode): void {
   const p = findNode(doc, parentId);
   if (!p) throw new Error('no parent ' + parentId);
-  const kids = (p.node.children ??= []);
+  if (!p.node.children) p.node.children = [];
+  const kids = p.node.children;
   kids.splice(Math.max(0, Math.min(index, kids.length)), 0, node);
 }
 
@@ -138,7 +147,8 @@ export function moveNode(doc: EaselDocument, id: string, parentId: string, index
   let i = index;
   if (from.parent && from.parent.id === parentId && from.index < index) i--;
   from.list.splice(from.index, 1);
-  const kids = (to.node.children ??= []);
+  if (!to.node.children) to.node.children = [];
+  const kids = to.node.children;
   kids.splice(Math.max(0, Math.min(i, kids.length)), 0, from.node);
   return true;
 }
@@ -149,7 +159,9 @@ export function setProp(node: EaselNode, name: string, value: PropValue | undefi
     if (node.props && Object.keys(node.props).length === 0) delete node.props;
     return;
   }
-  (node.props ??= {})[name] = value;
+  // Assign, then read back: on Svelte state the stored value is a proxy.
+  if (!node.props) node.props = {};
+  node.props[name] = value;
 }
 
 /** Wraps a node in a new container that takes its place. */
@@ -159,7 +171,7 @@ export function wrapNode(doc: EaselDocument, id: string, direction: 'row' | 'col
   const box: EaselNode = { id: newId(doc), kind: 'container', children: [p.node] };
   if (direction === 'row') box.props = { direction: 'row' };
   const w = p.node.props?.width;
-  if (w) setProp(box, 'width', structuredClone(w));
+  if (w) setProp(box, 'width', clone(w));
   p.list[p.index] = box;
   return box;
 }
@@ -186,7 +198,8 @@ export function makeComponent(doc: EaselDocument, id: string, name: string): Com
     }
   }
   p.list[p.index] = inst;
-  (doc.components ??= []).push(comp);
+  if (!doc.components) doc.components = [];
+  doc.components.push(comp);
   return comp;
 }
 

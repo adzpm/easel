@@ -60,13 +60,16 @@ func Generate(reg *Registry, d *doc.Document) (*Export, error) {
 	mod := moduleName(d)
 	ex := &Export{Module: mod}
 
-	// Component and screen prefixes first, so every file knows them.
+	// Component and screen prefixes first, so every file knows them. The
+	// prefixes are unique among themselves; the names made from them are
+	// reserved as they are declared.
+	prefixes := map[string]bool{}
 	for _, c := range d.Components {
-		base := g.globalName(lowerCamel(c.Name, "component"))
+		base := unique(lowerCamel(c.Name, "component"), prefixes)
 		g.compBase[c.ID] = base
 		g.compFunc[c.ID] = g.globalName(base + "View")
 	}
-	files := map[string]bool{"main.go": true, "components.go": true}
+	files := map[string]bool{"main": true, "components": true}
 	flags := map[string]bool{}
 	type screenNames struct {
 		base string
@@ -74,13 +77,12 @@ func Generate(reg *Registry, d *doc.Document) (*Export, error) {
 	}
 	var sn []screenNames
 	for _, s := range d.Screens {
-		base := g.globalName(lowerCamel(s.Name, "screen"))
+		base := unique(lowerCamel(s.Name, "screen"), prefixes)
 		info := ExportScreen{ID: s.ID, Name: s.Name}
 		info.Type = g.globalName(base + "Model")
 		info.New = g.globalName("new" + upperFirst(base) + "Model")
 		info.Flag = unique(kebab(s.Name, "screen"), flags)
 		info.File = unique(strings.ToLower(base), files) + ".go"
-		files[strings.TrimSuffix(info.File, ".go")] = true
 		sn = append(sn, screenNames{base, info})
 	}
 
