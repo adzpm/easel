@@ -2,10 +2,14 @@ package core
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -180,4 +184,121 @@ func TestEaselInvariant(t *testing.T) {
 	run("go", "vet", "./...")
 	run("go", "build", "-o", os.DevNull, ".")
 	run("go", "test", "-count=1", ".")
+}
+
+// globalNames returns every package-level identifier an export declares.
+func globalNames(t *testing.T, ex *Export) []string {
+	t.Helper()
+	var out []string
+	fset := token.NewFileSet()
+	for _, f := range ex.Files {
+		if !strings.HasSuffix(f.Path, ".go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, f.Path, f.Content, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range file.Decls {
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				if d.Recv == nil {
+					out = append(out, d.Name.Name)
+				}
+			case *ast.GenDecl:
+				for _, s := range d.Specs {
+					switch s := s.(type) {
+					case *ast.ValueSpec:
+						for _, n := range s.Names {
+							out = append(out, n.Name)
+						}
+					case *ast.TypeSpec:
+						out = append(out, s.Name.Name)
+					}
+				}
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// TestInvariantWithGeneratedNames names blocks after the package-level
+// names the generator writes for the same document, numbered ones
+// included, so that no block name can make a local variable shadow them.
+func TestInvariantWithGeneratedNames(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds Go projects")
+	}
+	g := &randomDoc{r: rand.New(rand.NewPCG(11, 12)), reg: Builtin}
+	d := g.doc(30)
+	// Collide on purpose, so the generator numbers its globals: a block
+	// "Header" in the component "Home" has the style homeHeaderStyle, and so
+	// would the root of a screen "Home Header", which gets homeHeaderStyle2.
+	j := 0
+	for _, c := range d.Components {
+		header := &doc.Node{ID: c.ID + "h", Kind: "text", Name: "Header", Props: map[string]any{"bold": true}}
+		c.Root = &doc.Node{ID: c.ID + "r", Kind: "container", Props: map[string]any{"gap": 1.0}, Children: []*doc.Node{header, c.Root}}
+		for range 2 {
+			d.Screens[j].Name = c.Name + " Header"
+			j++
+		}
+	}
+	r := rand.New(rand.NewPCG(13, 14))
+	// One round: renaming changes the names that are generated next.
+	for round := range 1 {
+		ex, err := Generate(Builtin, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := globalNames(t, ex)
+		numbered := 0
+		for _, n := range names {
+			if c := n[len(n)-1]; c >= '0' && c <= '9' {
+				numbered++
+			}
+		}
+		if round == 0 && numbered == 0 {
+			t.Fatal("no numbered package-level names to collide with")
+		}
+		// The dangerous names are the styles a function uses after it
+		// declares a child's variable, such as the container's own style.
+		// Name the first child after it; the container itself keeps its
+		// name this round, so its style keeps that name too.
+		renamed := map[*doc.Node]bool{}
+		var rename func(n *doc.Node)
+		rename = func(n *doc.Node) {
+			if len(n.Children) > 0 && !renamed[n] && n.Children[0].Name != "Header" {
+				if st := ex.styleOf[n.ID]; st != "" && r.IntN(4) > 0 {
+					ch := n.Children[0]
+					if ch.Kind == "text" && r.IntN(2) == 0 {
+						ch.Name = ""
+						ch.Props["text"] = st
+					} else {
+						ch.Name = st
+					}
+					renamed[ch] = true
+				}
+			}
+			for _, ch := range n.Children[min(1, len(n.Children)):] {
+				if !renamed[ch] && ch.Name != "Header" && r.IntN(4) == 0 {
+					ch.Name = names[r.IntN(len(names))]
+					renamed[ch] = true
+				}
+			}
+			for _, ch := range n.Children {
+				rename(ch)
+			}
+		}
+		for _, s := range d.Screens {
+			rename(s.Root)
+			for _, o := range s.Overlays {
+				rename(o)
+			}
+		}
+		for _, c := range d.Components {
+			rename(c.Root)
+		}
+	}
+	checkInvariant(t, d)
 }
