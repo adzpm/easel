@@ -133,7 +133,7 @@ type widgetOf[T any] struct {
 	// sizeOps are the statements that give the widget its inner size.
 	sizeOps func(p Props, width, height dim) []op[T]
 	// view draws the widget.
-	view func(l *Leaf) (code string, apply func(*T) string)
+	view  func(l *Leaf) (code string, apply func(*T) string)
 	ticks *tickSpec
 }
 

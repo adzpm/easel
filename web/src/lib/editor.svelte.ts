@@ -651,7 +651,7 @@ export class Editor {
 
   unwrap() {
     const p = this.selected;
-    if (!p || p.node.kind !== 'container' || !p.list) return this.say('Select a container inside another to unwrap it', 'error');
+    if (!p || !this.kind(p.node.kind)?.container || !p.list) return this.say('Select a container inside another to unwrap it', 'error');
     const first = p.node.children?.[0];
     this.edit((doc) => {
       D.unwrapNode(doc, p.node.id);

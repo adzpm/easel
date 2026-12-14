@@ -230,7 +230,7 @@ export function movePlacement(from: EaselNode, to: EaselNode, keep = false): voi
 /** Replaces a container by its children. */
 export function unwrapNode(doc: EaselDocument, id: string): boolean {
   const p = findNode(doc, id);
-  if (!p || !p.list || p.node.kind !== 'container') return false;
+  if (!p || !p.list || !p.node.children) return false;
   const kids = p.node.children ?? [];
   if (p.overlay) {
     for (const k of kids) movePlacement(p.node, k, true);
