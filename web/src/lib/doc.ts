@@ -172,15 +172,31 @@ export function wrapNode(doc: EaselDocument, id: string, direction: 'row' | 'col
   if (direction === 'row') box.props = { direction: 'row' };
   const w = p.node.props?.width;
   if (w) setProp(box, 'width', clone(w));
+  if (p.overlay) movePlacement(p.node, box);
   p.list[p.index] = box;
   return box;
+}
+
+/** The props that place the root of an overlay on the screen. */
+export const PLACEMENT = ['anchor', 'offsetX', 'offsetY'] as const;
+
+/** Moves an overlay's placement from one node to another. */
+export function movePlacement(from: EaselNode, to: EaselNode, keep = false): void {
+  for (const k of PLACEMENT) {
+    const v = from.props?.[k];
+    if (v === undefined) continue;
+    setProp(to, k, v);
+    if (!keep) setProp(from, k, undefined);
+  }
 }
 
 /** Replaces a container by its children. */
 export function unwrapNode(doc: EaselDocument, id: string): boolean {
   const p = findNode(doc, id);
   if (!p || !p.list || p.node.kind !== 'container') return false;
-  p.list.splice(p.index, 1, ...(p.node.children ?? []));
+  const kids = p.node.children ?? [];
+  if (p.overlay) for (const k of kids) movePlacement(p.node, k, true);
+  p.list.splice(p.index, 1, ...kids);
   return true;
 }
 
@@ -210,8 +226,75 @@ export function detachInstance(doc: EaselDocument, id: string): EaselNode | null
   const comp = doc.components?.find((c) => c.id === p.node.props?.component);
   if (!comp) return null;
   const copy = cloneNode(doc, comp.root);
+  if (p.overlay) {
+    for (const k of PLACEMENT) setProp(copy, k, undefined);
+    movePlacement(p.node, copy);
+  }
   p.list[p.index] = copy;
   return copy;
+}
+
+/** The IDs of the components a tree uses, directly or through others. */
+export function usedComponents(nodes: EaselNode[], components: Component[]): Set<string> {
+  const byId = new Map(components.map((c) => [c.id, c]));
+  const used = new Set<string>();
+  const walk = (n: EaselNode) => {
+    const ref = n.kind === 'instance' ? n.props?.component : undefined;
+    if (typeof ref === 'string' && !used.has(ref)) {
+      used.add(ref);
+      const c = byId.get(ref);
+      if (c) walk(c.root);
+    }
+    n.children?.forEach(walk);
+  };
+  nodes.forEach(walk);
+  return used;
+}
+
+/** A component as JSON without its node IDs, to compare two copies. */
+function shape(c: Component): string {
+  return JSON.stringify({ name: c.name, root: c.root }, (k, v) => (k === 'id' ? undefined : v));
+}
+
+function remapRefs(n: EaselNode, map: Map<string, string>) {
+  const ref = n.kind === 'instance' ? n.props?.component : undefined;
+  if (typeof ref === 'string' && map.has(ref)) setProp(n, 'component', map.get(ref)!);
+  n.children?.forEach((c) => remapRefs(c, map));
+}
+
+/**
+ * Brings blocks copied from any easel document into this one. The
+ * components they use, also through other components, come along; one
+ * that this document already has unchanged is shared, and one whose ID is
+ * taken here by something else gets a new ID. Returns the copies to insert.
+ */
+export function importNodes(doc: EaselDocument, nodes: EaselNode[], components: Component[]): EaselNode[] {
+  const taken = allIds(doc);
+  const map = new Map<string, string>();
+  const incoming = components.filter((c) => usedComponents(nodes, components).has(c.id));
+  const added: Component[] = [];
+  for (const c of incoming) {
+    const local = doc.components?.find((x) => x.id === c.id);
+    if (local && shape(local) === shape(c)) continue;
+    let id = c.id;
+    if (taken.has(id)) {
+      id = randomId('c');
+      while (taken.has(id)) id = randomId('c');
+      map.set(c.id, id);
+    }
+    taken.add(id);
+    added.push({ id, name: c.name, root: cloneNode(doc, c.root, taken) });
+  }
+  for (const c of added) {
+    remapRefs(c.root, map);
+    if (!doc.components) doc.components = [];
+    doc.components.push(c);
+  }
+  return nodes.map((n) => {
+    const copy = cloneNode(doc, n, taken);
+    remapRefs(copy, map);
+    return copy;
+  });
 }
 
 /** Instances of a component anywhere in the document. */
@@ -250,6 +333,12 @@ export function wouldCycle(doc: EaselDocument, target: Target, componentId: stri
 export function uniqueName(taken: string[], base: string): string {
   if (!taken.includes(base)) return base;
   for (let i = 2; ; i++) if (!taken.includes(`${base} ${i}`)) return `${base} ${i}`;
+}
+
+/** Empties a document object in place, keeping the same object. */
+export function replaceDocument(target: EaselDocument, next: EaselDocument): void {
+  for (const k of Object.keys(target)) delete (target as unknown as Record<string, unknown>)[k];
+  Object.assign(target, clone(next));
 }
 
 export function newScreen(doc: EaselDocument, name: string): Screen {

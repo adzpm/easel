@@ -78,3 +78,68 @@ describe('document operations', () => {
     expect(D.uniqueName([], 'Screen')).toBe('Screen');
   });
 });
+
+describe('importing pasted blocks', () => {
+  function withNested(): EaselDocument {
+    const d = doc();
+    // Outer contains Inner; the title is an Outer.
+    const inner = D.makeComponent(d, 'n_help', 'Inner')!;
+    const outer = D.makeComponent(d, 'n_intro', 'Outer')!;
+    outer.root = { id: 'n_box', kind: 'container', children: [outer.root, { id: 'n_ii', kind: 'instance', props: { component: inner.id } }] };
+    return d;
+  }
+
+  it('brings components used through other components', () => {
+    const src = withNested();
+    const outerId = src.components!.find((c) => c.name === 'Outer')!.id;
+    const inst = { id: 'x1', kind: 'instance', props: { component: outerId } };
+    const dst = doc();
+    const [copy] = D.importNodes(dst, [inst], src.components!);
+    expect(dst.components!.map((c) => c.name).sort()).toEqual(['Inner', 'Outer']);
+    expect(copy.props?.component).toBe(outerId);
+    expect(D.usedComponents([copy], dst.components!).size).toBe(2);
+  });
+
+  it('shares an identical component and renames a different one with the same ID', () => {
+    const src = withNested();
+    const outer = src.components!.find((c) => c.name === 'Outer')!;
+    const inst = { id: 'x1', kind: 'instance', props: { component: outer.id } };
+    const dst = doc();
+    D.importNodes(dst, [inst], src.components!);
+    D.importNodes(dst, [inst], src.components!);
+    expect(dst.components).toHaveLength(2); // shared the second time
+
+    const other = doc();
+    other.components = [{ id: outer.id, name: 'Something else', root: { id: 'n_z', kind: 'text' } }];
+    const [copy] = D.importNodes(other, [inst], src.components!);
+    expect(copy.props?.component).not.toBe(outer.id);
+    expect(other.components.find((c) => c.id === copy.props?.component)?.name).toBe('Outer');
+    expect(other.components.find((c) => c.id === outer.id)?.name).toBe('Something else');
+  });
+});
+
+describe('overlay placement', () => {
+  function withOverlay(): EaselDocument {
+    const d = doc();
+    d.screens[0].overlays = [{ id: 'n_ov', kind: 'text', props: { text: 'Hi', anchor: 'bottomRight', offsetX: -2 } }];
+    return d;
+  }
+
+  it('survives wrap and unwrap', () => {
+    const d = withOverlay();
+    const box = D.wrapNode(d, 'n_ov', 'column')!;
+    expect(box.props).toMatchObject({ anchor: 'bottomRight', offsetX: -2 });
+    expect(D.findNode(d, 'n_ov')!.node.props?.anchor).toBeUndefined();
+    D.unwrapNode(d, box.id);
+    expect(d.screens[0].overlays![0].props).toMatchObject({ anchor: 'bottomRight', offsetX: -2 });
+  });
+
+  it('survives make component and detach', () => {
+    const d = withOverlay();
+    D.makeComponent(d, 'n_ov', 'Toast');
+    const inst = d.screens[0].overlays![0];
+    expect(inst.props).toMatchObject({ anchor: 'bottomRight', offsetX: -2 });
+    const copy = D.detachInstance(d, inst.id)!;
+    expect(copy.props).toMatchObject({ anchor: 'bottomRight', offsetX: -2, text: 'Hi' });
+  });
+});

@@ -72,7 +72,7 @@ test('resize a block in whole cells with the handle', async ({ page }) => {
   await drag(page, from, { x: from.x + 10 * w + 2, y: from.y });
   await expect(page.getByRole('radio', { name: 'Fixed' }).first()).toHaveAttribute('aria-checked', 'true');
   await expect(page.locator('input[aria-label="Width in cells"]')).toHaveValue('26');
-  await expect(page.getByTestId('selection')).toContainText('26×1');
+  await expect(page.getByTestId('selection-size')).toContainText('26×1');
   // The bottom handle sets a fixed height.
   const s = await center(page.locator('[data-handle=s]'));
   const { h } = await cellSize(page);

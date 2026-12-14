@@ -24,7 +24,7 @@ A screen is what Lip Gloss can express:
 | Padding, margin, border, colors, bold, italic… | `lipgloss.Style` |
 | Width / height: hug, fixed, fill | `Style.Width` / `Height`, computed from `tea.WindowSizeMsg` for fill |
 | Overlay | `lipgloss.NewLayer` / `NewCompositor`, placed by anchor and offset |
-| Your components | a Go function each, in `components.go` |
+| Your components | a Go function each (`renderCard`), in `components.go` |
 
 Fill blocks share the space their container leaves after the other blocks, so a screen adapts to the terminal: switch the preview between 80×24, 100×30, 120×40 or any size to see it.
 
@@ -36,13 +36,13 @@ For a design with screens *Inbox* and *Settings* you get:
 my-app/
   README.md
   go.mod, go.sum   charm.land/bubbletea/v2 and charm.land/lipgloss/v2, pinned
-  main.go          picks a screen with -screen, quits on q or ctrl+c
-  inbox.go         type inboxModel: Init, Update (keeps the window size), View
-  settings.go
-  components.go    your reusable components, if any
+  main.go            picks a screen with -screen, quits on q or ctrl+c
+  inbox_screen.go    type inboxModel: Init, Update (keeps the window size), View
+  settings_screen.go
+  components.go      your reusable components (renderCard, …), if any
 ```
 
-Each screen file declares its styles as package variables and has one view method per container, written the way you would by hand:
+Each screen file declares its styles as package variables and has one view method per container, written the way you would by hand. Block names become Go names (a block called "Body" gives `bodyView`); easel keeps them from clashing with each other, with Go keywords and with the generated package-level names:
 
 ```go
 func (m inboxModel) bodyView(width, height int) string {

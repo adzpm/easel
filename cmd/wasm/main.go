@@ -7,6 +7,7 @@
 //	easelCore.validate(doc)     -> {ok} | {error, problems}
 //	easelCore.render(request)   -> RenderResult | {error}
 //	easelCore.generate(doc)     -> Export | {error}
+//	easelCore.checkModule(path) -> "" | why the Go module path is invalid
 //
 // A render request is {"doc": Document, "screen" | "component": id,
 // "width": n, "height": n, "external": {...}}.
@@ -32,6 +33,16 @@ func main() {
 		"validate": jsonFunc(validate),
 		"render":   jsonFunc(render),
 		"generate": jsonFunc(generate),
+		// checkModule(path) returns "" or why path cannot be a Go module.
+		"checkModule": js.FuncOf(func(_ js.Value, args []js.Value) any {
+			if len(args) != 1 || args[0].Type() != js.TypeString {
+				return "expected one string"
+			}
+			if err := doc.CheckModule(args[0].String()); err != nil {
+				return err.Error()
+			}
+			return ""
+		}),
 	}
 	js.Global().Set("easelCore", js.ValueOf(api))
 	if ready := js.Global().Get("easelCoreReady"); ready.Type() == js.TypeFunction {

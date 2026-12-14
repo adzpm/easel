@@ -7,6 +7,13 @@
 
   let { editor }: { editor: Editor } = $props();
 
+  let showKeys = $state(false);
+
+  function usedText(n: number): string {
+    return n === 0 ? 'Not used yet' : n === 1 ? 'Used once' : `Used ${n} times`;
+  }
+  let moduleError = $state('');
+
   const GROUP_ORDER = ['Content', 'Component', 'Layout', 'Spacing', 'Border', 'Style', 'Overlay'];
   const FLAG_GLYPHS: Record<string, string> = {
     bold: 'B',
@@ -182,7 +189,7 @@
             <label for="comp-name">Name</label>
             <input id="comp-name" value={component.name} onchange={(e) => editor.renameTarget(component.id, e.currentTarget.value)} />
           </div>
-          <p class="note">Used {instancesOf(editor.doc, component.id).length} times. It becomes a Go function in components.go.</p>
+          <p class="note">{usedText(instancesOf(editor.doc, component.id).length)}. It becomes a Go function in components.go.</p>
           <div class="actions">
             <button class="ghost" onclick={() => editor.show({ type: 'screen', id: editor.doc.screens[0].id })}>Back to screens</button>
             <button class="ghost danger" onclick={() => editor.deleteTarget()}>Delete component</button>
@@ -200,15 +207,28 @@
           <input
             id="doc-module"
             class="mono"
+            class:invalid={!!moduleError}
             placeholder="from the name"
             value={editor.doc.module ?? ''}
             spellcheck="false"
-            onchange={(e) => editor.setModule(e.currentTarget.value)}
+            aria-invalid={!!moduleError}
+            aria-describedby={moduleError ? 'module-error' : undefined}
+            oninput={(e) => (moduleError = editor.checkModule(e.currentTarget.value))}
+            onchange={(e) => {
+              moduleError = editor.checkModule(e.currentTarget.value);
+              if (!moduleError) editor.setModule(e.currentTarget.value);
+            }}
           />
         </div>
+        {#if moduleError}
+          <p class="field-error" id="module-error" role="alert">{moduleError}. The export keeps the last valid module.</p>
+        {/if}
       </section>
       <section class="group keys">
-        <h3 class="section-title">Keys</h3>
+        <button class="ghost help" aria-expanded={showKeys} onclick={() => (showKeys = !showKeys)} title="Keyboard shortcuts">
+          <span class="q" aria-hidden="true">?</span> Keyboard shortcuts
+        </button>
+        {#if showKeys}
         <dl>
           <dt>↑ ↓ ← →</dt><dd>move through the layers</dd>
           <dt>⌥↑ ⌥↓</dt><dd>reorder</dd>
@@ -220,6 +240,7 @@
           <dt>⌥{MOD}K ⌥{MOD}B</dt><dd>component, detach</dd>
           <dt>{MOD}S {MOD}O {MOD}E</dt><dd>save, open, export</dd>
         </dl>
+        {/if}
       </section>
     </div>
   {/if}
@@ -403,7 +424,41 @@
     color: var(--text-dim);
   }
 
+  .keys {
+    border-bottom: 0;
+  }
+
+  .help {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: -6px;
+    font-size: 11.5px;
+    color: var(--text-faint);
+  }
+
+  .q {
+    display: inline-grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 1px solid var(--line-strong);
+    font-size: 10px;
+  }
+
+  .field-error {
+    margin: -2px 0 8px 92px;
+    color: var(--danger);
+    font-size: 11px;
+  }
+
+  input.invalid {
+    border-color: var(--danger);
+  }
+
   .keys dl {
+    margin-top: 8px !important;
     display: grid;
     grid-template-columns: auto 1fr;
     gap: 3px 10px;

@@ -107,6 +107,13 @@
     </button>
   </header>
 
+  {#if editor.conflict}
+    <div class="banner" role="alert">
+      <span>This project was changed in another tab. Changes made here are not being saved.</span>
+      <button class="ghost" onclick={() => editor.loadOtherTab()}>Load the other version</button>
+      <button class="ghost" onclick={() => editor.keepThisTab()}>Keep this one</button>
+    </div>
+  {/if}
   <div class="stage-area">
     <Terminal {editor} />
     {#if editor.exportOpen}
@@ -258,6 +265,26 @@
   .export.on {
     background: var(--accent);
     color: #15121f;
+  }
+
+  .banner {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 12px;
+    border-bottom: 1px solid rgba(231, 182, 92, 0.3);
+    background: rgba(231, 182, 92, 0.08);
+    color: var(--warn);
+    font-size: 12px;
+  }
+
+  .banner span {
+    flex: 1;
+  }
+
+  .banner .ghost {
+    color: var(--text);
+    border-color: var(--line-strong);
   }
 
   .stage-area {

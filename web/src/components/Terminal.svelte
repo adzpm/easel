@@ -304,7 +304,16 @@
   });
 </script>
 
-<div class="viewport" bind:clientWidth={viewW} bind:clientHeight={viewH}>
+<div
+  class="viewport"
+  bind:clientWidth={viewW}
+  bind:clientHeight={viewH}
+  role="presentation"
+  onpointerdown={(e) => {
+    // A click on the empty workspace around the terminal clears the selection.
+    if (e.button === 0 && !(e.target as HTMLElement).closest('.stage')) editor.select(null);
+  }}
+>
   <div class="frame-wrap">
     {#if result}
       <div
@@ -342,9 +351,6 @@
         {/if}
         {#if selectedBox && !editor.drag}
           <div class="selection" style={px(selectedBox)} data-testid="selection">
-            <span class="tag" class:below={selectedBox.y < 2}>
-              {selectedLabel}<span class="dim">{selectedBox.w}×{selectedBox.h}</span>
-            </span>
             {#if resizable}
               <span class="handle e" role="presentation" data-handle="e" onpointerdown={(e) => startResize(e, 'x')}></span>
               <span class="handle s" role="presentation" data-handle="s" onpointerdown={(e) => startResize(e, 'y')}></span>
@@ -355,6 +361,9 @@
       </div>
       <p class="caption mono">
         {targetName} · {result.width}×{result.height}
+        {#if selectedBox}
+          <span class="picked" data-testid="selection-size">· {selectedLabel} <span class="size">{selectedBox.w}×{selectedBox.h}</span></span>
+        {/if}
         {#if result.contentWidth > result.width || result.contentHeight > result.height}
           <span class="overflow">· the view is {result.contentWidth}×{result.contentHeight}: a terminal cuts what does not fit</span>
         {/if}
@@ -410,33 +419,6 @@
       0 0 0 1px rgba(0, 0, 0, 0.35);
   }
 
-  .tag {
-    position: absolute;
-    left: -1px;
-    bottom: 100%;
-    margin-bottom: 3px;
-    display: flex;
-    gap: 6px;
-    padding: 1px 6px;
-    border-radius: 3px;
-    background: var(--accent);
-    color: #15121f;
-    font-size: 11px;
-    font-weight: 600;
-    white-space: nowrap;
-  }
-
-  .tag.below {
-    bottom: auto;
-    top: 100%;
-    margin: 3px 0 0;
-  }
-
-  .tag .dim {
-    font-family: var(--mono);
-    font-weight: 400;
-    opacity: 0.7;
-  }
 
   .handle {
     position: absolute;
@@ -478,6 +460,14 @@
     pointer-events: none;
     background: var(--accent);
     border-radius: 1px;
+  }
+
+  .picked {
+    color: var(--accent-strong);
+  }
+
+  .picked .size {
+    color: var(--text-dim);
   }
 
   .caption {

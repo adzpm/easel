@@ -79,3 +79,51 @@ export async function center(l: Locator): Promise<{ x: number; y: number }> {
   const b = (await l.boundingBox())!;
   return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
 }
+
+/** Opens easel with raw text stored as the project. */
+export async function openWithStored(page: Page, raw: string) {
+  await page.addInitScript((text) => {
+    if (sessionStorage.getItem('easel-test-init')) return;
+    sessionStorage.setItem('easel-test-init', '1');
+    localStorage.clear();
+    localStorage.setItem('easel.document.v1', text);
+  }, raw);
+  await page.goto('/');
+}
+
+/** A starter-like document with an Outer component that nests Inner. */
+export function nestedComponentsDoc() {
+  return {
+    format: 'easel',
+    version: 1,
+    name: 'Nested',
+    screens: [
+      {
+        id: 's_main',
+        name: 'Main',
+        root: {
+          id: 'n_root',
+          kind: 'container',
+          props: { width: { mode: 'fill' }, height: { mode: 'fill' } },
+          children: [{ id: 'n_use', kind: 'instance', props: { component: 'c_outer' } }],
+        },
+      },
+    ],
+    components: [
+      { id: 'c_inner', name: 'Inner', root: { id: 'n_in', kind: 'text', props: { text: 'inner part' } } },
+      {
+        id: 'c_outer',
+        name: 'Outer',
+        root: {
+          id: 'n_out',
+          kind: 'container',
+          props: { border: 'rounded' },
+          children: [
+            { id: 'n_ot', kind: 'text', props: { text: 'outer part' } },
+            { id: 'n_oi', kind: 'instance', props: { component: 'c_inner' } },
+          ],
+        },
+      },
+    ],
+  };
+}

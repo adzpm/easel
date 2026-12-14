@@ -5,7 +5,9 @@ import { Core, CoreError } from './core';
 import * as D from './doc';
 import type { Component, EaselDocument, EaselNode, Kind, PropValue, RenderResult, Target } from './types';
 
-const STORAGE_KEY = 'easel.document.v1';
+export const STORAGE_KEY = 'easel.document.v1';
+/** Where a stored project that could not be opened is kept, untouched. */
+export const BACKUP_PREFIX = 'easel.document.v1.unreadable.';
 const CLIP_MARK = 'easel-clipboard';
 
 export interface SizePreset {
@@ -67,23 +69,88 @@ export class Editor {
   private clipboard: string | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
 
+  /**
+   * Set when the project stored in this browser could not be opened. The
+   * editor then shows a recovery screen and saves nothing until the user
+   * chooses what to do; the stored text is kept under backupKey.
+   */
+  recovery = $state<{ message: string; raw: string; backupKey: string } | null>(null);
+  /** Set when another tab saved the project: this tab stops saving. */
+  conflict = $state(false);
+  private lastWritten: string | null = null;
+
   constructor(core: Core) {
     this.core = core;
     const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
     if (saved) {
       try {
         const s = JSON.parse(saved) as Partial<Snapshot> & { size?: { w: number; h: number } };
-        if (s.doc) {
-          core.validate(s.doc);
-          this.doc = s.doc;
-          this.target = s.target ?? { type: 'screen', id: s.doc.screens[0].id };
-          if (s.size) this.size = s.size;
+        if (!s || typeof s !== 'object' || !s.doc) throw new Error('it holds no easel document');
+        core.validate(s.doc);
+        this.doc = s.doc;
+        this.target = s.target ?? { type: 'screen', id: s.doc.screens[0].id };
+        const size = s.size;
+        if (size && Number.isInteger(size.w) && Number.isInteger(size.h) && size.w >= 1 && size.h >= 1 && size.w <= 1000 && size.h <= 1000) {
+          this.size = { w: size.w, h: size.h };
         }
-      } catch {
-        // A stored document this build cannot read: start fresh.
+        this.lastWritten = saved;
+      } catch (e) {
+        // Never throw stored work away: keep the text, say so, save nothing.
+        let backupKey = Object.keys(localStorage).find((k) => k.startsWith(BACKUP_PREFIX) && localStorage.getItem(k) === saved);
+        try {
+          if (!backupKey) {
+            backupKey = BACKUP_PREFIX + new Date(Date.now()).toISOString(); // eslint-disable-line svelte/prefer-svelte-reactivity
+            localStorage.setItem(backupKey, saved);
+          }
+        } catch {
+          // storage full: the text is still in STORAGE_KEY, which we do not touch
+        }
+        this.recovery = { message: e instanceof Error ? e.message : String(e), raw: saved, backupKey: backupKey ?? STORAGE_KEY };
       }
     }
     if (!D.roots(this.doc, this.target).length) this.target = { type: 'screen', id: this.doc.screens[0].id };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('storage', (e) => {
+        if (e.key === STORAGE_KEY && e.newValue !== null && e.newValue !== this.lastWritten && !this.recovery) {
+          this.conflict = true;
+        }
+      });
+      window.addEventListener('pagehide', () => this.flush());
+    }
+  }
+
+  /** Leaves the recovery screen with a new project; the backup stays. */
+  recoverWithNewProject() {
+    this.recovery = null;
+    D.replaceDocument(this.doc, D.starterDocument());
+    this.show({ type: 'screen', id: this.doc.screens[0].id });
+    this.flush();
+  }
+
+  /** Takes the version another tab saved. */
+  loadOtherTab() {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    this.conflict = false;
+    if (!saved) return;
+    try {
+      const s = JSON.parse(saved) as Snapshot;
+      this.core.validate(s.doc);
+      this.past.push(this.snapshot());
+      D.replaceDocument(this.doc, s.doc);
+      this.target = D.roots(this.doc, s.target).length ? s.target : { type: 'screen', id: this.doc.screens[0].id };
+      this.selection = null;
+      this.lastWritten = saved;
+      this.afterChange();
+      this.say("Loaded the other tab's version. Undo brings yours back");
+    } catch (e) {
+      this.say('Cannot load the other version: ' + (e as Error).message, 'error');
+    }
+  }
+
+  /** Keeps this tab's version, overwriting the other tab's. */
+  keepThisTab() {
+    this.conflict = false;
+    this.flush();
   }
 
   // ----- rendering -----
@@ -157,15 +224,24 @@ export class Editor {
     this.persist();
   }
 
+  /** Saves to this browser soon. */
   persist() {
     clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({ doc: this.doc, target: this.target, size: this.size }));
-      } catch {
-        // storage full or disabled: the file menu still works
-      }
-    }, 250);
+    this.saveTimer = setTimeout(() => this.flush(), 250);
+  }
+
+  /** Saves to this browser now, unless that would overwrite other work. */
+  flush() {
+    clearTimeout(this.saveTimer);
+    if (this.recovery || this.conflict) return;
+    try {
+      const text = JSON.stringify({ doc: this.doc, target: this.target, size: this.size });
+      if (text === this.lastWritten) return;
+      localStorage.setItem(STORAGE_KEY, text);
+      this.lastWritten = text;
+    } catch {
+      // storage full or disabled: the file menu still works
+    }
   }
 
   say(text: string, tone: 'info' | 'error' = 'info') {
@@ -355,7 +431,9 @@ export class Editor {
   }
 
   private clipText(node: EaselNode): string {
-    return JSON.stringify({ [CLIP_MARK]: 1, nodes: [node], components: this.doc.components ?? [] });
+    const used = D.usedComponents([node], this.doc.components ?? []);
+    const components = (this.doc.components ?? []).filter((c) => used.has(c.id));
+    return JSON.stringify({ [CLIP_MARK]: 1, nodes: [node], components });
   }
 
   async copy(cut = false) {
@@ -397,20 +475,10 @@ export class Editor {
     if (!at.parentId) return this.say('Select a container to paste into', 'error');
     let last: EaselNode | null = null;
     this.edit((doc) => {
-      // Components the pasted blocks use come along when this document
-      // does not have them (pasting from another project).
-      for (const c of data.components ?? []) {
-        if (c && !doc.components?.some((x) => x.id === c.id)) {
-          const used = data.nodes.some((n) => JSON.stringify(n).includes(`"${c.id}"`));
-          if (used) {
-            if (!doc.components) doc.components = [];
-            doc.components.push(D.clone(c));
-          }
-        }
-      }
+      // The components the blocks use come along (from another project).
+      const copies = D.importNodes(doc, data.nodes, (data.components ?? []).filter(Boolean));
       let i = at.index;
-      for (const n of data.nodes) {
-        const copy = D.cloneNode(doc, n);
+      for (const copy of copies) {
         D.insertNode(doc, at.parentId, i++, copy);
         last = copy;
       }
@@ -526,7 +594,7 @@ export class Editor {
       this.show({ type: 'screen', id: this.doc.screens[Math.max(0, i - 1)].id });
     } else {
       const uses = D.instancesOf(this.doc, t.id).length;
-      if (uses > 0) return this.say(`The component is used ${uses} time${uses > 1 ? 's' : ''}: detach those first`, 'error');
+      if (uses > 0) return this.say(`The component is used ${uses} time${uses > 1 ? 's' : ''}: detach those copies first`, 'error');
       this.edit((doc) => {
         doc.components = (doc.components ?? []).filter((c) => c.id !== t.id);
       });
@@ -569,7 +637,13 @@ export class Editor {
     }, 'docname');
   }
 
+  /** Why a Go module path cannot be used, or "" when it can. */
+  checkModule(module: string): string {
+    return this.core.checkModule(module.trim());
+  }
+
   setModule(module: string) {
+    if (this.checkModule(module)) return;
     this.edit((doc) => {
       if (module.trim()) doc.module = module.trim();
       else delete doc.module;
@@ -579,7 +653,7 @@ export class Editor {
   // ----- files -----
 
   newProject() {
-    this.edit((doc) => Object.assign(doc, D.starterDocument()));
+    this.edit((doc) => D.replaceDocument(doc, D.starterDocument()));
     this.show({ type: 'screen', id: this.doc.screens[0].id });
     this.say('New project. Undo brings the previous one back');
   }
@@ -593,10 +667,8 @@ export class Editor {
     } catch (e) {
       return this.say(`Cannot open ${fileName}: ${(e as Error).message}`, 'error');
     }
-    this.edit((d) => {
-      for (const k of Object.keys(d)) delete (d as unknown as Record<string, unknown>)[k];
-      Object.assign(d, doc);
-    });
+    this.recovery = null;
+    this.edit((d) => D.replaceDocument(d, doc));
     this.show({ type: 'screen', id: doc.screens[0].id });
     this.say(`Opened ${fileName}`);
   }

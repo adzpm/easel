@@ -8,6 +8,7 @@ interface CoreAPI {
   validate(doc: string): string;
   render(req: string): string;
   generate(doc: string): string;
+  checkModule(path: string): string;
 }
 
 declare global {
@@ -86,6 +87,11 @@ export class Core {
 
   generate(doc: EaselDocument): Export {
     return this.call<Export>((s) => this.api.generate(s), doc);
+  }
+
+  /** Why path cannot be the Go module of an export, or "". */
+  checkModule(path: string): string {
+    return this.api.checkModule(path);
   }
 
   validate(doc: EaselDocument): void {

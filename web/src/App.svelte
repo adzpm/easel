@@ -6,6 +6,7 @@
   import Sidebar from './components/Sidebar.svelte';
   import Workspace from './components/Workspace.svelte';
   import Inspector from './components/Inspector.svelte';
+  import Recovery from './components/Recovery.svelte';
 
   let editor = $state<Editor | null>(null);
   let failure = $state<string | null>(null);
@@ -28,6 +29,17 @@
   function inField(t: EventTarget | null): boolean {
     const el = t as HTMLElement | null;
     return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+  }
+
+  /** Focus is on a control of the properties panel (a radio, a switch…). */
+  function inPanel(t: EventTarget | null): boolean {
+    const el = t as HTMLElement | null;
+    return !!el?.closest?.('.inspector, .sheet, .recovery, .banner');
+  }
+
+  function onButton(t: EventTarget | null): boolean {
+    const el = t as HTMLElement | null;
+    return !!el && (el.tagName === 'BUTTON' || el.getAttribute?.('role') === 'button');
   }
 
   async function openFile(ed: Editor) {
@@ -57,10 +69,18 @@
       ed.exportOpen = !ed.exportOpen;
       return;
     }
-    if (inField(e.target)) {
-      if (e.key === 'Escape') (e.target as HTMLElement).blur();
+    if (ed.recovery) return;
+    if (inField(e.target) || inPanel(e.target)) {
+      // The control has the keys: Backspace on a focused radio must not
+      // delete the selected block.
+      if (e.key === 'Escape') {
+        if (ed.exportOpen && (e.target as HTMLElement).closest?.('.sheet')) ed.exportOpen = false;
+        else (e.target as HTMLElement).blur();
+      }
       return;
     }
+    // A focused button keeps Enter and Space for itself.
+    if (onButton(e.target) && (e.key === 'Enter' || e.key === ' ')) return;
     if (mod && (code === 'Equal' || code === 'Minus' || code === 'Digit0')) {
       e.preventDefault();
       ed.zoom = code === 'Digit0' ? 1 : Math.max(0.5, Math.min(2.5, ed.zoom + (code === 'Equal' ? 0.125 : -0.125)));
@@ -174,9 +194,20 @@
   }
 </script>
 
-<svelte:window onkeydown={onKey} onpointermove={onPointerMove} onpointerup={onPointerUp} />
+<!-- A message goes away with the next action. -->
+<svelte:window
+  onkeydowncapture={(e) => {
+    if (editor && !['Shift', 'Meta', 'Control', 'Alt'].includes(e.key)) editor.status = null;
+  }}
+  onpointerdowncapture={() => editor && (editor.status = null)}
+  onkeydown={onKey}
+  onpointermove={onPointerMove}
+  onpointerup={onPointerUp}
+/>
 
-{#if editor}
+{#if editor?.recovery}
+  <Recovery {editor} />
+{:else if editor}
   <main class="app" class:dragging={!!editor.drag}>
     <Sidebar {editor} />
     <Workspace {editor} />
