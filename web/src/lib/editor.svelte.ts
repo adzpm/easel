@@ -43,6 +43,29 @@ interface Snapshot {
   selection: string | null;
 }
 
+/** The document in parsed JSON: a design, or the browser storage wrapper. */
+export function documentOf(v: unknown): EaselDocument {
+  if (v && typeof v === 'object' && !('format' in v) && 'doc' in v && v.doc && typeof v.doc === 'object') {
+    return v.doc as EaselDocument;
+  }
+  return v as EaselDocument;
+}
+
+/**
+ * The text to download from the recovery screen: the document alone when
+ * the stored text holds one, so that Open reads it, and the raw text
+ * otherwise.
+ */
+export function recoveryFile(raw: string): string {
+  try {
+    const doc = documentOf(JSON.parse(raw));
+    if (doc && typeof doc === 'object') return JSON.stringify(doc, null, 2) + '\n';
+  } catch {
+    // not JSON: keep every byte
+  }
+  return raw;
+}
+
 export class Editor {
   readonly core: Core;
   doc = $state<EaselDocument>(D.starterDocument());
@@ -84,7 +107,10 @@ export class Editor {
     const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
     if (saved) {
       try {
-        const s = JSON.parse(saved) as Partial<Snapshot> & { size?: { w: number; h: number } };
+        const parsed = JSON.parse(saved);
+        const s = (parsed && typeof parsed === 'object' && 'format' in parsed ? { doc: parsed } : parsed) as Partial<Snapshot> & {
+          size?: { w: number; h: number };
+        };
         if (!s || typeof s !== 'object' || !s.doc) throw new Error('it holds no easel document');
         core.validate(s.doc);
         this.doc = s.doc;
@@ -187,17 +213,28 @@ export class Editor {
    * Runs one edit of the document. Edits with the same coalesce key in quick
    * succession (typing, dragging a handle) undo as one step.
    */
-  edit(fn: (doc: EaselDocument) => void, coalesce?: string) {
+  edit(fn: (doc: EaselDocument) => void, coalesce?: string, what = 'That change'): boolean {
+    const before = this.snapshot();
+    fn(this.doc);
+    // Nothing the core rejects enters the history or the browser storage:
+    // a document that does not validate could not be opened again.
+    try {
+      this.core.validate(this.doc);
+    } catch (e) {
+      this.restore(before);
+      this.say(`${what} was not made: ${(e as Error).message}`, 'error');
+      return false;
+    }
     const now = performance.now();
     if (!(coalesce && coalesce === this.lastKey && now - this.lastTime < 1200)) {
-      this.past.push(this.snapshot());
+      this.past.push(before);
       if (this.past.length > 300) this.past.shift();
     }
     this.lastKey = coalesce ?? '';
     this.lastTime = now;
     this.future = [];
-    fn(this.doc);
     this.afterChange();
+    return true;
   }
 
   undo() {
@@ -259,6 +296,8 @@ export class Editor {
   }
 
   select(id: string | null) {
+    // An edit that was refused leaves no node behind to select.
+    if (id && !D.findNode(this.doc, id)) return;
     this.selection = id;
     this.renaming = null;
   }
@@ -474,7 +513,7 @@ export class Editor {
     const at = this.insertionPoint();
     if (!at.parentId) return this.say('Select a container to paste into', 'error');
     let last: EaselNode | null = null;
-    this.edit((doc) => {
+    const ok = this.edit((doc) => {
       // The components the blocks use come along (from another project).
       const copies = D.importNodes(doc, data.nodes, (data.components ?? []).filter(Boolean));
       let i = at.index;
@@ -482,14 +521,8 @@ export class Editor {
         D.insertNode(doc, at.parentId, i++, copy);
         last = copy;
       }
-    });
-    try {
-      this.core.validate(this.doc);
-    } catch (e) {
-      this.undo();
-      this.future = [];
-      return this.say('Cannot paste here: ' + (e as Error).message, 'error');
-    }
+    }, undefined, 'The paste');
+    if (!ok) return;
     if (last) this.select((last as EaselNode).id);
     this.say('Pasted');
   }
@@ -525,7 +558,7 @@ export class Editor {
     let box: EaselNode | null = null;
     this.edit((doc) => {
       box = D.wrapNode(doc, p.node.id, direction);
-    });
+    }, undefined, 'The wrap');
     if (box) this.select((box as EaselNode).id);
   }
 
@@ -658,11 +691,14 @@ export class Editor {
     this.say('New project. Undo brings the previous one back');
   }
 
-  /** Opens a document from JSON text. */
+  /**
+   * Opens a document from JSON text: a saved design, or the text easel keeps
+   * in browser storage ({doc, target, size}).
+   */
   open(text: string, fileName = 'the file') {
     let doc: EaselDocument;
     try {
-      doc = JSON.parse(text);
+      doc = documentOf(JSON.parse(text));
       this.core.validate(doc);
     } catch (e) {
       return this.say(`Cannot open ${fileName}: ${(e as Error).message}`, 'error');

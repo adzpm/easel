@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Editor } from '../lib/editor.svelte';
+  import { recoveryFile, type Editor } from '../lib/editor.svelte';
   import { download, pickFile } from '../lib/files';
 
   let { editor }: { editor: Editor } = $props();
@@ -20,7 +20,7 @@
     copy, open another design, or start a new project.
   </p>
   <div class="actions">
-    <button class="primary" onclick={() => download('unreadable-project.easel.json', r.raw, 'application/json')}>Download the saved project</button>
+    <button class="primary" onclick={() => download('recovered-project.easel.json', recoveryFile(r.raw), 'application/json')}>Download the saved project</button>
     <button onclick={open}>Open a file…</button>
     <button onclick={() => editor.recoverWithNewProject()}>Start a new project</button>
   </div>

@@ -7,16 +7,21 @@ import { cell, clickText, find, layer, layerLabels, nestedComponentsDoc, openEdi
 
 const KEY = 'easel.document.v1';
 
+function futureDoc(version: number) {
+  return {
+    format: 'easel',
+    version,
+    name: 'From the future',
+    screens: [{ id: 's_a', name: 'Main', root: { id: 'n_a', kind: 'text', props: { text: 'saved by a newer easel' } } }],
+  };
+}
+
 test('an unreadable saved project is kept, offered for download and never overwritten', async ({ page }) => {
-  const raw = JSON.stringify({ doc: { format: 'easel', version: 99, name: 'From the future', screens: [] } });
+  const raw = JSON.stringify({ doc: futureDoc(99), target: { type: 'screen', id: 's_a' }, size: { w: 80, h: 24 } });
   await openWithStored(page, raw);
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText('could not be opened');
   await expect(dialog).toContainText('version 99');
-  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download the saved project' }).click()]);
-  const path = join(mkdtempSync(join(tmpdir(), 'easel-rec-')), 'p.json');
-  await download.saveAs(path);
-  expect(readFileSync(path, 'utf8')).toBe(raw);
   // Nothing was written: not after a while, not after a reload.
   await page.waitForTimeout(400);
   expect(await page.evaluate((k) => localStorage.getItem(k), KEY)).toBe(raw);
@@ -28,6 +33,53 @@ test('an unreadable saved project is kept, offered for download and never overwr
   await expect.poll(() => screenText(page)).toContain('Hello from easel');
   const backups = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('easel.document.v1.unreadable.')).map((k) => localStorage.getItem(k)));
   expect(backups).toEqual([raw]);
+});
+
+test('the recovery download is a design that Open reads', async ({ page }) => {
+  const raw = JSON.stringify({ doc: futureDoc(99), target: { type: 'screen', id: 's_a' }, size: { w: 80, h: 24 } });
+  await openWithStored(page, raw);
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download the saved project' }).click()]);
+  const dir = mkdtempSync(join(tmpdir(), 'easel-rec-'));
+  const path = join(dir, download.suggestedFilename());
+  await download.saveAs(path);
+  const saved = JSON.parse(readFileSync(path, 'utf8'));
+  expect(saved).toEqual(futureDoc(99)); // the document itself, not the storage wrapper
+  // Open reads it as a design and says why this easel cannot use it...
+  let [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Open a file…' }).click()]);
+  await chooser.setFiles(path);
+  await expect(page.getByRole('alertdialog').getByRole('status')).toContainText('newer than this easel');
+  // ...and opens it once it is a version this easel reads.
+  writeFileSync(path, JSON.stringify({ ...saved, version: 1 }));
+  [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Open a file…' }).click()]);
+  await chooser.setFiles(path);
+  await expect(stage(page)).toBeVisible();
+  await expect.poll(() => screenText(page)).toContain('saved by a newer easel');
+  await expect(page.getByLabel('Project name')).toHaveValue('From the future');
+});
+
+test('Open also reads the text easel keeps in browser storage', async ({ page }) => {
+  await openEditor(page);
+  const wrapper = JSON.stringify({ doc: { ...futureDoc(1), name: 'Wrapped' }, target: { type: 'screen', id: 's_a' }, size: { w: 80, h: 24 } });
+  const path = join(mkdtempSync(join(tmpdir(), 'easel-wrap-')), 'storage.json');
+  writeFileSync(path, wrapper);
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('ControlOrMeta+O')]);
+  await chooser.setFiles(path);
+  await expect(page.getByLabel('Project name')).toHaveValue('Wrapped');
+});
+
+test('an edit past a limit is refused and the saved project stays openable', async ({ page }) => {
+  await openEditor(page);
+  await clickText(page, 'Hello from easel');
+  // Each wrap nests the title one level deeper; easel handles 64 levels.
+  for (let i = 0; i < 66; i++) await page.keyboard.press('ControlOrMeta+G');
+  await expect(page.getByRole('status')).toContainText('The wrap was not made');
+  await expect(page.getByRole('status')).toContainText('levels deep');
+  const depth = await page.locator('[role=treeitem]').evaluateAll((rows) => Math.max(...rows.map((r) => Number(r.getAttribute('aria-level')))));
+  expect(depth).toBe(64);
+  expect(await screenText(page)).toContain('Hello from easel');
+  await page.reload();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect.poll(() => screenText(page)).toContain('Hello from easel');
 });
 
 test('opening an invalid file leaves the project as it was', async ({ page }) => {
