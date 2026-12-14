@@ -38,7 +38,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	var src strings.Builder
 	src.WriteString("package main\n\nimport (\n")
 	for _, p := range imports {

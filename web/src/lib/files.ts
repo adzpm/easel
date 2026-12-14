@@ -1,6 +1,6 @@
 // Saving files from the browser and opening them.
 
-export function download(name: string, data: BlobPart, type: string): void {
+export function download(name: string, data: string | Uint8Array<ArrayBuffer>, type: string): void {
   const url = URL.createObjectURL(new Blob([data], { type }));
   const a = document.createElement('a');
   a.href = url;

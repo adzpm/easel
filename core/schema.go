@@ -1,0 +1,148 @@
+package core
+
+import (
+	"encoding/json"
+
+	"github.com/adzpm/easel/core/doc"
+)
+
+// DocumentSchema returns the JSON Schema of easel documents, with the
+// properties of every registered kind. schema/document.schema.json at the
+// repository root is this output (TestSchemaIsCurrent keeps it so).
+func DocumentSchema(reg *Registry) ([]byte, error) {
+	var kinds []string
+	var rules []any
+	for _, k := range reg.Kinds() {
+		kinds = append(kinds, k.Name)
+		props := map[string]any{}
+		for _, p := range k.Props {
+			props[p.Name] = propSchema(p)
+		}
+		then := map[string]any{
+			"properties": map[string]any{
+				"props": map[string]any{"type": "object", "properties": props, "additionalProperties": false},
+			},
+		}
+		if !k.Container {
+			then["properties"].(map[string]any)["children"] = map[string]any{"maxItems": 0}
+		}
+		if k.Name == "instance" {
+			then["required"] = []string{"props"}
+			then["properties"].(map[string]any)["props"].(map[string]any)["required"] = []string{"component"}
+		}
+		rules = append(rules, map[string]any{
+			"if":   map[string]any{"properties": map[string]any{"kind": map[string]any{"const": k.Name}}},
+			"then": then,
+		})
+	}
+	id := map[string]any{"type": "string", "pattern": `^[A-Za-z][A-Za-z0-9_-]{0,63}$`}
+	s := map[string]any{
+		"$schema":     "https://json-schema.org/draft/2020-12/schema",
+		"$id":         "https://github.com/adzpm/easel/schema/document.schema.json",
+		"title":       "easel document",
+		"description": "A project of terminal UI screens and reusable components, designed in easel.",
+		"type":        "object",
+		"required":    []string{"format", "version", "name", "screens"},
+		"properties": map[string]any{
+			"format":  map[string]any{"const": doc.Format},
+			"version": map[string]any{"type": "integer", "minimum": 1, "maximum": doc.Version},
+			"name":    map[string]any{"type": "string"},
+			"module":  map[string]any{"type": "string", "description": "Go module path of the export; defaults to the name."},
+			"screens": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{
+				"type":                 "object",
+				"required":             []string{"id", "name", "root"},
+				"additionalProperties": false,
+				"properties": map[string]any{
+					"id":       id,
+					"name":     map[string]any{"type": "string"},
+					"root":     map[string]any{"$ref": "#/$defs/node"},
+					"overlays": map[string]any{"type": "array", "items": map[string]any{"$ref": "#/$defs/node"}},
+				},
+			}},
+			"components": map[string]any{"type": "array", "items": map[string]any{
+				"type":                 "object",
+				"required":             []string{"id", "name", "root"},
+				"additionalProperties": false,
+				"properties": map[string]any{
+					"id":   id,
+					"name": map[string]any{"type": "string"},
+					"root": map[string]any{"$ref": "#/$defs/node"},
+				},
+			}},
+		},
+		"additionalProperties": false,
+		"$defs": map[string]any{
+			"node": map[string]any{
+				"type":                 "object",
+				"required":             []string{"id", "kind"},
+				"additionalProperties": false,
+				"properties": map[string]any{
+					"id":       id,
+					"kind":     map[string]any{"enum": kinds},
+					"name":     map[string]any{"type": "string"},
+					"props":    map[string]any{"type": "object"},
+					"children": map[string]any{"type": "array", "items": map[string]any{"$ref": "#/$defs/node"}},
+				},
+				"allOf": rules,
+			},
+		},
+	}
+	b, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
+func propSchema(p PropSpec) map[string]any {
+	s := map[string]any{"title": p.Label}
+	if p.Help != "" {
+		s["description"] = p.Help
+	}
+	ints := func() map[string]any {
+		m := map[string]any{"type": "integer"}
+		if p.Min != nil {
+			m["minimum"] = *p.Min
+		}
+		if p.Max != nil {
+			m["maximum"] = *p.Max
+		}
+		return m
+	}
+	switch p.Type {
+	case TypeString, TypeText, TypeComponent:
+		s["type"] = "string"
+	case TypeInt:
+		for k, v := range ints() {
+			s[k] = v
+		}
+	case TypeBool:
+		s["type"] = "boolean"
+	case TypeEnum:
+		var vals []string
+		for _, o := range p.Options {
+			vals = append(vals, o.Value)
+		}
+		s["enum"] = vals
+	case TypeColor:
+		s["type"] = "string"
+		s["pattern"] = `^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$`
+	case TypeSides:
+		s["type"] = "array"
+		s["items"] = ints()
+		s["minItems"], s["maxItems"] = 4, 4
+	case TypeEdges:
+		s["type"] = "array"
+		s["items"] = map[string]any{"type": "boolean"}
+		s["minItems"], s["maxItems"] = 4, 4
+	case TypeSize:
+		s["type"] = "object"
+		s["required"] = []string{"mode"}
+		s["additionalProperties"] = false
+		s["properties"] = map[string]any{
+			"mode":  map[string]any{"enum": []string{Hug, Fixed, Fill}},
+			"value": ints(),
+		}
+	}
+	return s
+}

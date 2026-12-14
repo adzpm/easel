@@ -46,7 +46,7 @@
   function downloadZip() {
     if (!('ok' in generated)) return;
     const entries = generated.ok.files.map((f) => ({ path: `${archive}/${f.path}`, content: f.content }));
-    download(`${archive}.zip`, zip(entries) as BlobPart, 'application/zip');
+    download(`${archive}.zip`, zip(entries) as Uint8Array<ArrayBuffer>, 'application/zip');
     editor.say(`Downloaded ${archive}.zip: unzip it and run go run . inside`);
   }
 </script>

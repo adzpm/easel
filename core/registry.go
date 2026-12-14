@@ -76,7 +76,7 @@ func (r *Registry) Register(k *Kind) {
 		if _, dup := k.props[p.Name]; dup {
 			panic(fmt.Sprintf("easel: kind %s has prop %s twice", k.Name, p.Name))
 		}
-		if err := validateProp(p, p.Default); err != nil && !(p.Type == TypeComponent) {
+		if err := validateProp(p, p.Default); err != nil && p.Type != TypeComponent {
 			panic(fmt.Sprintf("easel: kind %s: bad default: %v", k.Name, err))
 		}
 		k.props[p.Name] = p

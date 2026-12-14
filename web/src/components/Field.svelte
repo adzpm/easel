@@ -43,10 +43,8 @@
   const sideGlyphs = ['↑', '→', '↓', '←'];
   const quickColors = [...PALETTE.slice(0, 16), '#1a1b26', '#24283b', '#414868', '#7aa2f7', '#bb9af7', '#9ece6a', '#e0af68', '#f7768e'];
 
-  let colorDraft = $state('');
-  $effect(() => {
-    colorDraft = color;
-  });
+  // What the user types, reset whenever the value changes from outside.
+  let colorDraft = $derived(color);
 </script>
 
 {#if spec.type === 'string'}

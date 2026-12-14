@@ -256,9 +256,9 @@ type Emitter struct {
 	base        string // identifier prefix of the screen or component
 	recv        string // method receiver for screens, "" for component functions
 	currentComp string // ID of the component being written
-	local  map[string]bool
-	idents map[*doc.Node]string
-	styles map[*doc.Node]string
+	local       map[string]bool
+	idents      map[*doc.Node]string
+	styles      map[*doc.Node]string
 }
 
 // ordered is a declaration with its place in the file.
