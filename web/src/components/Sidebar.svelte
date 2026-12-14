@@ -1,0 +1,211 @@
+<script lang="ts">
+  import type { Editor } from '../lib/editor.svelte';
+  import { download, MOD, pickFile } from '../lib/files';
+  import { instancesOf } from '../lib/doc';
+  import Layers from './Layers.svelte';
+  import { pressToDrag } from './drag';
+
+  let { editor }: { editor: Editor } = $props();
+
+  const palette = $derived(editor.core.kinds.filter((k) => k.palette));
+  const components = $derived(editor.doc.components ?? []);
+
+  async function open() {
+    const f = await pickFile('.json,application/json');
+    if (f) editor.open(f.text, f.name);
+  }
+</script>
+
+<aside class="sidebar">
+  <header class="brand">
+    <span class="mark" aria-hidden="true">▚</span>
+    <input
+      class="project"
+      aria-label="Project name"
+      value={editor.doc.name}
+      onchange={(e) => editor.setDocName(e.currentTarget.value)}
+      spellcheck="false"
+    />
+    <div class="file">
+      <button class="ghost" title="New project" onclick={() => editor.newProject()}>New</button>
+      <button class="ghost" title="Open a design ({MOD}O)" onclick={open}>Open</button>
+      <button
+        class="ghost"
+        title="Save the design as JSON ({MOD}S)"
+        onclick={() => download(editor.fileName(), editor.serialize(), 'application/json')}>Save</button
+      >
+    </div>
+  </header>
+
+  <section class="insert" aria-label="Insert">
+    <h2 class="section-title">Insert</h2>
+    <div class="tiles">
+      {#each palette as k (k.name)}
+        <button
+          class="tile"
+          data-kind={k.name}
+          title="{k.description} Drag it onto the canvas, or click to add it to the selection."
+          use:pressToDrag={{ editor, item: { type: 'new', kind: k.name }, label: k.label, onClick: () => editor.add({ type: 'new', kind: k.name }) }}
+        >
+          <span class="glyph mono" aria-hidden="true">{k.icon}</span>
+          <span>{k.label}</span>
+        </button>
+      {/each}
+    </div>
+  </section>
+
+  <section class="components" aria-label="Components">
+    <h2 class="section-title">Components</h2>
+    {#if components.length === 0}
+      <p class="hint">Select a block and press <span class="kbd">⌥{MOD}K</span> to reuse it on other screens.</p>
+    {:else}
+      <ul>
+        {#each components as c (c.id)}
+          {@const uses = instancesOf(editor.doc, c.id).length}
+          <li class:current={editor.target.type === 'component' && editor.target.id === c.id}>
+            <button
+              class="comp"
+              data-component={c.id}
+              title="Drag to place it. Click to edit it: every copy follows."
+              use:pressToDrag={{ editor, item: { type: 'instance', component: c.id }, label: c.name, onClick: () => editor.show({ type: 'component', id: c.id }) }}
+            >
+              <span class="glyph mono" aria-hidden="true">◇</span>
+              <span class="name">{c.name}</span>
+              <span class="uses">{uses}</span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </section>
+
+  <Layers {editor} />
+</aside>
+
+<style>
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-right: 1px solid var(--line);
+    background: var(--bg);
+  }
+
+  .brand {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 4px 8px;
+    padding: 12px 12px 10px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .mark {
+    color: var(--accent);
+    font-family: var(--mono);
+    font-size: 15px;
+    line-height: 1;
+  }
+
+  .project {
+    background: none;
+    border: 1px solid transparent;
+    font-weight: 600;
+    font-size: 13px;
+    padding: 2px 4px;
+  }
+
+  .project:hover {
+    border-color: var(--line);
+  }
+
+  .file {
+    grid-column: 2;
+    display: flex;
+    gap: 2px;
+    margin-left: -2px;
+  }
+
+  .file .ghost {
+    font-size: 11.5px;
+    color: var(--text-faint);
+    padding: 1px 5px;
+  }
+
+  section {
+    padding: 10px 12px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  h2 {
+    margin: 0 0 8px;
+  }
+
+  .tiles {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+  }
+
+  .tile,
+  .comp {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    width: 100%;
+    padding: 5px 7px;
+    background: var(--bg-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    color: var(--text-dim);
+    text-align: left;
+    touch-action: none;
+    user-select: none;
+  }
+
+  .tile:hover,
+  .comp:hover {
+    color: var(--text);
+    border-color: var(--line-strong);
+    background: var(--bg-hover);
+  }
+
+  .glyph {
+    width: 14px;
+    text-align: center;
+    color: var(--accent);
+    font-size: 12px;
+  }
+
+  .components ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 4px;
+  }
+
+  .components li.current .comp {
+    border-color: var(--accent-line);
+    color: var(--text);
+  }
+
+  .comp .name {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .uses {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--text-faint);
+  }
+
+  .hint {
+    margin: 0;
+    color: var(--text-faint);
+    font-size: 11.5px;
+  }
+</style>

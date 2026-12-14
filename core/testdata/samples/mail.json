@@ -1,0 +1,332 @@
+{
+  "format": "easel",
+  "version": 1,
+  "name": "Mail",
+  "screens": [
+    {
+      "id": "s_inbox",
+      "name": "Inbox",
+      "root": {
+        "id": "n_root",
+        "kind": "container",
+        "name": "App",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          },
+          "background": "#1a1b26",
+          "foreground": "#c0caf5"
+        },
+        "children": [
+          {
+            "id": "n_header",
+            "kind": "container",
+            "name": "Header",
+            "props": {
+              "direction": "row",
+              "width": {
+                "mode": "fill"
+              },
+              "padding": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "background": "#7aa2f7",
+              "foreground": "#1a1b26"
+            },
+            "children": [
+              {
+                "id": "n_title",
+                "kind": "text",
+                "name": "Title",
+                "props": {
+                  "text": "✉ Mail",
+                  "bold": true
+                }
+              },
+              {
+                "id": "n_hsp",
+                "kind": "spacer",
+                "props": {
+                  "height": {
+                    "mode": "hug"
+                  }
+                }
+              },
+              {
+                "id": "n_count",
+                "kind": "text",
+                "name": "Count",
+                "props": {
+                  "text": "3 unread"
+                }
+              }
+            ]
+          },
+          {
+            "id": "n_body",
+            "kind": "container",
+            "name": "Body",
+            "props": {
+              "direction": "row",
+              "width": {
+                "mode": "fill"
+              },
+              "height": {
+                "mode": "fill"
+              },
+              "gap": 1
+            },
+            "children": [
+              {
+                "id": "n_sidebar",
+                "kind": "container",
+                "name": "Sidebar",
+                "props": {
+                  "width": {
+                    "mode": "fixed",
+                    "value": 20
+                  },
+                  "height": {
+                    "mode": "fill"
+                  },
+                  "border": "rounded",
+                  "borderColor": "#565f89",
+                  "padding": [
+                    0,
+                    1,
+                    0,
+                    1
+                  ]
+                },
+                "children": [
+                  {
+                    "id": "n_folders",
+                    "kind": "text",
+                    "name": "Folders",
+                    "props": {
+                      "text": "Folders",
+                      "bold": true,
+                      "width": {
+                        "mode": "fill"
+                      }
+                    }
+                  },
+                  {
+                    "id": "n_div",
+                    "kind": "divider",
+                    "props": {
+                      "foreground": "#565f89"
+                    }
+                  },
+                  {
+                    "id": "n_flist",
+                    "kind": "list",
+                    "name": "Folder list",
+                    "props": {
+                      "items": "Inbox\nStarred\nSent\nArchive\n  2025\n  2026",
+                      "enumerator": "dash",
+                      "enumeratorColor": "#e0af68",
+                      "width": {
+                        "mode": "fill"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "n_main",
+                "kind": "container",
+                "name": "Main",
+                "props": {
+                  "width": {
+                    "mode": "fill"
+                  },
+                  "height": {
+                    "mode": "fill"
+                  }
+                },
+                "children": [
+                  {
+                    "id": "n_table",
+                    "kind": "table",
+                    "name": "Messages",
+                    "props": {
+                      "width": {
+                        "mode": "fill"
+                      },
+                      "rows": "From | Subject | Date\nAda | Engines | Mon\nGrace | Compilers | Tue\nAlan | Machines | Wed",
+                      "lineColor": "#565f89",
+                      "headerColor": "#bb9af7"
+                    }
+                  },
+                  {
+                    "id": "n_preview",
+                    "kind": "text",
+                    "name": "Preview",
+                    "props": {
+                      "text": "Dear reader, the analytical engine weaves algebraic patterns just as the Jacquard loom weaves flowers and leaves.",
+                      "width": {
+                        "mode": "fill"
+                      },
+                      "height": {
+                        "mode": "fill"
+                      },
+                      "padding": [
+                        1,
+                        2,
+                        1,
+                        2
+                      ],
+                      "italic": true
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "n_footer",
+            "kind": "text",
+            "name": "Footer",
+            "props": {
+              "text": "q quit · ↑/↓ move · enter open",
+              "faint": true,
+              "width": {
+                "mode": "fill"
+              },
+              "align": "center"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "s_confirm",
+      "name": "Confirm delete",
+      "root": {
+        "id": "n_root2",
+        "kind": "container",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          },
+          "align": "center",
+          "valign": "middle"
+        },
+        "children": [
+          {
+            "id": "n_tree",
+            "kind": "tree",
+            "name": "Files",
+            "props": {
+              "root": "~/mail",
+              "items": "inbox\n  1.eml\n  2.eml\nsent\n  3.eml",
+              "enumerator": "rounded",
+              "enumeratorColor": "8"
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_dialog",
+          "kind": "container",
+          "name": "Dialog",
+          "props": {
+            "border": "double",
+            "padding": [
+              1,
+              3,
+              1,
+              3
+            ],
+            "borderColor": "#f7768e",
+            "anchor": "center",
+            "background": "#24283b"
+          },
+          "children": [
+            {
+              "id": "n_q",
+              "kind": "text",
+              "name": "Question",
+              "props": {
+                "text": "Delete 3 messages?",
+                "bold": true
+              }
+            },
+            {
+              "id": "n_btns",
+              "kind": "instance",
+              "props": {
+                "component": "c_buttons"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "components": [
+    {
+      "id": "c_buttons",
+      "name": "Buttons",
+      "root": {
+        "id": "n_cb_root",
+        "kind": "container",
+        "props": {
+          "direction": "row",
+          "gap": 2,
+          "margin": [
+            1,
+            0,
+            0,
+            0
+          ]
+        },
+        "children": [
+          {
+            "id": "n_yes",
+            "kind": "text",
+            "name": "Yes",
+            "props": {
+              "text": "Yes",
+              "padding": [
+                0,
+                2,
+                0,
+                2
+              ],
+              "background": "#f7768e",
+              "foreground": "#1a1b26",
+              "bold": true
+            }
+          },
+          {
+            "id": "n_no",
+            "kind": "text",
+            "name": "No",
+            "props": {
+              "text": "No",
+              "padding": [
+                0,
+                2,
+                0,
+                2
+              ],
+              "background": "#414868"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

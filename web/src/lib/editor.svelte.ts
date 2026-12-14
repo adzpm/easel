@@ -1,0 +1,608 @@
+// The editor state: the document, what the canvas shows, the selection, the
+// undo history and the edit actions every part of the UI calls.
+
+import { Core, CoreError } from './core';
+import * as D from './doc';
+import type { Component, EaselDocument, EaselNode, Kind, PropValue, RenderResult, Target } from './types';
+
+const STORAGE_KEY = 'easel.document.v1';
+const CLIP_MARK = 'easel-clipboard';
+
+export interface SizePreset {
+  label: string;
+  w: number;
+  h: number;
+}
+
+export const SIZE_PRESETS: SizePreset[] = [
+  { label: '80×24', w: 80, h: 24 },
+  { label: '100×30', w: 100, h: 30 },
+  { label: '120×40', w: 120, h: 40 },
+];
+
+/** What is being dragged. */
+export type DragItem =
+  | { type: 'new'; kind: string }
+  | { type: 'instance'; component: string }
+  | { type: 'move'; id: string };
+
+/** Where a drop would land. */
+export interface DropTarget {
+  zone: 'canvas' | 'layers';
+  parentId: string;
+  index: number;
+  /** For the layer tree: the row the indicator is drawn at. */
+  row?: { id: string; pos: 'before' | 'after' | 'inside'; depth: number };
+}
+
+interface Snapshot {
+  doc: EaselDocument;
+  target: Target;
+  selection: string | null;
+}
+
+export class Editor {
+  readonly core: Core;
+  doc = $state<EaselDocument>(D.starterDocument());
+  target = $state<Target>({ type: 'screen', id: 's_main' });
+  selection = $state<string | null>(null);
+  size = $state({ w: 80, h: 24 });
+  collapsed = $state<Record<string, boolean>>({});
+  status = $state<{ text: string; tone: 'info' | 'error'; at: number } | null>(null);
+  exportOpen = $state(false);
+  zoom = $state(1);
+  renaming = $state<string | null>(null);
+  /** Asks the properties panel to focus a field ('content' for the main one). */
+  focusProp = $state<string | null>(null);
+
+  drag = $state<{ item: DragItem; x: number; y: number; label: string } | null>(null);
+  drop = $state<DropTarget | null>(null);
+
+  canUndo = $state(false);
+  canRedo = $state(false);
+  private past: string[] = [];
+  private future: string[] = [];
+  private lastKey = '';
+  private lastTime = 0;
+  private clipboard: string | null = null;
+  private saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(core: Core) {
+    this.core = core;
+    const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
+    if (saved) {
+      try {
+        const s = JSON.parse(saved) as Partial<Snapshot> & { size?: { w: number; h: number } };
+        if (s.doc) {
+          core.validate(s.doc);
+          this.doc = s.doc;
+          this.target = s.target ?? { type: 'screen', id: s.doc.screens[0].id };
+          if (s.size) this.size = s.size;
+        }
+      } catch {
+        // A stored document this build cannot read: start fresh.
+      }
+    }
+    if (!D.roots(this.doc, this.target).length) this.target = { type: 'screen', id: this.doc.screens[0].id };
+  }
+
+  // ----- rendering -----
+
+  /** The canvas content, rendered by the core whenever the document changes. */
+  result = $derived.by((): { ok: RenderResult } | { error: string } => {
+    const t = this.target;
+    try {
+      const target = t.type === 'screen' ? { screen: t.id } : { component: t.id };
+      return { ok: this.core.render(this.doc, target, this.size.w, this.size.h) };
+    } catch (e) {
+      return { error: e instanceof CoreError ? e.message : String(e) };
+    }
+  });
+
+  kind(name: string): Kind | undefined {
+    return this.core.kind(name);
+  }
+
+  // ----- history -----
+
+  private snapshot(): string {
+    return JSON.stringify({ doc: this.doc, target: this.target, selection: this.selection });
+  }
+
+  private restore(json: string) {
+    const s = JSON.parse(json) as Snapshot;
+    this.doc = s.doc;
+    this.target = D.roots(s.doc, s.target).length ? s.target : { type: 'screen', id: s.doc.screens[0].id };
+    this.selection = s.selection && D.findNode(s.doc, s.selection) ? s.selection : null;
+  }
+
+  /**
+   * Runs one edit of the document. Edits with the same coalesce key in quick
+   * succession (typing, dragging a handle) undo as one step.
+   */
+  edit(fn: (doc: EaselDocument) => void, coalesce?: string) {
+    const now = performance.now();
+    if (!(coalesce && coalesce === this.lastKey && now - this.lastTime < 1200)) {
+      this.past.push(this.snapshot());
+      if (this.past.length > 300) this.past.shift();
+    }
+    this.lastKey = coalesce ?? '';
+    this.lastTime = now;
+    this.future = [];
+    fn(this.doc);
+    this.afterChange();
+  }
+
+  undo() {
+    const prev = this.past.pop();
+    if (!prev) return this.say('Nothing to undo');
+    this.future.push(this.snapshot());
+    this.restore(prev);
+    this.lastKey = '';
+    this.afterChange();
+  }
+
+  redo() {
+    const next = this.future.pop();
+    if (!next) return this.say('Nothing to redo');
+    this.past.push(this.snapshot());
+    this.restore(next);
+    this.lastKey = '';
+    this.afterChange();
+  }
+
+  private afterChange() {
+    this.canUndo = this.past.length > 0;
+    this.canRedo = this.future.length > 0;
+    this.persist();
+  }
+
+  persist() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ doc: this.doc, target: this.target, size: this.size }));
+      } catch {
+        // storage full or disabled: the file menu still works
+      }
+    }, 250);
+  }
+
+  say(text: string, tone: 'info' | 'error' = 'info') {
+    this.status = { text, tone, at: performance.now() };
+  }
+
+  // ----- navigation -----
+
+  get roots(): EaselNode[] {
+    return D.roots(this.doc, this.target);
+  }
+
+  get selected(): D.Place | null {
+    return this.selection ? D.findNode(this.doc, this.selection) : null;
+  }
+
+  select(id: string | null) {
+    this.selection = id;
+    this.renaming = null;
+  }
+
+  show(target: Target) {
+    this.target = target;
+    this.selection = null;
+    this.persist();
+  }
+
+  setSize(w: number, h: number) {
+    this.size = { w: Math.max(1, Math.min(1000, Math.round(w))), h: Math.max(1, Math.min(1000, Math.round(h))) };
+    this.persist();
+  }
+
+  /** The visible layer rows, in order, for keyboard navigation. */
+  visibleRows(): { node: EaselNode; depth: number }[] {
+    const out: { node: EaselNode; depth: number }[] = [];
+    const walk = (n: EaselNode, depth: number) => {
+      out.push({ node: n, depth });
+      if (!this.collapsed[n.id]) n.children?.forEach((c) => walk(c, depth + 1));
+    };
+    this.roots.forEach((r) => walk(r, 0));
+    return out;
+  }
+
+  moveSelection(dir: 'up' | 'down' | 'in' | 'out') {
+    const rows = this.visibleRows();
+    if (!rows.length) return;
+    const i = rows.findIndex((r) => r.node.id === this.selection);
+    if (i < 0) return this.select(rows[0].node.id);
+    const cur = rows[i].node;
+    switch (dir) {
+      case 'up':
+        if (i > 0) this.select(rows[i - 1].node.id);
+        break;
+      case 'down':
+        if (i < rows.length - 1) this.select(rows[i + 1].node.id);
+        break;
+      case 'in':
+        if (cur.children?.length) {
+          if (this.collapsed[cur.id]) this.collapsed[cur.id] = false;
+          else this.select(cur.children[0].id);
+        }
+        break;
+      case 'out': {
+        if (cur.children?.length && !this.collapsed[cur.id]) {
+          this.collapsed[cur.id] = true;
+          break;
+        }
+        const p = this.selected;
+        if (p?.parent) this.select(p.parent.id);
+        break;
+      }
+    }
+  }
+
+  // ----- drag and drop -----
+
+  /** Functions that find a drop target under the pointer, one per zone. */
+  dropZones: ((x: number, y: number, item: DragItem) => DropTarget | null)[] = [];
+
+  startDrag(item: DragItem, label: string, x: number, y: number) {
+    this.drag = { item, label, x, y };
+    this.drop = this.findDrop(x, y);
+  }
+
+  findDrop(x: number, y: number): DropTarget | null {
+    if (!this.drag) return null;
+    for (const zone of this.dropZones) {
+      const t = zone(x, y, this.drag.item);
+      if (t) return t;
+    }
+    return null;
+  }
+
+  // ----- edits -----
+
+  /** Where new content goes: into the selected container, or after the selected node. */
+  insertionPoint(): { parentId: string; index: number } {
+    const p = this.selected;
+    if (p) {
+      if (this.kind(p.node.kind)?.container) return { parentId: p.node.id, index: p.node.children?.length ?? 0 };
+      if (p.parent) return { parentId: p.parent.id, index: p.index + 1 };
+    }
+    const root = this.roots[0];
+    if (root && this.kind(root.kind)?.container) return { parentId: root.id, index: root.children?.length ?? 0 };
+    return { parentId: '', index: 0 };
+  }
+
+  /** Adds a new node of a kind (or an instance of a component). */
+  add(item: DragItem, at = this.insertionPoint()) {
+    if (!at.parentId) return this.say('Select a container to add to', 'error');
+    if (item.type === 'move') return this.move(item.id, at);
+    if (item.type === 'instance' && D.wouldCycle(this.doc, this.target, item.component)) {
+      return this.say('A component cannot contain itself', 'error');
+    }
+    let node: EaselNode | undefined;
+    this.edit((doc) => {
+      if (item.type === 'new') {
+        const kind = this.kind(item.kind)!;
+        const parent = D.findNode(doc, at.parentId)?.node;
+        const extra: Record<string, PropValue> = {};
+        // In a column, text-like blocks take the full width by default so
+        // that backgrounds line up; spacers and dividers already fill.
+        if (parent?.props?.direction !== 'row' && ['text', 'list', 'table', 'tree'].includes(kind.name)) {
+          extra.width = { mode: 'fill' };
+        }
+        if (kind.name === 'divider' && parent?.props?.direction === 'row') {
+          extra.orientation = 'vertical';
+          extra.width = { mode: 'hug' };
+          extra.height = { mode: 'fill' };
+        }
+        node = D.createNode(doc, kind, extra);
+      } else {
+        node = { id: D.newId(doc), kind: 'instance', props: { component: item.component } };
+      }
+      D.insertNode(doc, at.parentId, at.index, node);
+    });
+    if (node) this.select(node.id);
+  }
+
+  move(id: string, at: { parentId: string; index: number }) {
+    const p = D.findNode(this.doc, id);
+    if (!p || !p.list) return;
+    if (D.isAncestor(p.node, at.parentId)) return this.say('A block cannot go inside itself', 'error');
+    const target = D.findNode(this.doc, at.parentId);
+    if (!target) return;
+    this.edit((doc) => {
+      D.moveNode(doc, id, at.parentId, at.index);
+    });
+    this.select(id);
+  }
+
+  setProp(id: string, name: string, value: PropValue | undefined) {
+    this.edit((doc) => {
+      const p = D.findNode(doc, id);
+      if (p) D.setProp(p.node, name, value);
+    }, `prop:${id}:${name}`);
+  }
+
+  rename(id: string, name: string) {
+    this.edit((doc) => {
+      const p = D.findNode(doc, id);
+      if (!p) return;
+      if (name.trim()) p.node.name = name.trim();
+      else delete p.node.name;
+    }, `name:${id}`);
+  }
+
+  /** Sets fixed sizes in whole cells. */
+  resize(id: string, w: number | null, h: number | null) {
+    this.edit((doc) => {
+      const p = D.findNode(doc, id);
+      if (!p) return;
+      if (w !== null) D.setProp(p.node, 'width', { mode: 'fixed', value: Math.max(0, Math.round(w)) });
+      if (h !== null) D.setProp(p.node, 'height', { mode: 'fixed', value: Math.max(0, Math.round(h)) });
+    }, `resize:${id}`);
+  }
+
+  deleteSelection() {
+    const p = this.selected;
+    if (!p) return;
+    if (!p.list) return this.say('The root of a screen cannot be deleted', 'error');
+    const next = p.list[p.index + 1] ?? p.list[p.index - 1] ?? p.parent;
+    this.edit((doc) => {
+      D.removeNode(doc, p.node.id);
+    });
+    this.select(next?.id ?? null);
+  }
+
+  private clipText(node: EaselNode): string {
+    return JSON.stringify({ [CLIP_MARK]: 1, nodes: [node], components: this.doc.components ?? [] });
+  }
+
+  async copy(cut = false) {
+    const p = this.selected;
+    if (!p) return;
+    const text = this.clipText($state.snapshot(p.node) as EaselNode);
+    this.clipboard = text;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // No clipboard permission: paste still works inside this window.
+    }
+    if (cut) {
+      if (!p.list) return this.say('The root of a screen cannot be cut', 'error');
+      this.deleteSelection();
+      this.say('Cut: paste it with ⌘V');
+    } else {
+      this.say('Copied: paste it with ⌘V, here or in another easel window');
+    }
+  }
+
+  async paste() {
+    let text = this.clipboard;
+    try {
+      const t = await navigator.clipboard.readText();
+      if (t.includes(CLIP_MARK)) text = t;
+    } catch {
+      // fall back to this window's clipboard
+    }
+    if (!text) return this.say('Nothing to paste');
+    let data: { nodes: EaselNode[]; components?: Component[] };
+    try {
+      data = JSON.parse(text);
+      if (!Array.isArray(data.nodes)) throw new Error();
+    } catch {
+      return this.say('The clipboard holds no easel blocks', 'error');
+    }
+    const at = this.insertionPoint();
+    if (!at.parentId) return this.say('Select a container to paste into', 'error');
+    let last: EaselNode | null = null;
+    this.edit((doc) => {
+      // Components the pasted blocks use come along when this document
+      // does not have them (pasting from another project).
+      for (const c of data.components ?? []) {
+        if (c && !doc.components?.some((x) => x.id === c.id)) {
+          const used = data.nodes.some((n) => JSON.stringify(n).includes(`"${c.id}"`));
+          if (used) (doc.components ??= []).push(structuredClone(c));
+        }
+      }
+      let i = at.index;
+      for (const n of data.nodes) {
+        const copy = D.cloneNode(doc, n);
+        D.insertNode(doc, at.parentId, i++, copy);
+        last = copy;
+      }
+    });
+    try {
+      this.core.validate(this.doc);
+    } catch (e) {
+      this.undo();
+      this.future = [];
+      return this.say('Cannot paste here: ' + (e as Error).message, 'error');
+    }
+    if (last) this.select((last as EaselNode).id);
+    this.say('Pasted');
+  }
+
+  duplicate() {
+    const p = this.selected;
+    if (!p || !p.list) return;
+    let copy: EaselNode | null = null;
+    this.edit((doc) => {
+      const q = D.findNode(doc, p.node.id)!;
+      copy = D.cloneNode(doc, q.node);
+      q.list!.splice(q.index + 1, 0, copy);
+    });
+    if (copy) this.select((copy as EaselNode).id);
+  }
+
+  /** Moves the selected node one place up or down among its siblings. */
+  reorder(delta: -1 | 1) {
+    const p = this.selected;
+    if (!p || !p.list) return;
+    const j = p.index + delta;
+    if (j < 0 || j >= p.list.length) return;
+    this.edit((doc) => {
+      const q = D.findNode(doc, p.node.id)!;
+      const [n] = q.list!.splice(q.index, 1);
+      q.list!.splice(j, 0, n);
+    });
+  }
+
+  wrap(direction: 'row' | 'column') {
+    const p = this.selected;
+    if (!p || !p.list) return this.say('Select a block inside a container to wrap it', 'error');
+    let box: EaselNode | null = null;
+    this.edit((doc) => {
+      box = D.wrapNode(doc, p.node.id, direction);
+    });
+    if (box) this.select((box as EaselNode).id);
+  }
+
+  unwrap() {
+    const p = this.selected;
+    if (!p || p.node.kind !== 'container' || !p.list) return this.say('Select a container inside another to unwrap it', 'error');
+    const first = p.node.children?.[0];
+    this.edit((doc) => {
+      D.unwrapNode(doc, p.node.id);
+    });
+    this.select(first?.id ?? p.parent?.id ?? null);
+  }
+
+  makeComponent() {
+    const p = this.selected;
+    if (!p || !p.list) return this.say('Select a block inside a container to make a component of it', 'error');
+    if (p.component) return this.say('Components cannot be made inside a component yet', 'error');
+    const taken = (this.doc.components ?? []).map((c) => c.name);
+    const name = D.uniqueName(taken, p.node.name || D.nodeLabel(this.doc, p.node, this.kind(p.node.kind)) || 'Component');
+    let instanceId: string | null = null;
+    this.edit((doc) => {
+      const comp = D.makeComponent(doc, p.node.id, name);
+      if (comp) instanceId = this.findInstanceId(doc, comp.id);
+    });
+    if (instanceId) this.select(instanceId);
+    this.say(`Made the component ${name}: edit it from Components and every copy follows`);
+  }
+
+  private findInstanceId(doc: EaselDocument, compId: string): string | null {
+    return D.instancesOf(doc, compId)[0]?.id ?? null;
+  }
+
+  detach() {
+    const p = this.selected;
+    if (!p || p.node.kind !== 'instance') return this.say('Select an instance to detach it', 'error');
+    let copy: EaselNode | null = null;
+    this.edit((doc) => {
+      copy = D.detachInstance(doc, p.node.id);
+    });
+    if (copy) this.select((copy as EaselNode).id);
+    this.say('Detached: it no longer follows the component');
+  }
+
+  // ----- screens and components -----
+
+  addScreen() {
+    const name = D.uniqueName(this.doc.screens.map((s) => s.name), 'Screen');
+    let id = '';
+    this.edit((doc) => {
+      const s = D.newScreen(doc, name);
+      doc.screens.push(s);
+      id = s.id;
+    });
+    this.show({ type: 'screen', id });
+    this.renaming = id;
+  }
+
+  deleteTarget() {
+    const t = this.target;
+    if (t.type === 'screen') {
+      if (this.doc.screens.length === 1) return this.say('A project needs at least one screen', 'error');
+      const i = this.doc.screens.findIndex((s) => s.id === t.id);
+      this.edit((doc) => {
+        doc.screens.splice(i, 1);
+      });
+      this.show({ type: 'screen', id: this.doc.screens[Math.max(0, i - 1)].id });
+    } else {
+      const uses = D.instancesOf(this.doc, t.id).length;
+      if (uses > 0) return this.say(`The component is used ${uses} time${uses > 1 ? 's' : ''}: detach those first`, 'error');
+      this.edit((doc) => {
+        doc.components = (doc.components ?? []).filter((c) => c.id !== t.id);
+      });
+      this.show({ type: 'screen', id: this.doc.screens[0].id });
+    }
+  }
+
+  renameTarget(id: string, name: string) {
+    if (!name.trim()) return;
+    this.edit((doc) => {
+      const s = doc.screens.find((x) => x.id === id) ?? doc.components?.find((x) => x.id === id);
+      if (s) s.name = name.trim();
+    }, `rename:${id}`);
+  }
+
+  addOverlay() {
+    const t = this.target;
+    if (t.type !== 'screen') return;
+    const kind = this.kind('container')!;
+    let id = '';
+    this.edit((doc) => {
+      const s = doc.screens.find((x) => x.id === t.id)!;
+      const n = D.createNode(doc, kind, {
+        width: { mode: 'hug' },
+        border: 'rounded',
+        padding: [1, 2, 1, 2],
+        anchor: 'center',
+      });
+      n.name = D.uniqueName((s.overlays ?? []).map((o) => o.name ?? ''), 'Overlay');
+      (s.overlays ??= []).push(n);
+      id = n.id;
+    });
+    this.select(id);
+  }
+
+  setDocName(name: string) {
+    this.edit((doc) => {
+      doc.name = name;
+    }, 'docname');
+  }
+
+  setModule(module: string) {
+    this.edit((doc) => {
+      if (module.trim()) doc.module = module.trim();
+      else delete doc.module;
+    }, 'module');
+  }
+
+  // ----- files -----
+
+  newProject() {
+    this.edit((doc) => Object.assign(doc, D.starterDocument()));
+    this.show({ type: 'screen', id: this.doc.screens[0].id });
+    this.say('New project. Undo brings the previous one back');
+  }
+
+  /** Opens a document from JSON text. */
+  open(text: string, fileName = 'the file') {
+    let doc: EaselDocument;
+    try {
+      doc = JSON.parse(text);
+      this.core.validate(doc);
+    } catch (e) {
+      return this.say(`Cannot open ${fileName}: ${(e as Error).message}`, 'error');
+    }
+    this.edit((d) => {
+      for (const k of Object.keys(d)) delete (d as unknown as Record<string, unknown>)[k];
+      Object.assign(d, doc);
+    });
+    this.show({ type: 'screen', id: doc.screens[0].id });
+    this.say(`Opened ${fileName}`);
+  }
+
+  fileName(): string {
+    const base = this.doc.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'design';
+    return base + '.easel.json';
+  }
+
+  serialize(): string {
+    return JSON.stringify(this.doc, null, 2) + '\n';
+  }
+}

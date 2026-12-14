@@ -1,0 +1,6 @@
+/web/node_modules/
+/web/dist/
+/web/public/core/
+/web/test-results/
+/web/playwright-report/
+*.wasm

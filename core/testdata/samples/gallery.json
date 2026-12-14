@@ -1,0 +1,934 @@
+{
+  "format": "easel",
+  "version": 1,
+  "name": "Gallery",
+  "module": "example.com/gallery",
+  "screens": [
+    {
+      "id": "s_borders",
+      "name": "Borders",
+      "root": {
+        "id": "g24",
+        "kind": "container",
+        "name": "Page",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          },
+          "padding": [
+            1,
+            2,
+            1,
+            2
+          ]
+        },
+        "children": [
+          {
+            "id": "g19",
+            "kind": "text",
+            "name": "Heading",
+            "props": {
+              "text": "Lip Gloss borders",
+              "bold": true,
+              "underline": true,
+              "foreground": "#bb9af7",
+              "margin": [
+                0,
+                0,
+                1,
+                0
+              ]
+            }
+          },
+          {
+            "id": "g20",
+            "kind": "container",
+            "name": "Row one",
+            "props": {
+              "direction": "row",
+              "gap": 1
+            },
+            "children": [
+              {
+                "id": "g1",
+                "kind": "text",
+                "name": "Normal",
+                "props": {
+                  "text": "normal",
+                  "border": "normal",
+                  "padding": [
+                    0,
+                    1,
+                    0,
+                    1
+                  ],
+                  "width": {
+                    "mode": "fixed",
+                    "value": 16
+                  },
+                  "align": "center",
+                  "borderColor": "#7aa2f7"
+                }
+              },
+              {
+                "id": "g2",
+                "kind": "text",
+                "name": "Rounded",
+                "props": {
+                  "text": "rounded",
+                  "border": "rounded",
+                  "padding": [
+                    0,
+                    1,
+                    0,
+                    1
+                  ],
+                  "width": {
+                    "mode": "fixed",
+                    "value": 16
+                  },
+                  "align": "center",
+                  "borderColor": "#7aa2f7"
+                }
+              },
+              {
+                "id": "g3",
+                "kind": "text",
+                "name": "Thick",
+                "props": {
+                  "text": "thick",
+                  "border": "thick",
+                  "padding": [
+                    0,
+                    1,
+                    0,
+                    1
+                  ],
+                  "width": {
+                    "mode": "fixed",
+                    "value": 16
+                  },
+                  "align": "center",
+                  "borderColor": "#7aa2f7"
+                }
+              },
+              {
+                "id": "g4",
+                "kind": "text",
+                "name": "Double",
+                "props": {
+                  "text": "double",
+                  "border": "double",
+                  "padding": [
+                    0,
+                    1,
+                    0,
+                    1
+                  ],
+                  "width": {
+                    "mode": "fixed",
+                    "value": 16
+                  },
+                  "align": "center",
+                  "borderColor": "#7aa2f7"
+                }
+              },
+              {
+                "id": "g5",
+                "kind": "text",
+                "name": "Block",
+                "props": {
+                  "text": "block",
+                  "border": "block",
+                  "padding": [
+                    0,
+                    1,
+                    0,
+                    1
+                  ],
+                  "width": {
+                    "mode": "fixed",
+                    "value": 16
+                  },
+                  "align": "center",
+                  "borderColor": "#7aa2f7"
+                }
+              }
+            ]
+          },
+          {
+            "id": "g21",
+            "kind": "container",
+            "name": "Row two",
+            "props": {
+              "direction": "row",
+              "gap": 1,
+              "margin": [
+                1,
+                0,
+                0,
+                0
+              ]
+            },
+            "children": [
+              {
+                "id": "g6",
+                "kind": "text",
+                "name": "Outerhalfblock",
+                "props": {
+                  "text": "outerHalfBlock",
+                  "border": "outerHalfBlock",
+                  "padding": [
+                    0,
+                    1,
+                    0,
+                    1
+                  ],
+                  "width": {
+                    "mode": "fixed",
+                    "value": 16
+                  },
+                  "align": "center",
+                  "borderColor": "#7aa2f7"
+                }
+              },
+              {
+                "id": "g7",
+                "kind": "text",
+                "name": "Innerhalfblock",
+                "props": {
+                  "text": "innerHalfBlock",
+                  "border": "innerHalfBlock",
+                  "padding": [
+                    0,
+                    1,
+                    0,
+                    1
+                  ],
+                  "width": {
+                    "mode": "fixed",
+                    "value": 16
+                  },
+                  "align": "center",
+                  "borderColor": "#7aa2f7"
+                }
+              },
+              {
+                "id": "g8",
+                "kind": "text",
+                "name": "Hidden",
+                "props": {
+                  "text": "hidden",
+                  "border": "hidden",
+                  "padding": [
+                    0,
+                    1,
+                    0,
+                    1
+                  ],
+                  "width": {
+                    "mode": "fixed",
+                    "value": 16
+                  },
+                  "align": "center",
+                  "borderColor": "#7aa2f7"
+                }
+              },
+              {
+                "id": "g9",
+                "kind": "text",
+                "name": "Ascii",
+                "props": {
+                  "text": "ascii",
+                  "border": "ascii",
+                  "padding": [
+                    0,
+                    1,
+                    0,
+                    1
+                  ],
+                  "width": {
+                    "mode": "fixed",
+                    "value": 16
+                  },
+                  "align": "center",
+                  "borderColor": "#7aa2f7"
+                }
+              }
+            ]
+          },
+          {
+            "id": "g22",
+            "kind": "divider",
+            "props": {
+              "line": "double",
+              "margin": [
+                1,
+                0,
+                1,
+                0
+              ],
+              "foreground": "8"
+            }
+          },
+          {
+            "id": "g23",
+            "kind": "container",
+            "name": "Alignments",
+            "props": {
+              "direction": "row",
+              "gap": 1,
+              "width": {
+                "mode": "fill"
+              },
+              "align": "center"
+            },
+            "children": [
+              {
+                "id": "g10",
+                "kind": "text",
+                "name": "left top",
+                "props": {
+                  "text": "left\ntop",
+                  "width": {
+                    "mode": "fixed",
+                    "value": 10
+                  },
+                  "height": {
+                    "mode": "fixed",
+                    "value": 4
+                  },
+                  "align": "left",
+                  "valign": "top",
+                  "background": "#24283b",
+                  "border": "normal",
+                  "borderSides": [
+                    true,
+                    false,
+                    true,
+                    false
+                  ]
+                }
+              },
+              {
+                "id": "g11",
+                "kind": "text",
+                "name": "left middle",
+                "props": {
+                  "text": "left\nmiddle",
+                  "width": {
+                    "mode": "fixed",
+                    "value": 10
+                  },
+                  "height": {
+                    "mode": "fixed",
+                    "value": 4
+                  },
+                  "align": "left",
+                  "valign": "middle",
+                  "background": "#24283b",
+                  "border": "normal",
+                  "borderSides": [
+                    true,
+                    false,
+                    true,
+                    false
+                  ]
+                }
+              },
+              {
+                "id": "g12",
+                "kind": "text",
+                "name": "left bottom",
+                "props": {
+                  "text": "left\nbottom",
+                  "width": {
+                    "mode": "fixed",
+                    "value": 10
+                  },
+                  "height": {
+                    "mode": "fixed",
+                    "value": 4
+                  },
+                  "align": "left",
+                  "valign": "bottom",
+                  "background": "#24283b",
+                  "border": "normal",
+                  "borderSides": [
+                    true,
+                    false,
+                    true,
+                    false
+                  ]
+                }
+              },
+              {
+                "id": "g13",
+                "kind": "text",
+                "name": "center top",
+                "props": {
+                  "text": "center\ntop",
+                  "width": {
+                    "mode": "fixed",
+                    "value": 10
+                  },
+                  "height": {
+                    "mode": "fixed",
+                    "value": 4
+                  },
+                  "align": "center",
+                  "valign": "top",
+                  "background": "#24283b",
+                  "border": "normal",
+                  "borderSides": [
+                    true,
+                    false,
+                    true,
+                    false
+                  ]
+                }
+              },
+              {
+                "id": "g14",
+                "kind": "text",
+                "name": "center middle",
+                "props": {
+                  "text": "center\nmiddle",
+                  "width": {
+                    "mode": "fixed",
+                    "value": 10
+                  },
+                  "height": {
+                    "mode": "fixed",
+                    "value": 4
+                  },
+                  "align": "center",
+                  "valign": "middle",
+                  "background": "#24283b",
+                  "border": "normal",
+                  "borderSides": [
+                    true,
+                    false,
+                    true,
+                    false
+                  ]
+                }
+              },
+              {
+                "id": "g15",
+                "kind": "text",
+                "name": "center bottom",
+                "props": {
+                  "text": "center\nbottom",
+                  "width": {
+                    "mode": "fixed",
+                    "value": 10
+                  },
+                  "height": {
+                    "mode": "fixed",
+                    "value": 4
+                  },
+                  "align": "center",
+                  "valign": "bottom",
+                  "background": "#24283b",
+                  "border": "normal",
+                  "borderSides": [
+                    true,
+                    false,
+                    true,
+                    false
+                  ]
+                }
+              },
+              {
+                "id": "g16",
+                "kind": "text",
+                "name": "right top",
+                "props": {
+                  "text": "right\ntop",
+                  "width": {
+                    "mode": "fixed",
+                    "value": 10
+                  },
+                  "height": {
+                    "mode": "fixed",
+                    "value": 4
+                  },
+                  "align": "right",
+                  "valign": "top",
+                  "background": "#24283b",
+                  "border": "normal",
+                  "borderSides": [
+                    true,
+                    false,
+                    true,
+                    false
+                  ]
+                }
+              },
+              {
+                "id": "g17",
+                "kind": "text",
+                "name": "right middle",
+                "props": {
+                  "text": "right\nmiddle",
+                  "width": {
+                    "mode": "fixed",
+                    "value": 10
+                  },
+                  "height": {
+                    "mode": "fixed",
+                    "value": 4
+                  },
+                  "align": "right",
+                  "valign": "middle",
+                  "background": "#24283b",
+                  "border": "normal",
+                  "borderSides": [
+                    true,
+                    false,
+                    true,
+                    false
+                  ]
+                }
+              },
+              {
+                "id": "g18",
+                "kind": "text",
+                "name": "right bottom",
+                "props": {
+                  "text": "right\nbottom",
+                  "width": {
+                    "mode": "fixed",
+                    "value": 10
+                  },
+                  "height": {
+                    "mode": "fixed",
+                    "value": 4
+                  },
+                  "align": "right",
+                  "valign": "bottom",
+                  "background": "#24283b",
+                  "border": "normal",
+                  "borderSides": [
+                    true,
+                    false,
+                    true,
+                    false
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "id": "g56",
+            "kind": "instance",
+            "props": {
+              "component": "c_panel"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "s_lists",
+      "name": "Lists and tables",
+      "root": {
+        "id": "g43",
+        "kind": "container",
+        "name": "Page",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          },
+          "border": "thick",
+          "borderSides": [
+            true,
+            false,
+            true,
+            false
+          ],
+          "borderBackground": "#1a1b26",
+          "background": "#1a1b26"
+        },
+        "children": [
+          {
+            "id": "g32",
+            "kind": "container",
+            "name": "Lists",
+            "props": {
+              "direction": "row",
+              "gap": 2,
+              "valign": "middle"
+            },
+            "children": [
+              {
+                "id": "g25",
+                "kind": "list",
+                "name": "Bullets",
+                "props": {
+                  "items": "One\nTwo\n  Two and a half\nThree",
+                  "enumerator": "bullet"
+                }
+              },
+              {
+                "id": "g26",
+                "kind": "divider",
+                "name": "Rule",
+                "props": {
+                  "orientation": "vertical",
+                  "height": {
+                    "mode": "fill"
+                  },
+                  "width": {
+                    "mode": "hug"
+                  },
+                  "line": "thick",
+                  "foreground": "#565f89"
+                }
+              },
+              {
+                "id": "g27",
+                "kind": "list",
+                "name": "Numbers",
+                "props": {
+                  "items": "Alpha\nBeta\nGamma",
+                  "enumerator": "arabic"
+                }
+              },
+              {
+                "id": "g28",
+                "kind": "list",
+                "name": "Letters",
+                "props": {
+                  "items": "Alpha\nBeta",
+                  "enumerator": "alphabet",
+                  "enumeratorColor": "#e0af68"
+                }
+              },
+              {
+                "id": "g29",
+                "kind": "list",
+                "name": "Romans",
+                "props": {
+                  "items": "i\nii\niii\niv",
+                  "enumerator": "roman"
+                }
+              },
+              {
+                "id": "g30",
+                "kind": "list",
+                "name": "Dashes",
+                "props": {
+                  "items": "a\nb",
+                  "enumerator": "dash"
+                }
+              },
+              {
+                "id": "g31",
+                "kind": "list",
+                "name": "Stars",
+                "props": {
+                  "items": "a\n  b\n    c",
+                  "enumerator": "asterisk",
+                  "strikethrough": true
+                }
+              }
+            ]
+          },
+          {
+            "id": "g37",
+            "kind": "container",
+            "name": "Data",
+            "props": {
+              "direction": "row",
+              "gap": 1,
+              "width": {
+                "mode": "fill"
+              },
+              "margin": [
+                1,
+                0,
+                0,
+                0
+              ]
+            },
+            "children": [
+              {
+                "id": "g33",
+                "kind": "tree",
+                "name": "Tree",
+                "props": {
+                  "root": "project",
+                  "items": "cmd\n  easel\n    main.go\ncore\n  render.go\nREADME.md",
+                  "enumeratorColor": "#565f89"
+                }
+              },
+              {
+                "id": "g34",
+                "kind": "table",
+                "name": "Table",
+                "props": {
+                  "rows": "Kind | Module | Stage\nContainer | lipgloss | 1\nList | bubbles | 2\nForm | huh | 3",
+                  "tableBorder": "double",
+                  "rowLines": true,
+                  "columnLines": false,
+                  "headerBold": false,
+                  "cellPadding": 2,
+                  "width": {
+                    "mode": "fill"
+                  }
+                }
+              },
+              {
+                "id": "g35",
+                "kind": "table",
+                "name": "Plain",
+                "props": {
+                  "rows": "a | b\n1 | 2",
+                  "tableBorder": "markdown",
+                  "reverse": true,
+                  "blink": true
+                }
+              },
+              {
+                "id": "g36",
+                "kind": "table",
+                "name": "Hidden",
+                "props": {
+                  "rows": "x | y\n3 | 4",
+                  "tableBorder": "hidden",
+                  "faint": true
+                }
+              }
+            ]
+          },
+          {
+            "id": "g38",
+            "kind": "spacer"
+          },
+          {
+            "id": "g42",
+            "kind": "container",
+            "name": "Status",
+            "props": {
+              "direction": "row",
+              "width": {
+                "mode": "fill"
+              },
+              "background": "#414868"
+            },
+            "children": [
+              {
+                "id": "g39",
+                "kind": "instance",
+                "props": {
+                  "component": "c_badge"
+                }
+              },
+              {
+                "id": "g40",
+                "kind": "spacer",
+                "props": {
+                  "height": {
+                    "mode": "hug"
+                  }
+                }
+              },
+              {
+                "id": "g41",
+                "kind": "instance",
+                "props": {
+                  "component": "c_badge"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "s_overlays",
+      "name": "Overlays",
+      "root": {
+        "id": "g45",
+        "kind": "container",
+        "name": "Back",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "g44",
+            "kind": "text",
+            "props": {
+              "text": "Background text that the layers cover.\nBackground text that the layers cover.\nBackground text that the layers cover.\nBackground text that the layers cover.\nBackground text that the layers cover.\nBackground text that the layers cover.\n",
+              "width": {
+                "mode": "fill"
+              },
+              "height": {
+                "mode": "fill"
+              },
+              "faint": true
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "g46",
+          "kind": "text",
+          "name": "Toast",
+          "props": {
+            "text": "Saved ✓",
+            "anchor": "topRight",
+            "offsetX": -1,
+            "offsetY": 1,
+            "padding": [
+              0,
+              1,
+              0,
+              1
+            ],
+            "background": "#9ece6a",
+            "foreground": "#1a1b26"
+          }
+        },
+        {
+          "id": "g49",
+          "kind": "container",
+          "name": "Modal",
+          "props": {
+            "anchor": "center",
+            "border": "rounded",
+            "padding": [
+              1,
+              2,
+              1,
+              2
+            ],
+            "width": {
+              "mode": "fixed",
+              "value": 30
+            },
+            "align": "center"
+          },
+          "children": [
+            {
+              "id": "g47",
+              "kind": "text",
+              "props": {
+                "text": "Are you sure?"
+              }
+            },
+            {
+              "id": "g48",
+              "kind": "instance",
+              "props": {
+                "component": "c_badge"
+              }
+            }
+          ]
+        },
+        {
+          "id": "g50",
+          "kind": "instance",
+          "name": "Corner badge",
+          "props": {
+            "component": "c_badge",
+            "anchor": "bottomLeft",
+            "offsetY": -1
+          }
+        },
+        {
+          "id": "g51",
+          "kind": "spacer",
+          "name": "Bar",
+          "props": {
+            "anchor": "bottom",
+            "height": {
+              "mode": "fixed",
+              "value": 1
+            },
+            "width": {
+              "mode": "fixed",
+              "value": 10
+            },
+            "background": "#f7768e"
+          }
+        }
+      ]
+    }
+  ],
+  "components": [
+    {
+      "id": "c_badge",
+      "name": "Badge",
+      "root": {
+        "id": "g52",
+        "kind": "text",
+        "name": "Badge",
+        "props": {
+          "text": "● online",
+          "foreground": "#9ece6a",
+          "padding": [
+            0,
+            1,
+            0,
+            1
+          ],
+          "margin": [
+            0,
+            1,
+            0,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": "c_panel",
+      "name": "Panel",
+      "root": {
+        "id": "g55",
+        "kind": "container",
+        "name": "Panel",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "border": "rounded"
+        },
+        "children": [
+          {
+            "id": "g53",
+            "kind": "text",
+            "name": "Title",
+            "props": {
+              "text": "Panel",
+              "bold": true
+            }
+          },
+          {
+            "id": "g54",
+            "kind": "instance",
+            "props": {
+              "component": "c_badge"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
