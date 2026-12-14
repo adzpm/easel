@@ -48,11 +48,11 @@ Each screen file declares its styles as package variables and has one view metho
 func (m inboxModel) bodyView(width, height int) string {
 	sidebar := m.sidebarView(height)
 	rest := max(0, width-lipgloss.Width(sidebar)-1)
-	main := m.mainView(rest, height)
+	mainColumn := m.mainColumnView(rest, height)
 	return inboxBodyStyle.
 		Width(width).
 		Height(height).
-		Render(lipgloss.JoinHorizontal(lipgloss.Top, sidebar, " ", main))
+		Render(lipgloss.JoinHorizontal(lipgloss.Top, sidebar, " ", mainColumn))
 }
 ```
 
