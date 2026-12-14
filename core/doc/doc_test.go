@@ -2,8 +2,6 @@ package doc
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -85,34 +83,5 @@ func TestSizeLimits(t *testing.T) {
 	_, err = Parse([]byte(`{"format":"easel","version":1,"name":"x","screens":[{"id":"s","name":"S","root":` + deep + `}]}`))
 	if err == nil || !strings.Contains(err.Error(), "levels deep") {
 		t.Fatalf("deep: %v", err)
-	}
-}
-
-func TestCheckModule(t *testing.T) {
-	for _, ok := range []string{"", "app", "example.com/my-app", "github.com/me/tui_v2"} {
-		if err := CheckModule(ok); err != nil {
-			t.Errorf("%q: %v", ok, err)
-		}
-	}
-	for _, bad := range []string{"a/../b", "a//b", "a/./b", "/abs", "a b", "a/"} {
-		if err := CheckModule(bad); err == nil {
-			t.Errorf("%q accepted", bad)
-		}
-	}
-}
-
-func TestInvalidModulesAreRejected(t *testing.T) {
-	files, _ := filepath.Glob("../testdata/invalid/module_*.json")
-	if len(files) == 0 {
-		t.Fatal("no test documents")
-	}
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Parse(b); err == nil || !strings.Contains(err.Error(), "Go module") {
-			t.Errorf("%s: %v", f, err)
-		}
 	}
 }

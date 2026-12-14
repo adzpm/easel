@@ -108,6 +108,11 @@ func (r *Registry) Validate(d *doc.Document) error {
 	if err := d.Check(); err != nil {
 		return err
 	}
+	if d.Module != "" {
+		if err := CheckModule(d.Module); err != nil {
+			return err
+		}
+	}
 	var errs []string
 	check := func(where string, root *doc.Node) {
 		doc.Walk(root, func(n *doc.Node) bool {

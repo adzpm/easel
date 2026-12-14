@@ -38,7 +38,7 @@ func main() {
 			if len(args) != 1 || args[0].Type() != js.TypeString {
 				return "expected one string"
 			}
-			if err := doc.CheckModule(args[0].String()); err != nil {
+			if err := core.CheckModule(args[0].String()); err != nil {
 				return err.Error()
 			}
 			return ""

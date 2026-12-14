@@ -10,8 +10,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-
-	"golang.org/x/mod/module"
 )
 
 // Format is the value of the "format" field of every easel document.
@@ -87,9 +85,6 @@ func (d *Document) Check() error {
 	}
 	if len(d.Screens) == 0 {
 		return errors.New("a document needs at least one screen")
-	}
-	if err := CheckModule(d.Module); err != nil {
-		return err
 	}
 	ids := map[string]bool{}
 	use := func(id, what string) error {
@@ -280,23 +275,6 @@ func (d *Document) checkSize() error {
 	}
 	if nodes > MaxNodes {
 		return fmt.Errorf("the document has %d blocks, more than the %d easel handles", nodes, MaxNodes)
-	}
-	return nil
-}
-
-// CheckModule reports whether path can be the module path of an exported
-// project ("" means: derive it from the document name).
-func CheckModule(path string) error {
-	if path == "" {
-		return nil
-	}
-	for _, elem := range strings.Split(path, "/") {
-		if strings.HasPrefix(elem, ".") {
-			return fmt.Errorf("the Go module %q is not valid: a path element starts with a dot", path)
-		}
-	}
-	if err := module.CheckImportPath(path); err != nil {
-		return fmt.Errorf("the Go module %q is not valid: %s", path, strings.TrimPrefix(err.Error(), "malformed import path "+strconv.Quote(path)+": "))
 	}
 	return nil
 }

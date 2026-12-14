@@ -179,12 +179,12 @@ func fileOrder(p string) string {
 }
 
 // moduleName is the module path of the export: the document's, which
-// doc.Check has validated, or one made from its name.
+// Validate has checked, or one made from its name.
 func moduleName(d *doc.Document) string {
 	if d.Module != "" {
 		return d.Module
 	}
-	return kebab(d.Name, "app")
+	return moduleFromName(d.Name)
 }
 
 // globalName reserves a package-level identifier, numbering it on clashes.
