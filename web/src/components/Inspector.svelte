@@ -412,8 +412,7 @@
   }
 
   .keys dt {
-    font-family: var(--mono);
-    font-size: 10.5px;
+    font-size: 11px;
     color: var(--text-dim);
   }
 
