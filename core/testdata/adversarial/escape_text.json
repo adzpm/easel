@@ -1,0 +1,48 @@
+{
+  "format": "easel",
+  "version": 3,
+  "name": "Escape sequences in text",
+  "screens": [
+    {
+      "id": "s",
+      "name": "S",
+      "root": {
+        "id": "r",
+        "kind": "container",
+        "props": {
+          "direction": "row",
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "a",
+            "kind": "text",
+            "props": {
+              "text": "ab\u001b[ 1mcd"
+            }
+          },
+          {
+            "id": "b",
+            "kind": "text",
+            "props": {
+              "text": "|right",
+              "background": "#1a1b26",
+              "width": {
+                "mode": "fill"
+              }
+            }
+          },
+          {
+            "id": "c",
+            "kind": "text",
+            "props": {
+              "text": "x\u001b[?25h\u001b[<0;1;2My\u001b]8;;u\u0007z\u001b[1:2m"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
