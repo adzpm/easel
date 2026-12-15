@@ -65,7 +65,7 @@ func TestInvariantSeeds(t *testing.T) {
 		seed := uint64(base + i)
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			t.Parallel()
-			g := &randomDoc{r: rand.New(rand.NewPCG(seed, seed*7+1)), reg: Builtin}
+			g := &randomDoc{r: rand.New(rand.NewPCG(seed, seed*7+1)), mr: rand.New(rand.NewPCG(seed, seed*13+5)), reg: Builtin}
 			d := g.doc(8)
 			withFilteredLists(g, d)
 			withForms(g, d)

@@ -98,8 +98,10 @@ type generator struct {
 	// for layout.go.
 	layout []string
 	// motionUsed names the declarations of core/motion the export uses,
-	// for motion.go (see useMotion).
-	motionUsed map[string]string
+	// for motion.go (see useMotion); motionToCalled is set when a binding
+	// calls To (it is there for your code otherwise).
+	motionUsed     map[string]string
+	motionToCalled bool
 }
 
 // Generate writes the Go project for a document: one file per screen,

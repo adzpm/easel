@@ -55,8 +55,9 @@ func (g *generator) useMotion(names ...string) string {
 		g.motionUsed[name] = n
 		switch name {
 		case "Motion":
-			// What every motion needs: made, drawn, moved a frame.
-			g.useMotion("New", "FrameRate", "Cells", "Moving", "Step")
+			// What every motion needs: made, drawn, moved a frame, and a
+			// target your code can give it.
+			g.useMotion("New", "FrameRate", "Cells", "Moving", "Step", "To")
 		case "Shift", "Cut":
 			g.useMotion("cutLeft")
 		}
@@ -116,8 +117,11 @@ func (g *generator) motionFile() string {
 			start = doc.Pos()
 		}
 		src := motion.Source[fset.Position(start).Offset:fset.Position(d.End()).Offset]
-		if name == "Source" {
-			continue
+		if name == "To" && !g.motionToCalled {
+			// No binding calls it: it is there for your code.
+			src += ""
+			i := strings.Index(src, "func ")
+			src = src[:i] + "//nolint:unused // for your code\n" + src[i:]
 		}
 		parts = append(parts, rename(src))
 	}
@@ -262,6 +266,7 @@ func (e *Emitter) animateStmts(s *doc.Screen, b *doc.Binding) ([]string, string)
 	var st string
 	switch b.Verb {
 	case doc.AnimateTo:
+		e.gen.motionToCalled = true
 		st = expr + "." + e.gen.useMotion("To") + "(" + strconv.Itoa(*b.Value) + ")"
 	case doc.AnimateBack:
 		st = expr + "." + e.gen.useMotion("Back") + "()"
@@ -287,6 +292,16 @@ func (e *Emitter) motionMethods(b *strings.Builder, t string, movers []smover, r
 		strings.TrimPrefix(movers[0].expr, "m."), e.gen.useMotion("To"), t, e.screenConst)
 	fmt.Fprintf(b, "// moving reports whether a spring of the screen moves where it can (a\n// spring in a hidden overlay waits for it).\nfunc (m %s) moving() bool {\n\treturn %s\n}\n\n", t, moving)
 
+	// An event whose action does nothing here (the keyboard moved on a
+	// screen where no widget takes it) gets no code.
+	var acting []restCode
+	for _, r := range rest {
+		lines := strings.Split(r.stmts, "\n")
+		if r.stmts != "" && !strings.HasPrefix(lines[len(lines)-1], "//") {
+			acting = append(acting, r)
+		}
+	}
+	rest = acting
 	var steps []string
 	rested := map[*doc.Node]string{}
 	locals := map[string]bool{"m": true, "msg": true, "cmds": true, "next": true}

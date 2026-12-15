@@ -38,9 +38,10 @@ type Motion struct {
 	home      float64 // the value the block was designed with
 }
 
-// New returns a motion at rest at home, the designed value, with a spring
-// of the given angular frequency (how fast) and damping ratio (below 1 it
-// overshoots, then settles), as harmonica.NewSpring takes them.
+// New returns a motion at rest at home, the designed value,
+// with a spring of the given angular frequency (how fast) and damping
+// ratio (below 1 it overshoots, then settles), as harmonica.NewSpring
+// takes them.
 func New(home, frequency, damping float64) Motion {
 	return Motion{
 		spring:    harmonica.NewSpring(harmonica.FPS(FrameRate), frequency, damping),
@@ -62,7 +63,8 @@ func (m Motion) Moving() bool {
 	return m.pos != m.target || m.vel != 0
 }
 
-// To sets the target it moves to, from where it is, at the speed it has.
+// To sets the target it moves to, from where it is, at the speed it
+// has. Call the screen's animate next, to run the frames.
 func (m *Motion) To(target float64) {
 	m.target = target
 }
@@ -109,9 +111,10 @@ func (m *Motion) Step() bool {
 	return false
 }
 
-// Shift draws a block moved by dx cells to the right and dy down inside the
-// place it takes: what leaves the place is cut, wide characters cut in
-// half included, and what it uncovers takes the background of fill.
+// Shift draws a block moved by dx cells to the right and dy
+// down inside the place it takes: what leaves the place is cut, wide
+// characters cut in half included, and what it uncovers takes the
+// background of fill.
 func Shift(block string, dx, dy int, fill lipgloss.Style) string {
 	if dx == 0 && dy == 0 {
 		return block
@@ -143,9 +146,9 @@ func Shift(block string, dx, dy int, fill lipgloss.Style) string {
 	return strings.Join(out, "\n")
 }
 
-// Cut keeps the part of a block placed at x, y that a screen of width by
-// height cells shows, and says where that part goes: nothing at 0, 0 when
-// the block is off the screen.
+// Cut keeps the part of a block placed at x, y that a screen
+// of width by height cells shows, and says where that part goes: nothing
+// at 0, 0 when the block is off the screen.
 func Cut(block string, x, y, width, height int) (string, int, int) {
 	lines := strings.Split(block, "\n")
 	top, bottom := max(0, -y), min(len(lines), height-y)

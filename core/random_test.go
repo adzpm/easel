@@ -12,7 +12,11 @@ import (
 // every property with random values. The invariant test renders it at many
 // sizes and compares with the generated code.
 type randomDoc struct {
-	r     *rand.Rand
+	r *rand.Rand
+	// mr draws what is about motion (springs, the bindings that move them,
+	// their events, the values of verbs), apart from r: a seed draws the
+	// same document as before motion existed, springs added.
+	mr    *rand.Rand
 	reg   *Registry
 	next  int
 	comps []*doc.Component
@@ -302,24 +306,33 @@ func (g *randomDoc) nodeIn(depth int, overlay, content bool) *doc.Node {
 	if kd.Owns {
 		n.Children = g.parts(kd)
 	}
-	if !content && g.r.IntN(5) == 0 {
+	if !content && g.m().IntN(5) == 0 {
 		g.move(n, kd)
 	}
 	return n
+}
+
+// m is the generator of what is about motion (see mr): one of its own,
+// when the document's maker gave none.
+func (g *randomDoc) m() *rand.Rand {
+	if g.mr == nil {
+		g.mr = rand.New(rand.NewPCG(0x6d6f74696f6e, uint64(g.next)))
+	}
+	return g.mr
 }
 
 // move gives a block random motion: an offset, or its width or height,
 // made fixed; a spring at random in its range, its edges included; a value
 // to appear from, at times far off.
 func (g *randomDoc) move(n *doc.Node, k *Kind) {
-	r := g.r
-	props := []string{doc.MoveX, doc.MoveY}
+	r := g.m()
+	axes := []string{doc.MoveX, doc.MoveY}
 	for _, axis := range []string{doc.MoveWidth, doc.MoveHeight} {
-		if k != nil && k.has(axis) {
-			props = append(props, axis, axis)
+		if k != nil && k.has(axis) && (props{node: n, kind: k}).Size(axis).Mode == Fixed {
+			axes = append(axes, axis, axis)
 		}
 	}
-	mo := &doc.Motion{Prop: props[r.IntN(len(props))]}
+	mo := &doc.Motion{Prop: axes[r.IntN(len(axes))]}
 	cells := func() int {
 		switch r.IntN(8) {
 		case 0:
@@ -329,10 +342,7 @@ func (g *randomDoc) move(n *doc.Node, k *Kind) {
 		}
 		return r.IntN(40)
 	}
-	switch mo.Prop {
-	case doc.MoveWidth, doc.MoveHeight:
-		n.Props[mo.Prop] = map[string]any{"mode": Fixed, "value": float64(r.IntN(30))}
-	default:
+	if mo.Prop == doc.MoveX || mo.Prop == doc.MoveY {
 		if r.IntN(2) == 0 {
 			mo.Value = cells()
 		}
@@ -512,16 +522,19 @@ func (g *randomDoc) bindings(d *doc.Document) {
 			v := w.kind.Widget.Verbs[r.IntN(len(w.kind.Widget.Verbs))]
 			b.Target, b.Verb = w.path, v.Name
 			if v.Value != nil {
-				n := v.Value.Min + r.IntN(v.Value.Max-v.Value.Min+1)
+				n := v.Value.Min + g.m().IntN(v.Value.Max-v.Value.Min+1)
 				b.Value = &n
 			}
-		case doc.ActionAnimate:
-			ms := motionBlocks(analyze(g.reg, d), s)
-			b.Target = ms[r.IntN(len(ms))]
-			b.Verb = doc.AnimateVerbs[r.IntN(len(doc.AnimateVerbs))]
-			if b.Verb != doc.AnimateBack {
-				n := []int{0, 1, 5, 12, 24, 40, -8, -30, MaxTerminal, -MaxTerminal}[r.IntN(10)]
-				b.Value = &n
+		}
+		// Some bindings move a spring instead, when the screen has one.
+		if s != nil && len(b.Keys) > 0 && g.m().IntN(4) == 0 {
+			if ms := motionBlocks(analyze(g.reg, d), s); len(ms) > 0 {
+				mr := g.m()
+				b.Action, b.Target, b.Verb, b.Value = doc.ActionAnimate, ms[mr.IntN(len(ms))], doc.AnimateVerbs[mr.IntN(len(doc.AnimateVerbs))], nil
+				if b.Verb != doc.AnimateBack {
+					n := []int{0, 1, 5, 12, 24, 40, -8, -30, MaxTerminal, -MaxTerminal}[mr.IntN(10)]
+					b.Value = &n
+				}
 			}
 		}
 		return b
@@ -545,9 +558,6 @@ func (g *randomDoc) bindings(d *doc.Document) {
 				break
 			}
 		}
-		if len(motionBlocks(a, s)) > 0 {
-			actions = append(actions, doc.ActionAnimate, doc.ActionAnimate, doc.ActionAnimate)
-		}
 		for len(free) > 0 && r.IntN(3) > 0 {
 			s.Keys = append(s.Keys, newBinding(take(&free), actions, s))
 		}
@@ -567,13 +577,12 @@ func (g *randomDoc) bindings(d *doc.Document) {
 		// "Came to rest" on the blocks with motion: anywhere, at home, away.
 		for _, path := range motionBlocks(a, s) {
 			for _, where := range []string{"", doc.RestHome, doc.RestAway} {
-				if r.IntN(3) > 0 {
+				if g.m().IntN(3) > 0 {
 					continue
 				}
-				b := newBinding(nil, actions, s)
-				b.Keys = nil
+				b := g.restBinding(d, s, actions)
 				b.Event = &doc.Event{Path: path, Name: doc.EventRest, At: where}
-				at := r.IntN(len(s.Keys) + 1)
+				at := g.m().IntN(len(s.Keys) + 1)
 				s.Keys = append(s.Keys[:at], append([]*doc.Binding{b}, s.Keys[at:]...)...)
 			}
 		}
@@ -622,6 +631,44 @@ func eventWidgets(a *analysis, s *doc.Screen) []eventWidget {
 		walk(o, nil)
 	}
 	return out
+}
+
+// restBinding is a random binding for a "came to rest" event, drawn apart
+// from the rest of the document (see mr).
+func (g *randomDoc) restBinding(d *doc.Document, s *doc.Screen, actions []string) *doc.Binding {
+	saved := g.r
+	g.r = g.m()
+	defer func() { g.r = saved }()
+	b := &doc.Binding{ID: g.id(), Name: bindingNames[g.r.IntN(len(bindingNames))], Action: actions[g.r.IntN(len(actions))]}
+	switch b.Action {
+	case doc.ActionScreen:
+		b.Target = d.Screens[g.r.IntN(len(d.Screens))].ID
+	case doc.ActionOverlay:
+		b.Target = s.Overlays[g.r.IntN(len(s.Overlays))].ID
+	case doc.ActionWidget:
+		var ws []eventWidget
+		for _, w := range eventWidgets(analyze(g.reg, d), s) {
+			if len(w.kind.Widget.Verbs) > 0 {
+				ws = append(ws, w)
+			}
+		}
+		w := ws[g.r.IntN(len(ws))]
+		v := w.kind.Widget.Verbs[g.r.IntN(len(w.kind.Widget.Verbs))]
+		b.Target, b.Verb = w.path, v.Name
+		if v.Value != nil {
+			n := v.Value.Min + g.r.IntN(v.Value.Max-v.Value.Min+1)
+			b.Value = &n
+		}
+	}
+	if ms := motionBlocks(analyze(g.reg, d), s); len(ms) > 0 && g.r.IntN(3) == 0 {
+		b.Action, b.Target, b.Verb = doc.ActionAnimate, ms[g.r.IntN(len(ms))], doc.AnimateVerbs[g.r.IntN(len(doc.AnimateVerbs))]
+		b.Value = nil
+		if b.Verb != doc.AnimateBack {
+			n := []int{0, 3, 12, -6, 40}[g.r.IntN(5)]
+			b.Value = &n
+		}
+	}
+	return b
 }
 
 // motionBlocks lists the paths of the blocks of a screen that have motion,

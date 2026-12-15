@@ -27,7 +27,7 @@ func cellAt(g *Grid, x, y int) string {
 // each box's corners must be border corners.
 func TestBoxesMatchRendering(t *testing.T) {
 	g := &randomDoc{r: rand.New(rand.NewPCG(3, 4)), reg: Builtin, borders: true}
-	d := g.doc(80)
+	d := g.doc(100)
 	checked := 0
 	for _, s := range d.Screens {
 		for _, size := range [][2]int{{80, 24}, {160, 50}, {30, 10}} {
@@ -52,8 +52,9 @@ func TestBoxesMatchRendering(t *testing.T) {
 				}
 				return false
 			}
+			inMoved := movedAway(s, byID)
 			for _, b := range r.Boxes {
-				if b.Kind != "container" && b.Kind != "text" && b.Kind != "list" && b.Kind != "tree" || inViewport(b) {
+				if b.Kind != "container" && b.Kind != "text" && b.Kind != "list" && b.Kind != "tree" || inViewport(b) || inMoved(b) {
 					continue
 				}
 				if b.W < 2 || b.H < 2 || b.X+b.W > r.Width || b.Y+b.H > r.Height {
@@ -76,6 +77,32 @@ func TestBoxesMatchRendering(t *testing.T) {
 	}
 	if checked < 200 {
 		t.Fatalf("only %d boxes checked", checked)
+	}
+}
+
+// movedAway returns whether a box is of a block its spring designs away
+// from its place (or inside one): it is cut at the edges of the place, or
+// of the screen for an overlay, and so are the boxes inside it.
+func movedAway(s *doc.Screen, byID map[string]Box) func(b Box) bool {
+	moved := map[string]bool{}
+	for _, root := range append([]*doc.Node{s.Root}, s.Overlays...) {
+		doc.Walk(root, func(n *doc.Node) bool {
+			if mo := n.Motion; mo != nil && (mo.Prop == doc.MoveX || mo.Prop == doc.MoveY) && (mo.Value != 0 || n != s.Root && root == n) {
+				moved[n.ID] = true
+			}
+			return true
+		})
+	}
+	return func(b Box) bool {
+		if moved[b.ID] {
+			return true
+		}
+		for p, ok := byID[b.Parent]; ok; p, ok = byID[p.Parent] {
+			if moved[p.ID] {
+				return true
+			}
+		}
+		return false
 	}
 }
 

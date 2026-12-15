@@ -27,7 +27,28 @@ func intentDocs(t *testing.T) map[string]*doc.Document {
 		g := &randomDoc{r: rand.New(rand.NewPCG(23+i, 24+i)), reg: Builtin}
 		docs[fmt.Sprintf("random-%d", i+2)] = g.doc(40)
 	}
+	// These check the layout at rest: springs have tests of their own
+	// (motion_test.go).
+	for _, d := range docs {
+		stripMotion(d)
+	}
 	return docs
+}
+
+// stripMotion takes the motion out of a document: the springs, the
+// bindings that move them and their events.
+func stripMotion(d *doc.Document) {
+	eachNode(d, func(n *doc.Node) { n.Motion = nil })
+	for _, s := range d.Screens {
+		var keep []*doc.Binding
+		for _, b := range s.Keys {
+			if b.Action == doc.ActionAnimate || b.Event != nil && b.Event.Name == doc.EventRest {
+				continue
+			}
+			keep = append(keep, b)
+		}
+		s.Keys = keep
+	}
 }
 
 func copyDoc(t *testing.T, d *doc.Document) *doc.Document {
@@ -186,12 +207,13 @@ func TestFixedWidgetsKeepTheirSize(t *testing.T) {
 				for _, b := range r.Boxes {
 					byID[b.ID] = b
 				}
+				inMoved := movedAway(s, byID)
 				for _, b := range r.Boxes {
 					n := nodes[b.ID]
 					// A Markdown block is text, Glamour's, which Lip Gloss lays
 					// out like a text block's: a tab Glamour keeps grows to four
 					// cells once Lip Gloss has wrapped the line.
-					if n == nil || Builtin.Kind(n.Kind).Widget == nil || inViewportBox(byID, b) || n.Kind == "markdown" {
+					if n == nil || Builtin.Kind(n.Kind).Widget == nil || inViewportBox(byID, b) || n.Kind == "markdown" || inMoved(b) {
 						continue
 					}
 					k := Builtin.Kind(n.Kind)
