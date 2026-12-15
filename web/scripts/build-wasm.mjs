@@ -1,8 +1,12 @@
-// Builds the Go core to WebAssembly for the site: public/core/easel.wasm.gz
+// Builds the Go core to WebAssembly for the site: public/core/easel.<hash>.wasm.gz
 // (the site decompresses it in the browser, so any static host serves it
-// compressed) and public/core/wasm_exec.js from the Go toolchain.
+// compressed) and public/core/wasm_exec.<hash>.js from the Go toolchain. The
+// names hold a hash of the content, which the editor's build reads: an
+// editor and a core of different builds cannot mix, a stale editor asks
+// for a core that is no longer there and fails to load.
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -33,11 +37,12 @@ execFileSync(
 );
 const bytes = readFileSync(raw);
 const gz = gzipSync(bytes, { level: 9 });
-writeFileSync(join(out, 'easel.wasm.gz'), gz);
-rmSync(join(out, 'easel.wasm'), { force: true });
-
 const goroot = execFileSync('go', ['env', 'GOROOT']).toString().trim();
-copyFileSync(join(goroot, 'lib', 'wasm', 'wasm_exec.js'), join(out, 'wasm_exec.js'));
+const exec = readFileSync(join(goroot, 'lib', 'wasm', 'wasm_exec.js'));
+const hash = (b) => createHash('sha256').update(b).digest('hex').slice(0, 16);
+for (const f of readdirSync(out)) rmSync(join(out, f), { force: true });
+writeFileSync(join(out, `easel.${hash(gz)}.wasm.gz`), gz);
+writeFileSync(join(out, `wasm_exec.${hash(exec)}.js`), exec);
 
 const size = { version, raw: statSync(raw).size, gzip: gz.length };
 writeFileSync(join(tmp, 'size.json'), JSON.stringify(size, null, 2) + '\n');

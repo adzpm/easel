@@ -96,6 +96,16 @@ type RenderResult struct {
 	// Focus lists the screen's focus order: the focus path and the label of
 	// each widget that takes the keyboard.
 	Focus []FocusEntry `json:"focus,omitempty"`
+	// Events lists the widgets of the screen that have events (a list, a
+	// timer...), for event bindings.
+	Events []EventSource `json:"events,omitempty"`
+}
+
+// EventSource is a widget of a screen whose kind has events.
+type EventSource struct {
+	Path  string `json:"path"`
+	Label string `json:"label"`
+	Kind  string `json:"kind"`
 }
 
 // FocusEntry is one place of a screen's focus order.
@@ -136,7 +146,7 @@ func (a *analysis) context(external map[string]string) *RenderContext {
 }
 
 func (c *RenderContext) result(view string, boxes []Box, width, height int) *RenderResult {
-	w, h := lipgloss.Size(view)
+	w, h := size(view)
 	return &RenderResult{
 		View:          view,
 		Width:         width,
@@ -166,6 +176,7 @@ func Render(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResult, e
 	var view string
 	var boxes []Box
 	var focus []FocusEntry
+	var events []EventSource
 	switch {
 	case req.Screen != "":
 		s := d.Screen(req.Screen)
@@ -195,6 +206,21 @@ func Render(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResult, e
 			}
 			focus = append(focus, e)
 		}
+		events = a.eventSources(s)
+		// An overlay that starts hidden and that no binding shows is never
+		// seen, unless your code shows it.
+		for _, o := range s.Overlays {
+			if !st.hidden[o.ID] {
+				continue
+			}
+			shown := false
+			for _, b := range s.Keys {
+				shown = shown || (b.Action == doc.ActionOverlay && b.Target == o.ID)
+			}
+			if !shown {
+				c.warn(o.ID, "It starts hidden and no binding shows it: only your own code can.")
+			}
+		}
 	case req.Component != "":
 		comp := d.Component(req.Component)
 		if comp == nil {
@@ -208,6 +234,7 @@ func Render(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResult, e
 	}
 	res := c.result(view, boxes, req.Width, req.Height)
 	res.Focus = focus
+	res.Events = events
 	return res, nil
 }
 
@@ -223,6 +250,36 @@ func (s *screenState) start(files sampleFS) {
 		}
 		queue = expand(s.send(msg), queue[1:], nil)
 	}
+}
+
+// eventSources lists the widgets of a screen whose kind has events,
+// through the components placed on it, in document order.
+func (a *analysis) eventSources(s *doc.Screen) []EventSource {
+	var out []EventSource
+	var walk func(n *doc.Node, insts []*doc.Node)
+	walk = func(n *doc.Node, insts []*doc.Node) {
+		if n.Kind == "instance" {
+			if c := a.doc.Component(instanceRef(n)); c != nil {
+				walk(c.Root, append(append([]*doc.Node(nil), insts...), n))
+			}
+			return
+		}
+		if k := a.reg.Kind(n.Kind); k.Widget != nil && len(k.Widget.Events) > 0 {
+			ids := make([]string, len(insts))
+			for i, in := range insts {
+				ids[i] = in.ID
+			}
+			out = append(out, EventSource{Path: doc.FocusPath(ids, n.ID), Label: a.focusLabel(focusStop{node: n, kind: k, insts: insts}), Kind: n.Kind})
+		}
+		for _, ch := range n.Children {
+			walk(ch, insts)
+		}
+	}
+	walk(s.Root, nil)
+	for _, o := range s.Overlays {
+		walk(o, nil)
+	}
+	return out
 }
 
 // focusLabel names a focus stop in the editor: the instances that lead to
@@ -418,7 +475,7 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 		content = k.Widget.impl.render(l, lv, wd, hd, c.sizing)
 		_, kids = c.content(n, b, innerW, knownW, depth)
 		dx, dy := k.Layout.Offset(lv)
-		cw, ch := lipgloss.Size(content)
+		cw, ch := size(content)
 		kids = clipBoxes(kids, -dx, -dy, cw, ch)
 	case k.Container:
 		content, kids = c.layout(n, b, innerW, innerH, knownW, knownH, depth, false)
@@ -448,9 +505,9 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 		// The generated code skips an empty style too.
 		out = st.Render(content)
 	}
-	ow, oh := lipgloss.Size(out)
+	ow, oh := size(out)
 
-	cw, ch := lipgloss.Size(content)
+	cw, ch := size(content)
 	if knownW && cw > innerW && innerW >= 0 && k.Container {
 		c.warn(n.ID, fmt.Sprintf("Its content is %d cells wide but only %d fit, so Lip Gloss wraps it.", cw, innerW))
 	}

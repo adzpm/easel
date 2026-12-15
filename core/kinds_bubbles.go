@@ -166,7 +166,7 @@ func registerTextInput(r *Registry) {
 		},
 	}
 	r.Register(&Kind{
-		Name: "textinput", Label: "Text input", Category: "Bubbles", Icon: "⌶", Palette: true, Word: "input",
+		Name: "textinput", Label: "Text input", Category: "Input", Icon: "⌶", Palette: true, Word: "input",
 		Description: "A one-line text field (bubbles/textinput). It takes typed text when it has the keyboard.",
 		Props: group([]PropSpec{
 			{Name: "value", Label: "Value", Type: TypeString, Group: "Content", Default: "", Help: "The text it starts with."},
@@ -346,7 +346,7 @@ func registerTextArea(r *Registry) {
 		},
 	}
 	r.Register(&Kind{
-		Name: "textarea", Label: "Text area", Category: "Bubbles", Icon: "¶", Palette: true, Word: "editor",
+		Name: "textarea", Label: "Text area", Category: "Input", Icon: "¶", Palette: true, Word: "editor",
 		Description: "A multi-line text editor (bubbles/textarea). It takes typed text when it has the keyboard.",
 		Props: group([]PropSpec{
 			{Name: "value", Label: "Value", Type: TypeText, Group: "Content", Default: "", Help: "The text it starts with."},
@@ -476,7 +476,7 @@ func registerSpinner(r *Registry) {
 		},
 	}
 	r.Register(&Kind{
-		Name: "spinner", Label: "Spinner", Category: "Bubbles", Icon: "◌", Palette: true, Word: "spinner",
+		Name: "spinner", Label: "Spinner", Category: "Status", Icon: "◌", Palette: true, Word: "spinner",
 		Description: "An activity indicator (bubbles/spinner). Its text color is the spinner's color.",
 		Props: group([]PropSpec{
 			{Name: "spinner", Label: "Spinner", Type: TypeEnum, Group: "Content", Default: "dot", Options: options},
@@ -512,7 +512,7 @@ func registerProgress(r *Registry) {
 		},
 	}
 	r.Register(&Kind{
-		Name: "progress", Label: "Progress", Category: "Bubbles", Icon: "▰", Palette: true, Word: "bar",
+		Name: "progress", Label: "Progress", Category: "Status", Icon: "▰", Palette: true, Word: "bar",
 		Description: "A progress bar (bubbles/progress). Set its percent from your code with SetPercent.",
 		Props: group([]PropSpec{
 			{Name: "percent", Label: "Percent", Type: TypeInt, Group: "Content", Default: 40.0, Min: intp(0), Max: intp(100)},
@@ -579,7 +579,7 @@ func registerHelp(r *Registry) {
 		},
 	}
 	r.Register(&Kind{
-		Name: "help", Label: "Help", Category: "Bubbles", Icon: "?", Palette: true, Word: "help",
+		Name: "help", Label: "Help", Category: "Status", Icon: "?", Palette: true, Word: "help",
 		Description: "The key bindings of the screen, then the app's (bubbles/help). In a component it shows the app's.",
 		Props: group([]PropSpec{
 			{Name: "full", Label: "Full help", Type: TypeBool, Group: "Content", Default: false, Help: "Show the bindings in a column instead of one line."},
@@ -668,7 +668,7 @@ func registerViewport(r *Registry) {
 		},
 	}
 	r.Register(&Kind{
-		Name: "viewport", Label: "Viewport", Category: "Bubbles", Icon: "⇕", Palette: true, Container: true, Word: "scroller",
+		Name: "viewport", Label: "Viewport", Category: "Data", Icon: "⇕", Palette: true, Container: true, Word: "scroller",
 		Description: "A scrolling area (bubbles/viewport). Its blocks are the content it starts with, laid out at its width; it scrolls with the arrow and page keys when it has the keyboard.",
 		Props: group([]PropSpec{
 			{Name: "gap", Label: "Gap", Type: TypeInt, Group: "Layout", Default: 0.0, Min: intp(0), Max: intp(100), Help: "Lines between blocks."},

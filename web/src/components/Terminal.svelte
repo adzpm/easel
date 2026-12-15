@@ -226,9 +226,20 @@
 
   // Play mode: the canvas takes the keyboard and the design runs.
   const playing = $derived(!!editor.play);
+  // While playing, the keyboard goes to an invisible text field on the
+  // canvas: it takes key presses like the canvas did, and it lets an input
+  // method compose text (Chinese, Japanese, Korean), which goes to the
+  // program as the characters it typed.
+  let ime: HTMLTextAreaElement | undefined = $state();
+  let composing = false;
   $effect(() => {
-    if (playing && stage) stage.focus({ preventScroll: true });
+    if (playing && ime) ime.focus({ preventScroll: true });
   });
+
+  function typeText(text: string) {
+    const keys = [...text].filter((c) => c !== '\n' && c !== '\r').map((c) => ({ type: 'key' as const, key: c === ' ' ? 'space' : c }));
+    if (keys.length) editor.sendPlay(keys);
+  }
   // The terminal follows the preview size while playing.
   $effect(() => {
     const { w, h } = editor.size;
@@ -241,6 +252,8 @@
 
   function onPlayKey(e: KeyboardEvent) {
     if (!editor.play) return;
+    // Keys that go to an input method while it composes are its own.
+    if (e.isComposing || composing || e.key === 'Process') return;
     // Paste comes as a paste event, as a terminal's bracketed paste, and
     // ⌘. or ctrl+. stops Play.
     if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyV' || e.code === 'Period')) return;
@@ -267,7 +280,7 @@
 
   function onPointerDown(e: PointerEvent) {
     if (playing) {
-      stage?.focus({ preventScroll: true });
+      ime?.focus({ preventScroll: true });
       return;
     }
     if (e.button !== 0) return;
@@ -381,6 +394,28 @@
         ondblclick={onDoubleClick}
       >
         <canvas bind:this={canvas} aria-hidden="true"></canvas>
+        {#if playing}
+          <textarea
+            class="ime"
+            bind:this={ime}
+            aria-label="Keys for the program"
+            autocapitalize="off"
+            autocomplete="off"
+            spellcheck="false"
+            oncompositionstart={() => (composing = true)}
+            oncompositionend={(e) => {
+              composing = false;
+              typeText(e.data ?? '');
+              e.currentTarget.value = '';
+            }}
+            oninput={(e) => {
+              const ev = e as unknown as InputEvent;
+              if (composing || ev.isComposing || ev.inputType === 'insertCompositionText') return;
+              typeText(e.currentTarget.value);
+              e.currentTarget.value = '';
+            }}
+          ></textarea>
+        {/if}
         {#if hoverBox && !editor.drag && !playing}
           <div class="hover" style={px(hoverBox)}></div>
         {/if}
@@ -428,6 +463,21 @@
 </div>
 
 <style>
+  .ime {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 1px;
+    height: 1em;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    resize: none;
+    overflow: hidden;
+    caret-color: transparent;
+    pointer-events: none;
+  }
+
   .viewport {
     flex: 1;
     min-width: 0;

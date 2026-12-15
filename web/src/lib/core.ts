@@ -15,7 +15,8 @@ interface CoreAPI {
   playStop(session: number): void;
 }
 
-declare const __CORE_HASH__: string;
+declare const __CORE_WASM__: string;
+declare const __CORE_EXEC__: string;
 
 declare global {
   interface Window {
@@ -57,11 +58,10 @@ export class Core {
     this.byName = new Map(this.kinds.map((k) => [k.name, k]));
   }
 
-  /** Loads core/easel.wasm.gz, decompressing it in the browser. */
+  /** Loads core/easel.<hash>.wasm.gz, decompressing it in the browser. */
   static async load(base = import.meta.env.BASE_URL): Promise<Core> {
-    const v = '?v=' + __CORE_HASH__;
-    if (!window.Go) await loadScript(base + 'core/wasm_exec.js' + v);
-    const res = await fetch(base + 'core/easel.wasm.gz' + v);
+    if (!window.Go) await loadScript(base + 'core/' + __CORE_EXEC__);
+    const res = await fetch(base + 'core/' + __CORE_WASM__);
     if (!res.ok) throw new Error(`cannot load the easel core (${res.status})`);
     let bytes = await res.arrayBuffer();
     // Some servers send .gz files with Content-Encoding: gzip, and the

@@ -9,12 +9,15 @@
     onchange,
     components = [],
     autofocus = false,
+    columns = [],
   }: {
     spec: PropSpec;
     value: PropValue;
     onchange: (v: PropValue) => void;
     components?: { id: string; name: string }[];
     autofocus?: boolean;
+    /** The items of the list prop a list follows (a table's columns). */
+    columns?: ListItem[];
   } = $props();
 
   const id = $derived('prop-' + spec.name);
@@ -49,7 +52,7 @@
 </script>
 
 {#if spec.type === 'list'}
-  <ListField {spec} value={value as ListItem[]} onchange={(v) => onchange(v)} />
+  <ListField {spec} value={value as ListItem[]} onchange={(v) => onchange(v)} {columns} />
 {:else if spec.type === 'string'}
   <input {id} type="text" value={value as string} spellcheck="false" use:focus oninput={(e) => onchange(e.currentTarget.value)} />
 {:else if spec.type === 'text'}

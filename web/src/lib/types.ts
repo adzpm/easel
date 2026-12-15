@@ -21,11 +21,20 @@ export interface EaselNode {
 
 export type Action = 'none' | 'screen' | 'back' | 'quit' | 'focusNext' | 'focusPrev' | 'overlay';
 
-/** A key binding: keys that run an action (core/doc.Binding). */
+/** The event of a widget an event binding runs on (core/doc.Event). */
+export interface EventRef {
+  /** The widget: the instances that lead to it, then its own ID, joined by /. */
+  path: string;
+  name: string;
+}
+
+/** A key binding (keys that run an action) or, on a screen, an event binding (core/doc.Binding). */
 export interface Binding {
   id: string;
   name?: string;
-  keys: string[];
+  /** The keys of a key binding; an event binding has none. */
+  keys?: string[];
+  event?: EventRef;
   help?: string;
   action: Action;
   target?: string;
@@ -72,6 +81,18 @@ export interface PropSpec {
   /** The fields of each item of a list prop. */
   fields?: PropSpec[];
   maxItems?: number;
+  /** A list whose items hold a text for each item (by its id) of this other list prop: table rows and their columns. */
+  follows?: string;
+}
+
+/** An event of a widget kind (core.EventSpec). */
+export interface EventSpec {
+  name: string;
+  label: string;
+  help?: string;
+  /** The keys that fire it while the widget has the keyboard. */
+  keys?: string[];
+  value?: string;
 }
 
 export interface Kind {
@@ -93,7 +114,7 @@ export interface Kind {
   /** The prop whose value names an unnamed node. */
   nameProp?: string;
   /** Set on stateful kinds (Bubbles widgets). */
-  widget?: { focusable?: boolean; text?: boolean; keys?: string[] };
+  widget?: { focusable?: boolean; text?: boolean; keys?: string[]; events?: EventSpec[] };
 }
 
 export interface Rect {
@@ -144,6 +165,10 @@ export interface RenderResult {
   warnings: { id: string; message: string }[] | null;
   /** The focus order of the screen. */
   focus?: FocusEntry[];
+  /** The widgets of the screen that have events. */
+  events?: { path: string; label: string; kind: string }[];
+  /** Content another module renders, still to be sent. */
+  missing?: { key: string; module: string; kind: string; width: number; height: number }[];
 }
 
 /** One place of a screen's focus order (core.FocusEntry). */
@@ -174,7 +199,8 @@ export interface Frame {
   quit: boolean;
   /** Why the program would crash here (a Bubbles panic), if it would. */
   crash?: string;
-  spinners: { screen: string; path: string; interval: number }[] | null;
+  /** The widgets that tick (spinners, timers, stopwatches): the host sends their ticks on time. */
+  tickers: { screen: string; path: string; interval: number }[] | null;
 }
 
 export interface ExportFile {

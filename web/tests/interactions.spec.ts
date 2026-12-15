@@ -186,7 +186,7 @@ test('Play: type into a text input, spinners turn, and Stop leaves the design un
   await addKind(page, 'textinput');
   const design = await screenText(page);
   await page.getByRole('button', { name: '▶ Play' }).click();
-  await expect(stage(page)).toBeFocused();
+  await expect(page.locator('.stage .ime')).toBeFocused();
   // q types into the input instead of quitting while the input has the keyboard.
   await page.keyboard.type('quiet q');
   await expect.poll(() => screenText(page)).toContain('> quiet q');

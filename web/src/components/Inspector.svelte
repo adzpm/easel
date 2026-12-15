@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Editor } from '../lib/editor.svelte';
-  import type { PropSpec, PropValue } from '../lib/types';
+  import type { ListItem, PropSpec, PropValue } from '../lib/types';
   import { instancesOf, nodeLabel } from '../lib/doc';
   import { MOD } from '../lib/files';
   import Field from './Field.svelte';
@@ -85,10 +85,13 @@
     const t = editor.target;
     return t.type === 'component' ? editor.doc.components?.find((c) => c.id === t.id) : undefined;
   });
+  // The focus order of the design, shown while playing too (the widget
+  // that has the keyboard is marked).
   const focusOrder = $derived.by(() => {
-    const r = editor.result;
-    return 'ok' in r && !editor.play ? (r.ok.focus ?? []) : [];
+    const r = editor.design;
+    return 'ok' in r ? (r.ok.focus ?? []) : [];
   });
+  const playing = $derived(editor.play && editor.target.type === 'screen' && editor.play.frame.screen === editor.target.id ? editor.play.frame.focus : null);
 </script>
 
 <aside class="inspector" aria-label="Properties">
@@ -154,6 +157,7 @@
                   onchange={(v) => change(spec, v)}
                   components={comps}
                   autofocus={focusContent && g.name === 'Content' && i === 0}
+                  columns={spec.follows ? (valueOf(kind.props.find((p) => p.name === spec.follows)!) as ListItem[]) : undefined}
                 />
               </div>
             </div>
@@ -193,22 +197,22 @@
             <h3 class="section-title">Focus order</h3>
             <ol class="focus-order">
               {#each focusOrder as f, i (f.path)}
-                <li data-focus={f.path} class:hidden={f.hidden}>
+                <li data-focus={f.path} class:hidden={f.hidden} class:current={playing === f.path} aria-current={playing === f.path ? 'true' : undefined}>
                   <span class="n mono">{i + 1}</span>
                   <span class="flabel" title={f.overlay ? `In the overlay ${f.overlay}${f.hidden ? ', hidden at start: it takes the keyboard once shown' : ''}` : undefined}
                     >{f.label}{#if f.overlay}<span class="in">&nbsp;· {f.overlay}{f.hidden ? ' (hidden)' : ''}</span>{/if}</span
                   >
-                  <button class="ghost" aria-label="Move {f.label} up the focus order" disabled={i === 0} onclick={() => editor.moveFocus(f.path, -1)}>↑</button>
+                  <button class="ghost" aria-label="Move {f.label} up the focus order" disabled={i === 0 || !!editor.play} onclick={() => editor.moveFocus(f.path, -1)}>↑</button>
                   <button
                     class="ghost"
                     aria-label="Move {f.label} down the focus order"
-                    disabled={i === focusOrder.length - 1}
+                    disabled={i === focusOrder.length - 1 || !!editor.play}
                     onclick={() => editor.moveFocus(f.path, 1)}>↓</button
                   >
                 </li>
               {/each}
             </ol>
-            <p class="note">The first one shown has the keyboard at start.</p>
+            <p class="note">{editor.play ? 'Playing: the marked one has the keyboard.' : 'The first one shown has the keyboard at start.'}</p>
           </section>
         {/if}
       {:else if component}
@@ -477,6 +481,14 @@
     align-items: center;
     gap: 6px;
     font-size: 12px;
+  }
+
+  .focus-order li.current .flabel {
+    color: var(--accent);
+  }
+
+  .focus-order li.current .n {
+    color: var(--accent);
   }
 
   .focus-order li.hidden .flabel {

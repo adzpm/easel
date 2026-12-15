@@ -1,7 +1,7 @@
 // Operations on an easel document. They mutate the document in place; the
 // editor takes a snapshot for undo before each edit.
 
-import type { Action, Binding, Component, EaselDocument, EaselNode, Kind, PropValue, Screen, Target } from './types';
+import type { Action, Binding, Component, EaselDocument, EaselNode, Kind, ListItem, PropValue, Screen, Target } from './types';
 
 export const FORMAT = 'easel';
 export const VERSION = 2;
@@ -70,23 +70,33 @@ function subtreeIds(n: EaselNode, out = new Set<string>()): Set<string> {
   return out;
 }
 
-/** Rewrites the focus paths of a screen with fn (null drops a path). */
+/**
+ * Rewrites the widget paths of a screen with fn (null drops a path): its
+ * focus order, and the widgets its event bindings are about (a binding
+ * whose widget goes goes with it).
+ */
 function rewriteFocus(screen: Screen | undefined, fn: (parts: string[]) => string[] | null) {
-  if (!screen?.focus) return;
-  const out: string[] = [];
-  for (const p of screen.focus) {
-    const next = fn(p.split('/'));
-    if (next) out.push(next.join('/'));
+  if (!screen) return;
+  if (screen.focus) {
+    const out: string[] = [];
+    for (const p of screen.focus) {
+      const next = fn(p.split('/'));
+      if (next) out.push(next.join('/'));
+    }
+    screen.focus = out;
   }
-  screen.focus = out;
+  if (screen.keys) {
+    screen.keys = screen.keys.filter((b) => {
+      if (!b.event) return true;
+      const next = fn(b.event.path.split('/'));
+      if (next) b.event.path = next.join('/');
+      return !!next;
+    });
+  }
 }
 
-/**
- * Drops the focus paths that no longer lead to a widget that can take the
- * keyboard, and repeated ones: no dead path stays in a saved document.
- * focusable tells which kinds take the keyboard.
- */
-export function pruneFocus(doc: EaselDocument, focusable: (kind: string) => boolean): void {
+/** The widget a path leads to on a screen (see the focus order), or null. */
+export function widgetAt(doc: EaselDocument, s: Screen, path: string): EaselNode | null {
   const find = (roots: EaselNode[], id: string): EaselNode | null => {
     for (const r of roots) {
       if (r.id === id) return r;
@@ -96,24 +106,67 @@ export function pruneFocus(doc: EaselDocument, focusable: (kind: string) => bool
     }
     return null;
   };
+  let roots: EaselNode[] = [s.root, ...(s.overlays ?? [])];
+  const ids = path.split('/');
+  for (let i = 0; i < ids.length; i++) {
+    const n = find(roots, ids[i]);
+    if (!n) return null;
+    if (i === ids.length - 1) return n;
+    if (n.kind !== 'instance') return null;
+    const c = doc.components?.find((x) => x.id === n.props?.component);
+    if (!c) return null;
+    roots = [c.root];
+  }
+  return null;
+}
+
+/**
+ * Drops the event bindings whose widget is gone, or no longer has the
+ * event (hasEvent tells), and returns how many it dropped.
+ */
+export function pruneEvents(doc: EaselDocument, hasEvent: (kind: string, event: string) => boolean): number {
+  let n = 0;
+  for (const s of doc.screens) {
+    if (!s.keys?.some((b) => b.event)) continue;
+    s.keys = s.keys.filter((b) => {
+      if (!b.event) return true;
+      const w = widgetAt(doc, s, b.event.path);
+      const ok = !!w && hasEvent(w.kind, b.event.name);
+      if (!ok) n++;
+      return ok;
+    });
+    if (!s.keys.length) delete s.keys;
+  }
+  return n;
+}
+
+/** Drops the cells of a following list (rows) whose item (column) is gone. */
+export function pruneFollowing(node: EaselNode, name: string, follows: string): void {
+  const rows = node.props?.[name];
+  if (!Array.isArray(rows)) return;
+  const cols = node.props?.[follows];
+  const ids = new Set(Array.isArray(cols) ? (cols as ListItem[]).map((c) => String(c.id)) : []);
+  setProp(
+    node,
+    name,
+    (rows as ListItem[]).map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => ids.has(k)))),
+  );
+}
+
+/**
+ * Drops the focus paths that no longer lead to a widget that can take the
+ * keyboard, and repeated ones: no dead path stays in a saved document.
+ * focusable tells which kinds take the keyboard.
+ */
+export function pruneFocus(doc: EaselDocument, focusable: (kind: string) => boolean): void {
   for (const s of doc.screens) {
     if (!s.focus) continue;
     const seen = new Set<string>();
     const keep = s.focus.filter((path) => {
       if (seen.has(path)) return false;
       seen.add(path);
-      let roots: EaselNode[] = [s.root, ...(s.overlays ?? [])];
-      const ids = path.split('/');
-      for (let i = 0; i < ids.length; i++) {
-        const n = find(roots, ids[i]);
-        if (!n) return false;
-        if (i === ids.length - 1) return focusable(n.kind);
-        if (n.kind !== 'instance') return false;
-        const c = doc.components?.find((x) => x.id === n.props?.component);
-        if (!c) return false;
-        roots = [c.root];
-      }
-      return false;
+      const n = widgetAt(doc, s, path);
+      return !!n && focusable(n.kind);
     });
     if (keep.length) s.focus = keep;
     else delete s.focus;

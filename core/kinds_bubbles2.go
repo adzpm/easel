@@ -397,7 +397,7 @@ func registerPaginator(r *Registry) {
 		view:     plainView[T](func(t *T) string { return t.View() }),
 	}
 	r.Register(&Kind{
-		Name: "paginator", Label: "Paginator", Category: "Data", Icon: "•∘", Palette: true, Word: "pages",
+		Name: "paginator", Label: "Paginator", Category: "Data", Icon: "◦", Palette: true, Word: "pages",
 		Description: "Pages as dots or numbers (bubbles/paginator). The arrow and page keys turn the page while it has the keyboard.",
 		Props: group([]PropSpec{
 			{Name: "style", Label: "Style", Type: TypeEnum, Group: "Content", Default: "dots", Options: []Option{{"dots", "Dots • ○"}, {"arabic", "Numbers 1/5"}}},

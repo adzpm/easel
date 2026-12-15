@@ -24,7 +24,7 @@ test('drag a block from the palette onto the canvas', async ({ page }) => {
   await drag(page, await center(page.locator('[data-kind=table]')), await cell(page, 20, help.row - 1));
   await expect.poll(async () => (await layerLabels(page)).length).toBe(before + 1);
   await expect.poll(() => screenText(page)).toContain('Linus');
-  await expect(page.locator('.inspector .kind')).toContainText('Table');
+  await expect(page.locator('.inspector .kind')).toContainText('Static table');
 });
 
 test('nest a block in a new container', async ({ page }) => {

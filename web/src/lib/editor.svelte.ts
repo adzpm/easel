@@ -69,6 +69,12 @@ export function recoveryFile(raw: string): string {
   return raw;
 }
 
+/** What changed for a design made with an earlier version of easel. */
+export function migrationNote(version: number): string {
+  if (version <= 1) return 'It was made with an earlier easel: it now quits on q and ctrl+c through an app key binding, and backgrounds fill the gaps between blocks.';
+  return 'It was made with an earlier easel: backgrounds now fill the gaps between blocks.';
+}
+
 export class Editor {
   readonly core: Core;
   doc = $state<EaselDocument>(D.starterDocument());
@@ -106,6 +112,9 @@ export class Editor {
   private lastWritten: string | null = null;
   private saveFailed = false;
 
+  /** The version of the stored project when it had to be migrated. */
+  private savedVersion = 0;
+
   constructor(core: Core) {
     this.core = core;
     const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
@@ -120,6 +129,7 @@ export class Editor {
         const version = (s.doc as { version?: unknown }).version;
         const doc = core.migrate(s.doc);
         if (typeof version === 'number' && version < doc.version) {
+          this.savedVersion = version;
           // Keep the stored text as it was: older versions of easel open it.
           try {
             const key = MIGRATED_PREFIX + version;
@@ -153,7 +163,10 @@ export class Editor {
     }
     if (!D.roots(this.doc, this.target).length) this.target = { type: 'screen', id: this.doc.screens[0].id };
     // The original is kept: save the project in the current version.
-    if (migrated) this.persist();
+    if (migrated) {
+      this.persist();
+      this.say(migrationNote(this.savedVersion) + ' The original is kept in this browser.');
+    }
     if (typeof window !== 'undefined') {
       window.addEventListener('storage', (e) => {
         if (e.key === STORAGE_KEY && e.newValue !== null && e.newValue !== this.lastWritten && !this.recovery) {
@@ -200,9 +213,8 @@ export class Editor {
 
   // ----- rendering -----
 
-  /** The canvas content, rendered by the core whenever the document changes. */
-  result = $derived.by((): { ok: RenderResult } | { error: string } => {
-    if (this.play) return { ok: this.play.frame.result };
+  /** The design on the canvas, rendered by the core whenever the document changes. */
+  design = $derived.by((): { ok: RenderResult } | { error: string } => {
     const t = this.target;
     try {
       const target = t.type === 'screen' ? { screen: t.id } : { component: t.id };
@@ -211,6 +223,9 @@ export class Editor {
       return { error: e instanceof CoreError ? e.message : String(e) };
     }
   });
+
+  /** What the canvas shows: the design, or the running one while playing. */
+  result = $derived.by((): { ok: RenderResult } | { error: string } => (this.play ? { ok: this.play.frame.result } : this.design));
 
   /** The overlay being edited, drawn even when it starts hidden. */
   get revealed(): string[] {
@@ -274,7 +289,7 @@ export class Editor {
     if (!this.play) return;
     const now = performance.now() - this.playStarted;
     const events: PlayEvent[] = [];
-    for (const sp of this.play.frame.spinners ?? []) {
+    for (const sp of this.play.frame.tickers ?? []) {
       const key = sp.screen + ' ' + sp.path;
       const due = Math.floor(now / Math.max(16, sp.interval));
       if (due > (this.ticked[key] ?? 0)) {
@@ -311,7 +326,8 @@ export class Editor {
     fn(this.doc);
     // Deleting a screen or an overlay takes the bindings that show it along,
     // and focus paths that lead nowhere go.
-    const dropped = D.dropDanglingBindings(this.doc);
+    const dropped =
+      D.dropDanglingBindings(this.doc) + D.pruneEvents(this.doc, (k, ev) => !!this.kind(k)?.widget?.events?.some((e) => e.name === ev));
     D.pruneFocus(this.doc, (k) => !!this.kind(k)?.widget?.focusable);
     // Nothing the core rejects enters the history or the browser storage:
     // a document that does not validate could not be opened again.
@@ -534,7 +550,13 @@ export class Editor {
   setProp(id: string, name: string, value: PropValue | undefined) {
     this.edit((doc) => {
       const p = D.findNode(doc, id);
-      if (p) D.setProp(p.node, name, value);
+      if (!p) return;
+      D.setProp(p.node, name, value);
+      // The lists that follow this one (a table's rows and its columns)
+      // drop the cells of the items it no longer has.
+      for (const spec of this.kind(p.node.kind)?.props ?? []) {
+        if (spec.follows === name) D.pruneFollowing(p.node, spec.name, name);
+      }
     }, `prop:${id}:${name}`);
   }
 
@@ -795,7 +817,7 @@ export class Editor {
       const all = [...(doc.keys ?? []), ...doc.screens.flatMap((s) => s.keys ?? [])];
       const b = D.newBinding(doc, D.uniqueName(all.map((x) => x.name ?? ''), 'Key'), [], 'none');
       // A binding needs a key: the first free one of the safe pool.
-      const used = all.flatMap((x) => x.keys);
+      const used = all.flatMap((x) => x.keys ?? []);
       b.keys = [this.safeKeys().find((k) => !used.includes(k)) ?? 'f1'];
       id = b.id;
       if (scope === 'app') {
@@ -808,6 +830,42 @@ export class Editor {
         s.keys.push(b);
       }
     }, undefined, 'The new binding');
+    if (id) this.openBinding = id;
+  }
+
+  /**
+   * Adds an event binding on a screen: the first event of its widgets
+   * that has none yet.
+   */
+  addEvent(scope: string) {
+    const r = this.result;
+    const s = this.doc.screens.find((x) => x.id === scope);
+    if (!s || !('ok' in r)) return;
+    const taken = new Set((s.keys ?? []).filter((b) => b.event).map((b) => b.event!.path + ' ' + b.event!.name));
+    let free: { path: string; name: string; label: string } | undefined;
+    for (const src of r.ok.events ?? []) {
+      for (const ev of this.kind(src.kind)?.widget?.events ?? []) {
+        if (!free && !taken.has(src.path + ' ' + ev.name)) free = { path: src.path, name: ev.name, label: ev.label };
+      }
+    }
+    if (!free) return this.say('Every event of the widgets on this screen has a binding', 'error');
+    let id = '';
+    const event = { path: free.path, name: free.name };
+    this.edit(
+      (doc) => {
+        const sc = doc.screens.find((x) => x.id === scope);
+        if (!sc) return;
+        const all = [...(doc.keys ?? []), ...doc.screens.flatMap((x) => x.keys ?? [])];
+        const b = D.newBinding(doc, D.uniqueName(all.map((x) => x.name ?? ''), free.label), [], 'none');
+        delete b.keys;
+        b.event = event;
+        id = b.id;
+        if (!sc.keys) sc.keys = [];
+        sc.keys.push(b);
+      },
+      undefined,
+      'The new event binding',
+    );
     if (id) this.openBinding = id;
   }
 
@@ -848,7 +906,7 @@ export class Editor {
   /** Moves a widget one place up or down the focus order of the screen on the canvas. */
   moveFocus(path: string, delta: -1 | 1) {
     const t = this.target;
-    const r = this.result;
+    const r = this.design;
     if (t.type !== 'screen' || !('ok' in r)) return;
     const order = (r.ok.focus ?? []).map((f) => f.path);
     const i = order.indexOf(path);
@@ -896,15 +954,18 @@ export class Editor {
    */
   open(text: string, fileName = 'the file') {
     let doc: EaselDocument;
+    let version = 0;
     try {
-      doc = this.core.migrate(documentOf(JSON.parse(text)));
+      const raw = documentOf(JSON.parse(text));
+      version = Number((raw as { version?: unknown })?.version) || 0;
+      doc = this.core.migrate(raw);
     } catch (e) {
       return this.say(`Cannot open ${fileName}: ${(e as Error).message}`, 'error');
     }
     this.recovery = null;
     this.edit((d) => D.replaceDocument(d, doc));
     this.show({ type: 'screen', id: doc.screens[0].id });
-    this.say(`Opened ${fileName}`);
+    this.say(version && version < doc.version ? `Opened ${fileName}. ${migrationNote(version)} The file is unchanged.` : `Opened ${fileName}`);
   }
 
   fileName(): string {
