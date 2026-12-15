@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -207,7 +208,13 @@ type run struct {
 	// commands in goroutines, so a reply can come after the keys that
 	// follow it. Other messages that answer at once arrive in order.
 	hold func() int
+	// stats, when set, counts the replies the run's widgets gave and those
+	// held past an input, so that a sweep can tell it really tested them.
+	stats *replyStats
 }
+
+// replyStats counts replies, for runs that share it.
+type replyStats struct{ replies, held atomic.Int64 }
 
 // holdAll holds every reply past n inputs.
 func holdAll(n int) func() int { return func() int { return n } }
@@ -670,6 +677,12 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 					p := pending{msg: m}
 					if _, reply := m.(replyMsg); reply && r.hold != nil {
 						p.wait = r.hold()
+					}
+					if _, reply := m.(replyMsg); reply && r.stats != nil {
+						r.stats.replies.Add(1)
+						if p.wait > 0 {
+							r.stats.held.Add(1)
+						}
 					}
 					queue = append(queue, p)
 				}

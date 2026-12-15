@@ -411,6 +411,32 @@ func TestRepliesGoBackToTheirWidget(t *testing.T) {
 	if !testing.Short() {
 		checkRuns(t, d, runs)
 	}
+	// A component holding a list, placed twice, one copy in an overlay: a
+	// reply goes to its copy through the instance that holds it, whatever has
+	// the keyboard, or is shown, when it arrives.
+	cards := loadDocs(t, "testdata/cardlists.json")["cardlists"]
+	cardRuns := []run{
+		{name: "copies of a component, the keyboard moved", start: "s_main", hold: holdAll(2),
+			events: seq(resize(70, 16), keys("/", "k", "enter", "tab", "/", "z", "enter", "tab", "enter", "tab", "enter"))},
+		{name: "copies of a component, the overlay hidden", start: "s_main", hold: holdAll(2),
+			events: seq(resize(70, 16), keys("tab", "/", "c", "ctrl+o", "enter", "ctrl+o", "enter", "/", "a", "enter", "enter"))},
+		{name: "copies of a component, typing on", start: "s_main", hold: holdAll(1),
+			events: seq(resize(70, 16), keys("/"), typed("wor"), keys("backspace", "tab", "/"), typed("zw"), keys("enter", "tab", "enter"))},
+	}
+	if !testing.Short() {
+		checkRuns(t, cards, cardRuns)
+	}
+	// What it means, in the core: the first copy keeps its own filter.
+	capp := play(t, cards, "s_main", seq(resize(70, 16), keys("/", "k", "enter", "tab", "/", "z", "enter")))
+	inner := func(inst string) *list.Model {
+		return valueOf[list.Model](capp.byID["s_main"].model.parts[inst].widgets["n_inner"])
+	}
+	for inst, want := range map[string]string{"n_one": "kword", "n_two": "zword"} {
+		vis := inner(inst).VisibleItems()
+		if len(vis) != 1 || !strings.HasSuffix(vis[0].FilterValue(), want) {
+			t.Errorf("%s shows %d items, want only the %s one", inst, len(vis), want)
+		}
+	}
 	// What it means, in the core: A filters (only the "c" items), B keeps
 	// its own filter.
 	app := play(t, d, "s_main", seq(filterBC, keys("/", "c", "enter", "tab")))

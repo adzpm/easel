@@ -472,10 +472,32 @@ func (g *randomDoc) events(d *doc.Document, s *doc.Screen, n int) []Event {
 		panic(err)
 	}
 	spinners := app.Tickers()
+	// A screen whose focus order holds a list gets filter bursts, so that
+	// lists are really filtered and their replies (held at random by the
+	// run's hold schedule) reach the invariant.
+	lists := false
+	for _, st := range app.a.focusOrder(s) {
+		lists = lists || st.kind.Name == "itemlist"
+	}
 	sizes := [][2]int{{80, 24}, {44, 14}, {120, 40}, {7, 3}, {1, 1}, {30, 9}}
 	out := []Event{{Type: "resize", Width: 80, Height: 24}}
 	for range n {
-		switch x := r.IntN(20); {
+		x := r.IntN(20)
+		if lists && r.IntN(4) == 0 {
+			x = 20
+		}
+		switch {
+		case x == 20:
+			out = append(out, Event{Type: "key", Key: "/"})
+			for range 1 + r.IntN(3) {
+				out = append(out, Event{Type: "key", Key: string(rune('a' + r.IntN(26)))})
+			}
+			out = append(out, Event{Type: "key", Key: []string{"enter", "enter", "esc", "down"}[r.IntN(4)]})
+			if len(bound) > 0 && r.IntN(2) == 0 {
+				// Another binding (the focus moving on, often) while the
+				// replies are still on their way.
+				out = append(out, Event{Type: "key", Key: bound[r.IntN(len(bound))]})
+			}
 		case x < 7 && len(bound) > 0:
 			out = append(out, Event{Type: "key", Key: bound[r.IntN(len(bound))]})
 		case x < 14:

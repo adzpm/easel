@@ -4,7 +4,6 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
-	"unsafe"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -73,6 +72,8 @@ var coreCommands = []struct {
 }{
 	{"github.com/adzpm/easel/core.msgCmd.", cmdRun},
 	{"github.com/adzpm/easel/core.readSamples.", cmdRun},
+	// routeTo wraps only commands that answer at once (see routeTo).
+	{"github.com/adzpm/easel/core.(*routed).run-fm", cmdRun},
 }
 
 // funcName is the name of a command's function.
@@ -84,10 +85,6 @@ func funcName(cmd tea.Cmd) string {
 }
 
 func classify(cmd tea.Cmd) int {
-	if r, ok := routedOf(cmd); ok {
-		// A routed command answers at once when the command it wraps does.
-		return classify(r.cmd)
-	}
 	name := funcName(cmd)
 	for _, table := range [][]struct {
 		name string
@@ -182,8 +179,13 @@ type routed struct {
 }
 
 // routeTo wraps a widget's command so that its replies come back to it.
+// It is classified here, when it is wrapped: only a command that answers at
+// once can give a reply now, so only such a command is wrapped (and the
+// executor runs the wrapper like any command that answers at once); one
+// that waits for time, reads the environment or is unknown stays as it is,
+// for the executor to leave out or report by its own name.
 func routeTo(screen, path string, isReply func(tea.Msg) bool, cmd tea.Cmd) tea.Cmd {
-	if cmd == nil || isReply == nil {
+	if cmd == nil || isReply == nil || classify(cmd) != cmdRun {
 		return cmd
 	}
 	return (&routed{screen: screen, path: path, cmd: cmd, isReply: isReply}).run
@@ -206,19 +208,3 @@ func (r *routed) run() tea.Msg {
 	}
 	return msg
 }
-
-// routedOf returns the routed command a command is, if it is one. A
-// method value is a closure that holds its receiver after its code pointer;
-// the core reads its own type only.
-func routedOf(cmd tea.Cmd) (*routed, bool) {
-	if reflect.ValueOf(cmd).Pointer() != routedRun {
-		return nil, false
-	}
-	type methodValue struct {
-		_ uintptr // the code
-		r *routed
-	}
-	return (*(**methodValue)(unsafe.Pointer(&cmd))).r, true
-}
-
-var routedRun = reflect.ValueOf((&routed{}).run).Pointer()
