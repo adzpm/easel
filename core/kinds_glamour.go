@@ -72,8 +72,8 @@ func registerGlamour(r *Registry) {
 			{Name: "style", Label: "Style", Type: TypeEnum, Group: "Content", Default: "dark", Options: glamourStyles,
 				Help: "One of Glamour's styles. Its auto style is not offered: it depends on the terminal, so the canvas could not show it."},
 			{Name: "emoji", Label: "Emoji", Type: TypeBool, Group: "Content", Default: false, Help: ":smile: becomes the emoji."},
-			{Name: "preserveNewLines", Label: "Keep line breaks", Type: TypeBool, Group: "Content", Default: false,
-				Help: "Line breaks inside a paragraph stay, where Markdown would join the lines."},
+			{Name: "preserveNewLines", Label: "Line breaks", Type: TypeBool, Group: "Content", Default: false,
+				Help: "Keeps the line breaks inside a paragraph, where Markdown would join the lines."},
 		}, []PropSpec{
 			{Name: "width", Label: "Width", Type: TypeSize, Group: "Layout", Default: map[string]any{"mode": Fill}, Min: intp(0), Max: intp(MaxTerminal),
 				Help: "The text wraps at the block's width. Hug wraps at Glamour's own 80 cells."},

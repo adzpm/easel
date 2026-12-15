@@ -128,3 +128,35 @@ func TestBindingIDsAreUnique(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// TestUnknownFieldsFromVersion4: a version 3 document migrates to version 4
+// as it is, and a field it does not know is dropped, as before; from
+// version 4 on a field this easel does not know is refused, wherever it is,
+// with a message that says to update, so that an older easel never drops
+// what a newer one wrote.
+func TestUnknownFieldsFromVersion4(t *testing.T) {
+	doc := func(version int, top, node, binding string) string {
+		return fmt.Sprintf(`{"format":"easel","version":%d,"name":"x"%s,"screens":[{"id":"s","name":"S","root":{"id":"r","kind":"text"%s},
+			"keys":[{"id":"k","keys":["q"],"action":"quit"%s}]}]}`, version, top, node, binding)
+	}
+	d, err := Parse([]byte(doc(3, "", "", "")))
+	if err != nil || d.Version != 4 {
+		t.Fatalf("version 3: %v, version %v", err, d)
+	}
+	if _, err := Parse([]byte(doc(3, `,"later":1`, `,"animate":true`, `,"value":2`))); err != nil {
+		t.Errorf("version 3 with fields it never had: %v", err)
+	}
+	for _, c := range []struct{ top, node, binding, field string }{
+		{`,"later":1`, "", "", `"later"`},
+		{"", `,"animate":true`, "", `"animate"`},
+		{"", "", `,"value":2`, `"value"`},
+	} {
+		_, err := Parse([]byte(doc(4, c.top, c.node, c.binding)))
+		if err == nil || !strings.Contains(err.Error(), c.field) || !strings.Contains(err.Error(), "update easel") {
+			t.Errorf("version 4 with %s: %v", c.field, err)
+		}
+	}
+	if _, err := Parse([]byte(doc(4, "", "", "") + ` {}`)); err == nil {
+		t.Error("a document followed by more JSON was read")
+	}
+}

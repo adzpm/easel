@@ -1089,8 +1089,10 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		var blur, cs []string
 		for i, st := range stops {
 			focus, bl, _ := st.kind.Widget.impl.focusCode()
-			if bl != "" {
-				blur = append(blur, fill(bl, stopExpr(st), ""))
+			// The others lose the keyboard; the one that keeps it is not
+			// blurred on the way (a form checks the field it blurs).
+			if bl != "" && (conditional || len(stops) > 1) {
+				blur = append(blur, fmt.Sprintf("if m.focus != %d {\n\t\t%s\n\t}", i, fill(bl, stopExpr(st), "")))
 			}
 			if focus != "" {
 				if st.kind.Widget.impl.focusCmd() {
@@ -1115,8 +1117,8 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 			if n == 1 {
 				loop = "if m.onScreen(0) {\n\t\tm.focus = 0\n\t}"
 			}
-			fmt.Fprintf(&b, "// setFocus gives the keyboard to the widget at place i of the focus order,\n// or to the next one on screen in the direction of step (counting round),\n// and takes it from the others. Widgets in hidden overlays are skipped.\nfunc (m *%s) setFocus(i, step int) tea.Cmd {\n\t%sm.focus = -1\n\t%s%s\n\treturn nil\n}\n\n",
-				t, blursFirst(blur), loop, sw)
+			fmt.Fprintf(&b, "// setFocus gives the keyboard to the widget at place i of the focus order,\n// or to the next one on screen in the direction of step (counting round),\n// and takes it from the others. Widgets in hidden overlays are skipped.\nfunc (m *%s) setFocus(i, step int) tea.Cmd {\n\tm.focus = -1\n\t%s%s%s\n\treturn nil\n}\n\n",
+				t, loop, blursAfter(blur), sw)
 			var oc []string
 			for i, st := range stops {
 				if st.overlay != nil && mi.show[st.overlay] != "" {
@@ -1125,10 +1127,7 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 			}
 			fmt.Fprintf(&b, "// onScreen reports whether the widget at place i of the focus order is on\n// screen: widgets in hidden overlays do not take the keyboard.\nfunc (m %s) onScreen(i int) bool {\n\tswitch i {\n\t%s\n\t}\n\treturn true\n}\n\n", t, strings.Join(oc, "\n\t"))
 		} else {
-			blurs := ""
-			if len(blur) > 0 {
-				blurs = "\n\t" + strings.Join(blur, "\n\t")
-			}
+			blurs := blursAfter(blur)
 			fmt.Fprintf(&b, "// setFocus gives the keyboard to the widget at place i of the focus order\n// (counting round) and takes it from the others.\nfunc (m *%s) setFocus(i int) tea.Cmd {\n\tm.focus = %s%s%s\n\treturn nil\n}\n\n",
 				t, round, blurs, sw)
 		}
@@ -1746,11 +1745,11 @@ func joinWords(ws []string) string {
 	return strings.Join(ws[:len(ws)-1], ", ") + sep + ws[len(ws)-1]
 }
 
-// blursFirst is the blur statements of setFocus, each on its line, before
-// the rest.
-func blursFirst(blur []string) string {
+// blursAfter is the blur statements of setFocus, each on its line, after
+// the focus is set ("" without any).
+func blursAfter(blur []string) string {
 	if len(blur) == 0 {
 		return ""
 	}
-	return strings.Join(blur, "\n\t") + "\n\t"
+	return "\n\t" + strings.Join(blur, "\n\t")
 }

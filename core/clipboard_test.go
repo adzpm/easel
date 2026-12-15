@@ -1,14 +1,11 @@
 package core
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/adzpm/easel/core/doc"
 )
 
 // clipboardText is what the fake clipboard holds.
@@ -90,13 +87,10 @@ func TestClipboardPasteReachesOneWidget(t *testing.T) {
 			commandKinds[i].kind = cmdRun
 		}
 	}
-	var d doc.Document
-	if err := json.Unmarshal([]byte(clipboardDoc), &d); err != nil {
-		t.Fatal(err)
-	}
+	d := mustDoc(t, clipboardDoc)
 	// The core: each paste where it was made.
 	count := func(events []Event) int {
-		return strings.Count(viewOf(t, playCore(t, &d, "s_b", events)), clipboardText)
+		return strings.Count(viewOf(t, playCore(t, d, "s_b", events)), clipboardText)
 	}
 	for _, c := range []struct {
 		upTo int
@@ -115,7 +109,7 @@ func TestClipboardPasteReachesOneWidget(t *testing.T) {
 		}
 	}
 	// The program: the same, frame by frame.
-	checkRuns(t, &d, []run{
+	checkRuns(t, d, []run{
 		{name: "clipboard", start: "s_b", events: clipboardSession},
 		{name: "clipboard held", start: "s_b", events: clipboardSession, hold: holdAll(2)},
 	})

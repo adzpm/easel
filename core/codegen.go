@@ -1217,10 +1217,15 @@ func pruneUnits(units []sizeUnit, read func(string) string) []sizeUnit {
 	return out
 }
 
+// declTokens matches the declTok tokens in code.
+var declTokens = regexp.MustCompile("\x03[^\x03]*\x03")
+
 // identsOf returns the identifiers statements refer to, leaving out the
 // names after a dot (fields and methods).
 func identsOf(code string) map[string]bool {
 	out := map[string]bool{}
+	// A package-level declaration still to be named (declTok) is no local.
+	code = declTokens.ReplaceAllString(code, "easelDecl")
 	f, err := parser.ParseFile(token.NewFileSet(), "", "package p\nfunc _() {\n"+code+"\n}", parser.SkipObjectResolution)
 	if err != nil {
 		// Generated statements always parse: this is a bug in easel.

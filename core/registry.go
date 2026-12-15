@@ -167,6 +167,20 @@ func (r *Registry) Register(k *Kind) {
 		}
 		k.props[p.Name] = p
 	}
+	for _, p := range k.Props {
+		if p.When == nil {
+			continue
+		}
+		other := k.props[p.When.Prop]
+		if other == nil || other.Type != TypeEnum {
+			panic(fmt.Sprintf("easel: kind %s: prop %s depends on %q, not an enum prop of the kind", k.Name, p.Name, p.When.Prop))
+		}
+		for _, v := range p.When.Values {
+			if !slices.ContainsFunc(other.Options, func(o Option) bool { return o.Value == v }) {
+				panic(fmt.Sprintf("easel: kind %s: prop %s depends on %s being %q, not one of its options", k.Name, p.Name, other.Name, v))
+			}
+		}
+	}
 	if !k.Container && !k.Owns && len(k.Parents) == 0 && k.Name != "instance" && k.Widget == nil && (k.Emit == nil || (k.Content == nil && k.Module == "")) {
 		panic("easel: leaf kind without a renderer or an emitter: " + k.Name)
 	}

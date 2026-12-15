@@ -68,15 +68,48 @@ func %[1]sHovers(field *huh.MultiSelect[string]) (ok bool) {
 			}
 			return wrapComment(fmt.Sprintf("%s is %s, made with Huh: the form, the key map it reads, and the values its fields write. Its constructor sets up all three, so that each copy of the form has values of its own.", name, what)) + fmt.Sprintf(`
 type %[1]s struct {
-	form   *huh.Form
-	keys   *huh.KeyMap
-	values *%[3]s
+	form    *huh.Form
+	keys    *huh.KeyMap
+	values  *%[3]s
+	blurred bool // the screen's keyboard is elsewhere
 }
 
 // Init starts the form: it shows its first group and focuses its first
-// field.
+// field, unless the screen's keyboard is elsewhere.
 func (f %[1]s) Init() tea.Cmd {
-	return f.form.Init()
+	cmd := f.form.Init()
+	f.keepBlurred()
+	return cmd
+}
+
+// Focus gives the form the screen's keyboard: its focused field shows it
+// again, and the form shows what its checks say.
+func (f *%[1]s) Focus() tea.Cmd {
+	f.blurred = false
+	f.form.WithShowErrors(true)
+	if f.form.State != huh.StateNormal {
+		return nil
+	}
+	return f.form.GetFocusedField().Focus()
+}
+
+// Blur takes the screen's keyboard from the form: its focused field no
+// longer shows it, so that only the widget that has the keyboard does. Huh
+// checks a field it blurs; the form keeps what the check says to itself
+// until it has the keyboard again.
+func (f *%[1]s) Blur() {
+	f.blurred = true
+	f.form.WithShowErrors(false)
+	f.keepBlurred()
+}
+
+// keepBlurred blurs the focused field of a form without the keyboard: Huh
+// focuses a field as the form starts and as it moves on (a move of its own
+// arriving late).
+func (f %[1]s) keepBlurred() {
+	if f.blurred && f.form.State == huh.StateNormal {
+		f.form.GetFocusedField().Blur()
+	}
 }
 
 // Update passes a message to the form, the way Huh's documentation shows for
@@ -94,6 +127,7 @@ func (f %[1]s) Update(msg tea.Msg) (%[1]s, tea.Cmd) {%[4]s
 	if form, ok := form.(*huh.Form); ok {
 		f.form = form
 	}
+	f.keepBlurred()
 	return f, cmd
 }`, name, what, declTok(valuesKey), drops)
 		}},

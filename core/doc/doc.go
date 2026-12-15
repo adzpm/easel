@@ -4,9 +4,11 @@
 package doc
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strconv"
 	"strings"
@@ -25,7 +27,16 @@ const Format = "easel"
 //     rest of Bubbles, and containers that fill their background across
 //     gaps and around shorter children. Version 2 documents keep their
 //     content; they draw without the holes their backgrounds had.
-const Version = 3
+//   - 4: forms (Huh) and Markdown blocks (Glamour). Version 3 documents
+//     keep their content as they are. From version 4 on, a document with a
+//     field this easel does not know is refused, not read without it: an
+//     easel that adds a field writes a newer version, so an older easel
+//     says to update instead of dropping what it cannot see.
+const Version = 4
+
+// strictFrom is the first version whose documents may hold no field this
+// easel does not know.
+const strictFrom = 4
 
 // Document is an easel project.
 type Document struct {
@@ -130,9 +141,25 @@ type Node struct {
 // Parse decodes a document, migrates it to the current version and checks
 // it.
 func Parse(data []byte) (*Document, error) {
-	var d Document
-	if err := json.Unmarshal(data, &d); err != nil {
+	var head struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(data, &head); err != nil {
 		return nil, fmt.Errorf("document is not valid JSON: %w", err)
+	}
+	var d Document
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if head.Version >= strictFrom {
+		dec.DisallowUnknownFields()
+	}
+	if err := dec.Decode(&d); err != nil {
+		if name, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+			return nil, fmt.Errorf("document has a field this easel does not know, %s: it may come from a newer easel; update easel to open it", name)
+		}
+		return nil, fmt.Errorf("document is not valid JSON: %w", err)
+	}
+	if dec.Decode(&struct{}{}) != io.EOF {
+		return nil, errors.New("document is not valid JSON: more follows the document")
 	}
 	if err := d.Migrate(); err != nil {
 		return nil, err
@@ -170,6 +197,11 @@ func (d *Document) Migrate() error {
 		// background now fill it across their gaps and around shorter
 		// children, which version 2 left as holes.
 		d.Version = 3
+	}
+	if d.Version == 3 {
+		// Nothing to rewrite: version 4 only adds (forms, Markdown), and
+		// refuses fields it does not know from now on.
+		d.Version = 4
 	}
 	return nil
 }

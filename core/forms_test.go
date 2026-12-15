@@ -784,3 +784,47 @@ func TestValidationEdges(t *testing.T) {
 	}
 	checkRuns(t, d, runs)
 }
+
+// TestOneFormShowsTheKeyboard: on the feedback screen, two copies of a card
+// with a form and a poll, only the form that has the screen's keyboard
+// shows a focused field (Huh's bar), at start and as tab moves the keyboard
+// on; a form that gets it back shows its field focused again. The program
+// draws the same frames (TestBehaviourForms).
+func TestOneFormShowsTheKeyboard(t *testing.T) {
+	d := formsSample(t)
+	forms := []string{"n_copy1", "n_copy2", "n_poll"}
+	barsAt := func(events []Event) []string {
+		app := playCore(t, d, "s_two", events)
+		r, err := app.Render(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(ansi.Strip(r.View), "\n")
+		var out []string
+		for _, b := range r.Boxes {
+			if !slices.Contains(forms, b.ID) {
+				continue
+			}
+			for y := b.Y; y < b.Y+b.H && y < len(lines); y++ {
+				if strings.Contains(ansi.Cut(lines[y], b.X, b.X+b.W), "┃") {
+					out = append(out, b.ID)
+					break
+				}
+			}
+		}
+		return out
+	}
+	for _, c := range []struct {
+		events []Event
+		want   string
+	}{
+		{seq(resize(100, 30)), "n_copy1"},
+		{seq(resize(100, 30), keys("tab", "tab")), "n_copy2"},
+		{seq(resize(100, 30), keys("tab", "tab", "tab", "tab")), "n_poll"},
+		{seq(resize(100, 30), keys("tab", "tab", "tab", "tab", "shift+tab")), "n_copy2"},
+	} {
+		if got := barsAt(c.events); !slices.Equal(got, []string{c.want}) {
+			t.Errorf("after %d keys the forms showing a focused field are %v, not %s", len(c.events)-1, got, c.want)
+		}
+	}
+}

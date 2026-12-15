@@ -54,6 +54,19 @@ type formState struct {
 	groupOf map[huh.Field]int
 	plan    *formPlan
 	files   sampleFS
+	// blurred: the screen's keyboard is elsewhere, and the focused field is
+	// blurred (see keepBlurred).
+	blurred bool
+}
+
+// keepBlurred blurs the focused field of a form that does not have the
+// screen's keyboard, as the generated form's does: Huh focuses a field as
+// it starts and as it moves on (a reply of its own arriving late), and only
+// the form that has the keyboard may show a focused field.
+func (t *formState) keepBlurred() {
+	if t.blurred && t.form.State == huh.StateNormal {
+		t.form.GetFocusedField().Blur()
+	}
 }
 
 // fcall is one call of a Huh builder chain: its Go, as it follows the dot
@@ -378,8 +391,28 @@ func registerForm(r *Registry) {
 		},
 		typeFor: func(p Props) string { return declTok(formKey(p.node, "type")) },
 		init: func(Props) *cmdOp[T] {
-			return &cmdOp[T]{code: "\x00.Init()", run: func(t *T) tea.Cmd { return t.form.Init() }}
+			return &cmdOp[T]{code: "\x00.Init()", run: func(t *T) tea.Cmd {
+				cmd := t.form.Init()
+				t.keepBlurred()
+				return cmd
+			}}
 		},
+		focusFn: func(t *T) tea.Cmd {
+			t.blurred = false
+			t.form.WithShowErrors(true)
+			if t.form.State != huh.StateNormal {
+				return nil
+			}
+			return t.form.GetFocusedField().Focus()
+		},
+		focusReturns: true,
+		blurFn: func(t *T) {
+			t.blurred = true
+			t.form.WithShowErrors(false)
+			t.keepBlurred()
+		},
+		focusedFn: func(t *T) bool { return !t.blurred },
+		focusSrc:  [3]string{"\x00.Focus()", "\x00.Blur()", "!\x00.blurred"},
 		update: func(t *T, msg tea.Msg) tea.Cmd {
 			if m, ok := msg.(pickerDirMsg); ok && m.err == nil {
 				// The sample files a picker of the form read, as its readDirMsg
@@ -403,6 +436,7 @@ func registerForm(r *Registry) {
 			if f, ok := form.(*huh.Form); ok {
 				t.form = f
 			}
+			t.keepBlurred()
 			return cmd
 		},
 		keysWhen: &keyWhen[T]{
@@ -442,12 +476,21 @@ func registerForm(r *Registry) {
 		verbList: []*verbImpl{{
 			spec: VerbSpec{Name: "reset", Label: "Start again", Help: "A new form as designed, its values at their initial ones, on its first group."},
 			code: func(p Props, _ *doc.Binding) ([]string, string) {
-				return []string{"\x00 = " + declTok(formKey(p.node, "ctor")) + "()"}, "\x00.Init()"
+				return []string{
+					"// A new form as designed; it has the keyboard if this one had it.",
+					"blurred := \x00.blurred",
+					"\x00 = " + declTok(formKey(p.node, "ctor")) + "()",
+					"\x00.blurred = blurred",
+				}, "\x00.Init()"
 			},
 			run: func(l live, p Props, _ *doc.Binding) tea.Cmd {
 				t := valueOf[T](l)
+				blurred := t.blurred
 				*t = newFormState(r, p, t.files)
-				return t.form.Init()
+				t.blurred = blurred
+				cmd := t.form.Init()
+				t.keepBlurred()
+				return cmd
 			},
 		}},
 		declsOf: func(p Props) []decl { return formDecls(r, p) },
@@ -468,8 +511,10 @@ func registerForm(r *Registry) {
 			{Name: "dark", Label: "Dark variant", Type: TypeBool, Group: "Form", Default: true, Help: "Huh's themes come in a light and a dark variant; the form keeps this one whatever the terminal."},
 			{Name: "layout", Label: "Layout", Type: TypeEnum, Group: "Form", Default: "default",
 				Options: []Option{{"default", "One group at a time"}, {"stack", "Stack"}, {"columns", "Columns"}, {"grid", "Grid"}}},
-			{Name: "columns", Label: "Columns", Type: TypeInt, Group: "Form", Default: 2.0, Min: intp(1), Max: intp(10), Help: "Groups side by side, for the columns and grid layouts."},
-			{Name: "rows", Label: "Rows", Type: TypeInt, Group: "Form", Default: 2.0, Min: intp(1), Max: intp(10), Help: "Rows of groups, for the grid layout."},
+			{Name: "columns", Label: "Columns", Type: TypeInt, Group: "Form", Default: 2.0, Min: intp(1), Max: intp(10), Help: "Groups side by side.",
+				When: &PropWhen{Prop: "layout", Values: []string{"columns", "grid"}}},
+			{Name: "rows", Label: "Rows", Type: TypeInt, Group: "Form", Default: 2.0, Min: intp(1), Max: intp(10), Help: "Rows of groups.",
+				When: &PropWhen{Prop: "layout", Values: []string{"grid"}}},
 			{Name: "showHelp", Label: "Help", Type: TypeBool, Group: "Form", Default: true, Help: "The keys of the field under the form."},
 			{Name: "showErrors", Label: "Errors", Type: TypeBool, Group: "Form", Default: true, Help: "What a check says when it fails."},
 			{Name: "abortKey", Label: "Abort key", Type: TypeEnum, Group: "Form", Default: "none", Options: formAbortKeys,

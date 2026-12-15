@@ -4163,7 +4163,7 @@
                     "type": "array"
                   },
                   "columns": {
-                    "description": "Groups side by side, for the columns and grid layouts.",
+                    "description": "Groups side by side.",
                     "maximum": 10,
                     "minimum": 1,
                     "title": "Columns",
@@ -4257,7 +4257,7 @@
                     "type": "array"
                   },
                   "rows": {
-                    "description": "Rows of groups, for the grid layout.",
+                    "description": "Rows of groups.",
                     "maximum": 10,
                     "minimum": 1,
                     "title": "Rows",
@@ -4374,7 +4374,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "charLimit": {
-                    "description": "The most characters it takes; 0 is Huh's own (400).",
+                    "description": "The most characters it takes; 0 is no limit.",
                     "maximum": 10000,
                     "minimum": 0,
                     "title": "Char limit",
@@ -4477,7 +4477,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "charLimit": {
-                    "description": "The most characters it takes; 0 is Huh's own (400).",
+                    "description": "The most characters it takes; 0 is no limit.",
                     "maximum": 100000,
                     "minimum": 0,
                     "title": "Char limit",
@@ -4853,16 +4853,6 @@
                     "title": "Height",
                     "type": "integer"
                   },
-                  "ownCheck": {
-                    "description": "The export writes the field's validator with a place for your own checks, after the ones above.",
-                    "title": "Own check",
-                    "type": "boolean"
-                  },
-                  "required": {
-                    "description": "Huh's ValidateNotEmpty: the field cannot be left empty.",
-                    "title": "Required",
-                    "type": "boolean"
-                  },
                   "showHidden": {
                     "title": "Hidden files",
                     "type": "boolean"
@@ -5030,8 +5020,8 @@
                     "type": "array"
                   },
                   "preserveNewLines": {
-                    "description": "Line breaks inside a paragraph stay, where Markdown would join the lines.",
-                    "title": "Keep line breaks",
+                    "description": "Keeps the line breaks inside a paragraph, where Markdown would join the lines.",
+                    "title": "Line breaks",
                     "type": "boolean"
                   },
                   "source": {
@@ -5293,7 +5283,7 @@
       "type": "array"
     },
     "version": {
-      "maximum": 3,
+      "maximum": 4,
       "minimum": 1,
       "type": "integer"
     }

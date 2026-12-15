@@ -899,9 +899,6 @@ func (s *screenState) setFocus(i, step int) tea.Cmd {
 	if n == 0 {
 		return nil
 	}
-	for _, st := range s.stops {
-		s.model.widget(st).blur()
-	}
 	s.focus = -1
 	for range n {
 		i = (i%n + n) % n
@@ -910,6 +907,13 @@ func (s *screenState) setFocus(i, step int) tea.Cmd {
 			break
 		}
 		i += step
+	}
+	// The others lose the keyboard; the one that keeps it is not blurred on
+	// the way (a form checks the field it blurs).
+	for j, st := range s.stops {
+		if j != s.focus {
+			s.model.widget(st).blur()
+		}
 	}
 	if s.focus >= 0 {
 		return s.model.widget(s.stops[s.focus]).focus()

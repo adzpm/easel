@@ -641,6 +641,35 @@ func registerStopwatch(r *Registry) {
 
 // ----- file picker -----
 
+// pickerView is what a file picker shows, cut to its height: Bubbles
+// v2.2.2's picker ends a listing that fills its height with an empty line
+// more. The export does the same (pickerViewDecl).
+func pickerView(p *filepicker.Model) string {
+	v := p.View()
+	if h := p.Height(); h > 0 {
+		if lines := strings.Split(v, "\n"); len(lines) > h {
+			v = strings.Join(lines[:h], "\n")
+		}
+	}
+	return v
+}
+
+var pickerViewDecl = decl{key: "pickerView", name: "pickerView", shared: true, code: func(name string) string {
+	return fmt.Sprintf(`// %[1]s is what a file picker shows, cut to its height: Bubbles v2.2.2's
+// picker ends a listing that fills its height with an empty line more.
+// Drop this once fixed.
+func %[1]s(p filepicker.Model) string {
+	v := p.View()
+	if h := p.Height(); h > 0 {
+		if lines := strings.Split(v, "\n"); len(lines) > h {
+			v = strings.Join(lines[:h], "\n")
+		}
+	}
+	return v
+}
+`, name)
+}}
+
 // pickerHeight is the height a file picker keeps when it hugs.
 const pickerHeight = 10
 
@@ -692,7 +721,10 @@ func registerFilePicker(r *Registry) {
 				},
 			}
 		},
-		view: plainView[T](func(t *T) string { return t.View() }),
+		view: func(*Leaf) (string, func(*T) string) {
+			return declTok("pickerView") + "(\x00)", pickerView
+		},
+		declsOf: func(Props) []decl { return []decl{pickerViewDecl} },
 		evs: []*eventImpl{{
 			spec:    EventSpec{Name: "selected", Label: "File selected", Value: "the path of the selected file", Help: "Enter selects the file under the cursor while the picker has the keyboard."},
 			trigger: onAfter, param: "path", typ: "string",
