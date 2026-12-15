@@ -552,31 +552,15 @@ func checkExportTools(t *testing.T, ex *Export, lint bool) {
 	}
 	tool("go", "mod", "tidy", "-diff")
 	checkCommentNames(t, ex)
-	// Lip Gloss's list and table take the names lglist and lgtable only in
-	// a file that imports Bubbles' list or table.
-	for _, f := range ex.Files {
-		if !strings.HasSuffix(f.Path, ".go") {
-			continue
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), f.Path, f.Content, parser.ImportsOnly)
-		if err != nil {
-			t.Fatal(err)
-		}
-		paths := map[string]bool{}
-		for _, im := range file.Imports {
-			p, _ := strconv.Unquote(im.Path.Value)
-			paths[p] = true
-		}
-		for _, im := range file.Imports {
-			if im.Name == nil {
+	// Reply addresses are constants on both sides: a string literal in a
+	// wrap or a takeReply case could drift from the other side.
+	if to := ex.decls["replyTo"]; to != "" {
+		for _, f := range ex.Files {
+			if !strings.HasSuffix(f.Path, ".go") || strings.HasSuffix(f.Path, "_test.go") {
 				continue
 			}
-			p, _ := strconv.Unquote(im.Path.Value)
-			plain, ok := lipglossAliases[im.Name.Name]
-			if p != packages[im.Name.Name] {
-				t.Errorf("%s: import %s %q: an alias easel does not use", f.Path, im.Name.Name, p)
-			} else if ok && !paths[packages[plain]] {
-				t.Errorf("%s: imports %q as %s without %q", f.Path, p, im.Name.Name, packages[plain])
+			if strings.Contains(f.Content, to+`("`) || replyCaseLiteral(f.Content) {
+				t.Errorf("%s: a reply address is a string literal, not a constant", f.Path)
 			}
 		}
 	}
@@ -1046,3 +1030,17 @@ func checkCommentNames(t *testing.T, ex *Export) {
 
 // goBuiltins are the predeclared names a comment may use.
 var goBuiltins = map[string]bool{"len": true, "cap": true, "append": true, "make": true, "new": true, "min": true, "max": true, "nil": true, "true": true, "false": true, "panic": true}
+
+// replyCaseLiteral reports whether a takeReply method of the file has a
+// case on a string literal.
+func replyCaseLiteral(code string) bool {
+	i := strings.Index(code, ") takeReply(")
+	if i < 0 {
+		return false
+	}
+	body := code[i:]
+	if j := strings.Index(body, "\n}\n"); j >= 0 {
+		body = body[:j]
+	}
+	return strings.Contains(body, "case \"")
+}

@@ -227,7 +227,7 @@ func (e *Emitter) updateAllBody(mi *modelInfo, prefix string) string {
 		f := mi.field[n]
 		lines := append([]string{"var cmd tea.Cmd", fmt.Sprintf("m.%[1]s, cmd = m.%[1]s.Update(msg)", f)}, e.afterUpdate(n, "m."+f)...)
 		if e.gen.hasReplies(n) {
-			lines = append(lines, "cmd = "+e.gen.useReplies()+"("+strconv.Quote(prefix+f)+", cmd)")
+			lines = append(lines, "cmd = "+e.gen.useReplies()+"("+e.gen.replyAddr(prefix+f, "")+", cmd)")
 		}
 		return strings.Join(append(lines, "return m, cmd"), "\n\t")
 	}
@@ -236,7 +236,7 @@ func (e *Emitter) updateAllBody(mi *modelInfo, prefix string) string {
 		lines = append(lines, fmt.Sprintf("m.%[1]s, cmds[%[2]d] = m.%[1]s.Update(msg)", mi.field[n], i))
 		lines = append(lines, e.afterUpdate(n, "m."+mi.field[n])...)
 		if e.gen.hasReplies(n) {
-			lines = append(lines, fmt.Sprintf("cmds[%d] = %s(%s, cmds[%[1]d])", i, e.gen.useReplies(), strconv.Quote(prefix+mi.field[n])))
+			lines = append(lines, fmt.Sprintf("cmds[%d] = %s(%s, cmds[%[1]d])", i, e.gen.useReplies(), e.gen.replyAddr(prefix+mi.field[n], "")))
 		}
 	}
 	lines = append(lines, "return m, tea.Batch(cmds...)")
@@ -261,27 +261,68 @@ func (g *generator) hasReplies(n *doc.Node) bool {
 
 // replyCases are the cases of a screen's takeReply: the widgets with
 // replies of a model, by address, through its stateful components.
-func (e *Emitter) replyCases(mi *modelInfo, prefix string, path []string) []string {
+//
+// The address of a widget is the constant of its full path; that of a
+// widget in a component is made of the constants each model wraps its
+// replies with (the screen's for the instance, the component's for its
+// field), so that the two sides cannot drift apart. ce is the constant
+// expression of the instance that leads here ("" on the screen).
+func (e *Emitter) replyCases(mi *modelInfo, prefix string, path []string, ce string) []string {
 	var out []string
 	for _, n := range mi.nodes {
 		f := mi.field[n]
 		expr := "m." + strings.Join(append(append([]string(nil), path...), f), ".")
 		addr := prefix + "." + f
+		// The constant of this step: the screen's segment, or the
+		// component's field after the instance's.
+		step := e.gen.replyAddr(addr, "")
+		if ce != "" {
+			step = ce + ` + "." + ` + e.gen.replyAddr(f, "")
+		}
 		if n.Kind == "instance" {
-			out = append(out, e.replyCases(e.gen.compModel[instanceRef(n)], addr, append(append([]string(nil), path...), f))...)
+			out = append(out, e.replyCases(e.gen.compModel[instanceRef(n)], addr, append(append([]string(nil), path...), f), step)...)
 			continue
 		}
 		if !e.gen.hasReplies(n) {
 			continue
 		}
-		c := fmt.Sprintf("case %s:\n%s, cmd = %[2]s.Update(msg.msg)", strconv.Quote(addr), expr)
+		full := e.gen.replyAddr(addr, step)
+		c := fmt.Sprintf("case %s:\n%s, cmd = %[2]s.Update(msg.msg)", full, expr)
 		for _, a := range e.afterUpdate(n, expr) {
 			c += "\n" + a
 		}
-		c += "\ncmd = " + e.gen.useReplies() + "(" + strconv.Quote(addr) + ", cmd)"
+		c += "\ncmd = " + e.gen.useReplies() + "(" + full + ", cmd)"
 		out = append(out, c)
 	}
 	return out
+}
+
+// replyAddr returns the constant of a reply address, declared once in
+// widgets.go: its value is def, a constant expression of other addresses,
+// or the address itself when def is "" or names itself.
+func (g *generator) replyAddr(addr, def string) string {
+	if c, ok := g.replyConst[addr]; ok {
+		// Made of other addresses, once known.
+		if def != "" && def != c {
+			for i, d := range g.replyConsts {
+				if strings.HasPrefix(d, c+" = ") {
+					g.replyConsts[i] = c + " = " + def
+				}
+			}
+		}
+		return c
+	}
+	var parts []string
+	for _, p := range strings.Split(addr, ".") {
+		parts = append(parts, upperCamel(p))
+	}
+	name := g.globalName("reply" + strings.Join(parts, ""))
+	if def == "" || def == name {
+		def = strconv.Quote(addr)
+	}
+	g.replyConst[addr] = name
+	g.replyConsts = append(g.replyConsts, name+" = "+def)
+	return name
 }
 
 // component writes a user component: a function when it holds no widgets,
@@ -774,9 +815,9 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 	if len(stops) > 0 {
 		cases = append(cases, "case tea.PasteMsg:\n\t\tm, cmd = m.updateFocused(msg)")
 	}
-	if replyCases := e.replyCases(mi, e.base, nil); len(replyCases) > 0 {
+	if replyCases := e.replyCases(mi, e.base, nil, ""); len(replyCases) > 0 {
 		cases = append(cases, "case "+declTok("reply")+":\n\t\tm, cmd = m.takeReply(msg)")
-		sg.takeReply = fmt.Sprintf("// takeReply passes a widget the reply its command answered with, by the\n// address "+declTok("replyTo")+" gave it, wherever the keyboard is.\nfunc (m %[1]s) takeReply(msg %[2]s) (%[1]s, tea.Cmd) {\n\tvar cmd tea.Cmd\n\tswitch msg.to {\n\t%[3]s\n\t}\n\treturn m, cmd\n}\n\n",
+		sg.takeReply = fmt.Sprintf("// takeReply passes a widget the reply its command answered with, by the\n// address "+declTok("replyTo")+" gave it, wherever the keyboard is. A reply\n// whose address has no case here is dropped: it was not meant for this\n// screen.\nfunc (m %[1]s) takeReply(msg %[2]s) (%[1]s, tea.Cmd) {\n\tvar cmd tea.Cmd\n\tswitch msg.to {\n\t%[3]s\n\t}\n\treturn m, cmd\n}\n\n",
 			t, declTok("reply"), strings.Join(replyCases, "\n\t"))
 	}
 	// The mouse wheel scrolls the widget that has the keyboard.
@@ -944,7 +985,7 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 				c += "\n\t\t" + a
 			}
 			if e.gen.hasReplies(st.node) {
-				c += "\n\t\tcmd = " + e.gen.useReplies() + "(" + strconv.Quote(e.base+"."+strings.TrimPrefix(stopExpr(st), "m.")) + ", cmd)"
+				c += "\n\t\tcmd = " + e.gen.useReplies() + "(" + e.gen.replyAddr(e.base+"."+strings.TrimPrefix(stopExpr(st), "m."), "") + ", cmd)"
 			}
 			// The events that follow an update (a file picker's selection).
 			for _, ev := range evs {
@@ -1517,7 +1558,7 @@ func (e *Emitter) actionReturn(s *doc.Screen, b *doc.Binding, handler, args, pri
 		}
 		cmd = fill(cmd, expr, "")
 		if e.gen.hasReplies(n) {
-			cmd = e.gen.useReplies() + "(" + strconv.Quote(e.base+"."+strings.TrimPrefix(expr, "m.")) + ", " + cmd + ")"
+			cmd = e.gen.useReplies() + "(" + e.gen.replyAddr(e.base+"."+strings.TrimPrefix(expr, "m."), "") + ", " + cmd + ")"
 		}
 		return strings.Join(append(out, ret(cmd)), "\n")
 	case doc.ActionNone:

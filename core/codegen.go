@@ -90,6 +90,10 @@ type generator struct {
 	declNames map[string]string
 	shared    []sharedDecl
 	declUsed  map[string]bool
+	// replyConst names the constant of each reply address, and
+	// replyConsts declares them, in order (see replyAddr).
+	replyConst  map[string]string
+	replyConsts []string
 	// layout holds the code of the core/fill functions the export uses,
 	// for layout.go.
 	layout []string
@@ -170,7 +174,7 @@ var appGlobals = []string{"main", "app", "newApp", "screenID", "screenFlags", "a
 
 func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Export, map[string]bool, error) {
 	g := &generator{reg: reg, doc: d, global: map[string]bool{}, forbidden: forbidden, styleOf: map[string]string{},
-		compFunc: map[string]string{}, compBase: map[string]string{}, compModel: map[string]*modelInfo{}, a: analyze(reg, d), widgets: map[string]widgetRef{}, keyHelpers: map[string]string{}, screenConsts: map[string]string{}, declNames: map[string]string{}, placed: placedComponents(d), wired: map[*doc.Screen]map[*doc.Binding]bool{}, declUsed: map[string]bool{}}
+		compFunc: map[string]string{}, compBase: map[string]string{}, compModel: map[string]*modelInfo{}, a: analyze(reg, d), widgets: map[string]widgetRef{}, keyHelpers: map[string]string{}, screenConsts: map[string]string{}, declNames: map[string]string{}, placed: placedComponents(d), wired: map[*doc.Screen]map[*doc.Binding]bool{}, declUsed: map[string]bool{}, replyConst: map[string]string{}}
 	for _, name := range appGlobals {
 		g.global[name] = true
 	}
@@ -247,6 +251,9 @@ func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Expor
 		if slices.ContainsFunc(sd.keys, func(k string) bool { return g.declUsed[k] }) {
 			shared = append(shared, sd.code)
 		}
+	}
+	if len(g.replyConsts) > 0 && g.declUsed["replyTo"] {
+		shared = append(shared, "// The addresses replyTo gives replies: a widget's, through the instances\n// that hold it, made of the address each model wraps its replies with.\n// Each screen's takeReply has a case for the addresses of its widgets; a\n// reply whose address matches no case is dropped.\nconst (\n\t"+strings.Join(g.replyConsts, "\n\t")+"\n)\n")
 	}
 	if len(shared) > 0 {
 		src, err := goFile(d.Name, g.resolveDecls("// The types the widgets of the screens share.\n\n"+strings.Join(shared, "\n")))
