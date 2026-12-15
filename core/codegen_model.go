@@ -37,7 +37,7 @@ type modelInfo struct {
 var (
 	screenMembers = []string{"width", "height", "focus", "Init", "Update", "View", "keyPress", "updateFocused", "updateAll",
 		"setFocus", "focusNext", "focusPrev", "takesKey", "onScreen", "resize", "wheel", "takeReply",
-		"loop", "framing", "animate", "frame", "moving", "shown"}
+		"loop", "framing", "animate", "frame", "moving", "shown", "appear"}
 	compMembers = []string{"Init", "Update", "View", "Resize"}
 )
 
@@ -886,7 +886,7 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 	}
 	lit := t + "{" + strings.Join(init, ", ") + "}"
 	fmt.Fprintf(&b, "// %s returns the screen at 80x24 until the terminal reports its size.\nfunc %s() %s {\n", info.New, info.New, t)
-	if len(ctor) == 0 && len(stops) == 0 {
+	if len(ctor) == 0 && len(stops) == 0 && len(e.appearLines(movers)) == 0 {
 		fmt.Fprintf(&b, "\treturn %s\n}\n\n", lit)
 	} else {
 		fmt.Fprintf(&b, "\tm := %s\n", lit)
@@ -906,6 +906,11 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		}
 		if len(stops) > 0 {
 			b.WriteString("\t" + setFocus("0", "1") + "\n")
+		}
+		if len(e.appearLines(movers)) > 0 {
+			// Bubble Tea draws the first frame before any message: it draws
+			// the blocks that appear from somewhere there already.
+			b.WriteString("\tm.appear()\n")
 		}
 		b.WriteString("\treturn m\n}\n\n")
 	}
@@ -1470,7 +1475,13 @@ func started() tea.Msg {
 			inits = append(inits, "a."+s.field+".Init()")
 		}
 	}
-	fmt.Fprintf(&b, "// newApp returns the app on its start screen.\nfunc newApp(start screenID) app {\n\treturn app{\n\t\t%s,\n\t}\n}\n\n", strings.Join(fields, ",\n\t\t"))
+	if anySized {
+		// Bubble Tea draws the first frame before any message, the terminal
+		// size included: the start screen is laid out at 80x24 for it.
+		fmt.Fprintf(&b, "// newApp returns the app on its start screen, laid out for the first frame\n// (Bubble Tea draws it before any message).\nfunc newApp(start screenID) app {\n\ta := app{\n\t\t%s,\n\t}\n\ta.resize()\n\treturn a\n}\n\n", strings.Join(fields, ",\n\t\t"))
+	} else {
+		fmt.Fprintf(&b, "// newApp returns the app on its start screen.\nfunc newApp(start screenID) app {\n\treturn app{\n\t\t%s,\n\t}\n}\n\n", strings.Join(fields, ",\n\t\t"))
+	}
 	if animates {
 		inits = append(inits, "started")
 		fmt.Fprintf(&b, "// Init starts what the screens need, and tells the app the program\n// started: what moves on the first screen starts there.\nfunc (a app) Init() tea.Cmd {\n\treturn %s\n}\n\n", batchOf(inits))

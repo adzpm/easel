@@ -213,6 +213,18 @@ func (e *Emitter) screenMovers(s *doc.Screen) []smover {
 	return out
 }
 
+// appearLines are the statements that put the blocks of a screen that
+// appear from somewhere where they appear from (see screenState.appear).
+func (e *Emitter) appearLines(movers []smover) []string {
+	var out []string
+	for _, mv := range movers {
+		if from := mv.node.Motion.From; from != nil {
+			out = append(out, guarded(e.shownWhen(mv), mv.expr+"."+e.gen.useMotion("Appear")+"("+strconv.Itoa(*from)+")"))
+		}
+	}
+	return out
+}
+
 // shownWhen is the condition under which a spring moves: always, or while
 // its overlay is shown ("" for always).
 func (e *Emitter) shownWhen(mv smover) string {
@@ -362,13 +374,12 @@ func (e *Emitter) motionMethods(b *strings.Builder, t string, movers []smover, r
 	}
 	b.WriteString("\treturn m, tea.Batch(cmds...)\n}\n\n")
 
-	var appear []string
-	for _, mv := range movers {
-		if from := mv.node.Motion.From; from != nil {
-			appear = append(appear, guarded(e.shownWhen(mv), mv.expr+"."+e.gen.useMotion("Appear")+"("+strconv.Itoa(*from)+")"))
-		}
+	var body []string
+	if appear := e.appearLines(movers); len(appear) > 0 {
+		fmt.Fprintf(b, "// appear puts the blocks that appear from somewhere (on the screen and in\n// the overlays shown) where they appear from: as the screen is made, for\n// the first frame, and each time it shows.\nfunc (m *%s) appear() {\n\t%s\n}\n\n", t, strings.Join(appear, "\n\t"))
+		body = append(body, "m.appear()")
 	}
-	body := append(append([]string(nil), appear...), "// A loop left running when the screen was left lost its frames: a new\n\t// one takes its place.\n\tm.framing = false", "var cmds []tea.Cmd", "if m.moving() {\n\t\tcmds = append(cmds, m.animate())\n\t}")
+	body = append(body, "// A loop left running when the screen was left lost its frames: a new\n\t// one takes its place.\n\tm.framing = false", "var cmds []tea.Cmd", "if m.moving() {\n\t\tcmds = append(cmds, m.animate())\n\t}")
 	body = append(body, resume...)
 	body = append(body, "return m, tea.Batch(cmds...)")
 	fmt.Fprintf(b, "// shown runs as the app shows the screen, the program starting included:\n// the blocks that appear from somewhere start there, and what was moving\n// when the screen was left goes on.\nfunc (m %[1]s) shown() (%[1]s, tea.Cmd) {\n\t%[2]s\n}\n\n", t, strings.Join(body, "\n\t"))

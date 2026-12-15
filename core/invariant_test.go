@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/format"
@@ -396,7 +397,25 @@ func checkRunsLint(t *testing.T, reg *Registry, d *doc.Document, runs []run, lin
 		t.Fatal(err)
 	}
 	done = stepTimer(t, "sessions in the core")
-	cases := simulate(t, reg, d, ex, runs, samples)
+	sessions, msgs := simulate(t, reg, d, ex, runs, samples)
+	sessionsJSON, err := json.Marshal(sessions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "testdata"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "testdata", "easel_sessions.json"), sessionsJSON, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var msgCode strings.Builder
+	for _, c := range msgs {
+		fmt.Fprintf(&msgCode, "\tfunc(a app) tea.Msg { return %s },\n", c)
+	}
+	var screenCode strings.Builder
+	for _, sc := range ex.Screens {
+		fmt.Fprintf(&screenCode, "\t%q: %s,\n", sc.Const, sc.Const)
+	}
 	done()
 	var fileList strings.Builder
 	for _, f := range files.sampleList() {
@@ -468,12 +487,64 @@ func easel_update(m tea.Model, msg tea.Msg) (_ tea.Model, _ tea.Cmd, crashed boo
 	return m, cmd, false
 }
 
-var easel_runs = []struct {
+// easel_msgs make the messages of the sessions' events, each once.
+var easel_msgs = []func(a app) tea.Msg{
+` + msgCode.String() + `}
+
+// easel_screens are the screens by the name of their constant.
+var easel_screens = map[string]screenID{
+` + screenCode.String() + `}
+
+type easel_run struct {
 	name  string
 	start screenID
+	first string // the frame before any message
 	steps []easel_step
-}{
-` + cases + `}
+}
+
+// easel_runs are the sessions the core played, read from
+// testdata/easel_sessions.json: as data, the test compiles to little,
+// which the build cache keeps for every export. A message and a frame are
+// 1 + their place in easel_msgs and frames, 0 for none.
+var easel_runs = func() []easel_run {
+	data, err := os.ReadFile("testdata/easel_sessions.json")
+	if err != nil {
+		panic(err)
+	}
+	var in struct {
+		Frames []string
+		Runs   []struct {
+			Name, Start string
+			First       int
+			Steps       []struct {
+				Msg, Want, At, Held          int
+				Time                         time.Duration
+				Typ                          string
+				Ready                        []int
+				Mouse, Nodraw, Quit, Crash bool
+			}
+		}
+	}
+	if err := json.Unmarshal(data, &in); err != nil {
+		panic(err)
+	}
+	var out []easel_run
+	for _, r := range in.Runs {
+		run := easel_run{name: r.Name, start: easel_screens[r.Start], first: in.Frames[r.First]}
+		for _, s := range r.Steps {
+			st := easel_step{time: s.Time, typ: s.Typ, at: s.At, held: s.Held, ready: s.Ready, mouse: s.Mouse, nodraw: s.Nodraw, quit: s.Quit, crash: s.Crash}
+			if s.Msg > 0 {
+				st.msg = easel_msgs[s.Msg-1]
+			}
+			if s.Want > 0 {
+				st.want = in.Frames[s.Want-1]
+			}
+			run.steps = append(run.steps, st)
+		}
+		out = append(out, run)
+	}
+	return out
+}()
 
 // easel_files are the sample files of the file pickers: directories end
 // with a slash.
@@ -613,6 +684,12 @@ func TestEaselBehaviour(t *testing.T) {
 				}
 			}
 			var m tea.Model = newApp(r.start)
+			// Bubble Tea draws the first frame before any message, Init's
+			// included: the model as made must draw what the core does.
+			if got := m.View().Content; got != r.first {
+				t.Errorf("%s: the first frame, before any message, differs from the core:\ngot  %q\nwant %q", r.name, got, r.first)
+				continue
+			}
 			queue := p.expand(m.Init(), nil)
 			done := false
 		steps:
@@ -719,7 +796,7 @@ func TestEaselBehaviour(t *testing.T) {
 		defer stepTimer(t, name+" "+args[0])()
 		cmd := exec.Command(name, args...)
 		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=readonly", "GOTOOLCHAIN=local")
+		cmd.Env = exportEnv(t, "GOWORK=off", "GOFLAGS=-mod=readonly", "GOTOOLCHAIN=local")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
@@ -752,7 +829,7 @@ func checkExportTools(t *testing.T, ex *Export, lint bool) {
 		defer stepTimer(t, name+" "+args[0])()
 		cmd := exec.Command(name, args...)
 		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=", "GOTOOLCHAIN=local")
+		cmd.Env = exportEnv(t, "GOWORK=off", "GOFLAGS=", "GOTOOLCHAIN=local")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Errorf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
 		}
@@ -801,7 +878,7 @@ func usesGlamour(ex *Export) bool {
 
 // harnessPackages are the packages the generated test can use, by name.
 var harnessPackages = map[string]string{
-	"fmt": "fmt", "os": "os", "path": "path", "reflect": "reflect", "runtime": "runtime", "testing": "testing",
+	"fmt": "fmt", "json": "encoding/json", "os": "os", "path": "path", "reflect": "reflect", "runtime": "runtime", "testing": "testing",
 	"synctest": "testing/synctest", "time": "time", "unsafe": "unsafe", "tea": "charm.land/bubbletea/v2", "regexp2": "github.com/dlclark/regexp2",
 	"spinner": "charm.land/bubbles/v2/spinner", "timer": "charm.land/bubbles/v2/timer", "stopwatch": "charm.land/bubbles/v2/stopwatch",
 }
@@ -866,12 +943,28 @@ func typeName(app *App, ex *Export, msg tea.Msg) string {
 // each event's message, every message the commands lead to, with the frame
 // after each; when time passes, every held command that comes due, at its
 // time. It returns the steps.
-func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []run, samples string) string {
+func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []run, samples string) (*sessionData, []string) {
+	// The sessions as data: the generated test reads them from a file
+	// (testdata/easel_sessions.json) instead of holding them in its code,
+	// which the build cache would keep for every export. Frames and the
+	// Go of messages are kept once each.
+	out := &sessionData{}
+	frameAt := map[string]int{}
+	frame := func(v string) int {
+		i, ok := frameAt[v]
+		if !ok {
+			out.Frames = append(out.Frames, v)
+			i = len(out.Frames)
+			frameAt[v] = i
+		}
+		return i
+	}
+	var msgs []string
+	msgAt := map[string]int{}
 	consts := map[string]string{}
 	for _, s := range ex.Screens {
 		consts[s.ID] = s.Const
 	}
-	var cases strings.Builder
 	synctest.Test(t, func(t *testing.T) {
 		for _, r := range runs {
 			app, err := NewApp(reg, d, r.start, WithFiles(samples))
@@ -879,7 +972,14 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 				t.Fatal(err)
 			}
 			began := time.Now()
-			fmt.Fprintf(&cases, "\t{%q, %s, []easel_step{\n", r.name, consts[r.start])
+			// Bubble Tea draws a first frame before the program handles
+			// any message, its Init's included.
+			first, err := app.Render(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out.Runs = append(out.Runs, sessionRun{Name: r.name, Start: consts[r.start], First: frame(first.View) - 1})
+			steps := &out.Runs[len(out.Runs)-1].Steps
 			stopped := false
 			ending := false
 			watch := watchForms(app, r.forms)
@@ -919,19 +1019,24 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 			// place of a held command that came due among those the program
 			// held (-1 for none), and ready those held that are due by then.
 			deliver := func(msg tea.Msg, code string, at, held int, ready []int) {
-				head := fmt.Sprintf("typ: %q, at: %d", typeName(app, ex, msg), at)
+				st := sessionStep{Typ: typeName(app, ex, msg), At: at, Time: app.Now()}
 				if code != "" {
-					head = "msg: func(a app) tea.Msg { return " + code + " }"
+					st.Typ, st.At = "", 0
+					i, ok := msgAt[code]
+					if !ok {
+						msgs = append(msgs, code)
+						i = len(msgs)
+						msgAt[code] = i
+					}
+					st.Msg = i
 				}
 				if held >= 0 {
-					head = fmt.Sprintf("typ: %q, held: %d, ready: %#v", typeName(app, ex, msg), held+1, ready)
+					st.At, st.Held, st.Ready = 0, held+1, ready
 				}
-				if now := app.Now(); now > 0 {
-					head += fmt.Sprintf(", time: %d", now)
-				}
+				defer func() { *steps = append(*steps, st) }()
 				if _, quit := msg.(tea.QuitMsg); quit {
 					app.Send(msg)
-					fmt.Fprintf(&cases, "\t\t{%s, quit: true},\n", head)
+					st.Quit = true
 					stopped = true
 					return
 				}
@@ -939,22 +1044,20 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 				watch()
 				mwatch()
 				if app.Crash != "" {
-					fmt.Fprintf(&cases, "\t\t{%s, crash: true},\n", head)
+					st.Crash = true
 					stopped = true
 					return
 				}
 				if len(app.Unknown) > 0 {
 					t.Fatalf("%s: the core met commands it does not know: %v", r.name, app.Unknown)
 				}
-				if app.Mouse() {
-					head += ", mouse: true"
-				}
+				st.Mouse = app.Mouse()
 				if r.nodraw != nil && r.nodraw() {
 					// A frame the terminal never drew (Bubble Tea draws at most
 					// one per tick, whatever came in between): the core does not
 					// draw it, the program does without comparing. What View
 					// changes in the widgets (Huh's) must not show later.
-					fmt.Fprintf(&cases, "\t\t{%s, nodraw: true},\n", head)
+					st.Nodraw = true
 					add(cmd)
 					return
 				}
@@ -962,7 +1065,7 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 				if err != nil {
 					t.Fatal(err)
 				}
-				fmt.Fprintf(&cases, "\t\t{%s, want: %s},\n", head, strconv.Quote(res.View))
+				st.Want = frame(res.View)
 				add(cmd)
 			}
 			// drain delivers the messages that are due, in order.
@@ -1068,10 +1171,35 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 				queue[j].wait = 0
 			}
 			drain()
-			cases.WriteString("\t}},\n")
 		}
 	})
-	return cases.String()
+	return out, msgs
+}
+
+// sessionData are the sessions the core played, for the generated test
+// (see easel_runs there).
+type sessionData struct {
+	Frames []string
+	Runs   []sessionRun
+}
+
+type sessionRun struct {
+	Name, Start string
+	First       int // the frame before any message (a place in Frames)
+	Steps       []sessionStep
+}
+
+type sessionStep struct {
+	Msg   int           `json:",omitempty"` // 1 + the place of the event's message in easel_msgs
+	Want  int           `json:",omitempty"` // 1 + the place of the frame in Frames
+	At    int           `json:",omitempty"`
+	Held  int           `json:",omitempty"`
+	Time  time.Duration `json:",omitempty"`
+	Typ   string        `json:",omitempty"`
+	Ready []int         `json:",omitempty"`
+	Mouse bool          `json:",omitempty"`
+
+	Nodraw, Quit, Crash bool `json:",omitempty"`
 }
 
 // TestHarnessImportsFromSyntax: the generated test imports a package when

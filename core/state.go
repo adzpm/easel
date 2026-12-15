@@ -648,6 +648,7 @@ func (a *analysis) newScreen(s *doc.Screen) *screenState {
 	if len(st.stops) > 0 {
 		st.setFocus(0, 1)
 	}
+	st.appearAll()
 	return st
 }
 
@@ -1160,6 +1161,12 @@ func NewApp(reg *Registry, d *doc.Document, start string, opts ...AppOption) (*A
 		app.screens = append(app.screens, st)
 		app.byID[s.ID] = st
 		app.quitClaim = app.quitClaim || a.claimsQuit(s)
+	}
+	// Bubble Tea draws the first frame before any message, the terminal
+	// size included: the start screen is laid out at 80x24 for it, as the
+	// generated newApp does.
+	if cur := app.byID[start]; cur.sized {
+		cur.resize()
 	}
 	return app, nil
 }

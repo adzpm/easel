@@ -221,11 +221,7 @@ func (s *screenState) springAt(path string) *motion.Motion {
 // goes on, and the widgets that animate themselves (a progress bar) start
 // their frames again. The generated screen's shown.
 func (s *screenState) shown() tea.Cmd {
-	for _, mv := range s.movers() {
-		if mv.node.Motion.From != nil && !s.hidden[mv.overlay] {
-			mv.spring.Appear(float64(*mv.node.Motion.From))
-		}
-	}
+	s.appearAll()
 	// A loop left running when the screen was left lost its frames: a new
 	// one replaces it.
 	s.framing = false
@@ -235,6 +231,18 @@ func (s *screenState) shown() tea.Cmd {
 	}
 	cmds = append(cmds, s.model.resume(s.a, s.screen.ID, nil))
 	return tea.Batch(cmds...)
+}
+
+// appearAll puts the blocks that appear from somewhere, on the screen and
+// in its overlays shown, where they appear from: as the screen is made (the
+// program's first frame, drawn before any message, draws them there) and
+// each time it shows. It mirrors the generated appear.
+func (s *screenState) appearAll() {
+	for _, mv := range s.movers() {
+		if mv.node.Motion.From != nil && !s.hidden[mv.overlay] {
+			mv.spring.Appear(float64(*mv.node.Motion.From))
+		}
+	}
 }
 
 // overlayMoves reports whether an overlay holds blocks with motion.

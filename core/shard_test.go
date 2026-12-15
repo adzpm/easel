@@ -45,7 +45,9 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "EASEL_SHARD:", err)
 		os.Exit(2)
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	removeExportCaches()
+	os.Exit(code)
 }
 
 // setShard reads EASEL_SHARD and keeps, with -run, the tests of its part.
