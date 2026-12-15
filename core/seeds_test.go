@@ -126,7 +126,7 @@ func TestInvariantSeeds(t *testing.T) {
 						// The springs: a key that moves one, time for frames.
 						evs[j] = Event{Type: "key", Key: []string{"f6", "f7", "f8", "f9"}[r.IntN(4)]}
 					case 5:
-						evs[j] = Event{Type: "time", Ms: []int{8, 17, 50, 120, 400}[r.IntN(5)]}
+						evs[j] = Event{Type: "time", Ms: []int{8, 17, 50, 120, 400, 1500}[r.IntN(6)]}
 					}
 				}
 				// Replies arrive up to three inputs late, as they can in Bubble
