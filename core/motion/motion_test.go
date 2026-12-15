@@ -1,6 +1,7 @@
 package motion
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -109,5 +110,98 @@ func TestMotionComesToRestAtItsTarget(t *testing.T) {
 	var zero Motion
 	if zero.Moving() || zero.Step() {
 		t.Fatal("the zero motion moves")
+	}
+}
+
+// TestRestEndsNoVisibleMotion: a spring comes to rest only where Harmonica's
+// own spring would not draw another cell. For every frequency and damping
+// at the edges of their ranges and in between, from near and far, at the
+// frame Step reports rest, the spring as it was goes on with Harmonica's
+// own steps for ten seconds: it never draws a cell other than the target's
+// (a rest that only looked at the distance stopped a bouncy spring dead as
+// it passed its target, cutting a visible overshoot).
+func TestRestEndsNoVisibleMotion(t *testing.T) {
+	rests := 0
+	for _, f := range []float64{2, 3.5, 5, 9, 12, 20, 35, 50} {
+		for _, d := range []float64{0.2, 0.25, 0.35, 0.5, 0.7, 1, 1.5, 2} {
+			for _, from := range []float64{-1000, -40, -3, -1, 1, 2, 7, 30, 1000} {
+				m := New(0, f, d)
+				m.Appear(from)
+				for range 60 * 60 {
+					before := m
+					if !m.Step() {
+						continue
+					}
+					rests++
+					pos, vel := before.spring.Update(before.pos, before.vel, before.target)
+					for frame := range 600 {
+						if c := int(math.Round(pos)); c != 0 {
+							t.Fatalf("frequency %v, damping %v, from %v: at rest at 0, Harmonica draws cell %d %d frames later", f, d, from, c, frame)
+						}
+						pos, vel = before.spring.Update(pos, vel, before.target)
+					}
+					break
+				}
+				if m.Moving() {
+					t.Fatalf("frequency %v, damping %v, from %v: still moving after a minute", f, d, from)
+				}
+			}
+		}
+	}
+	if rests < 500 {
+		t.Fatalf("only %d rests", rests)
+	}
+}
+
+// TestAppearInFlightStartsStill: a block that appears while its spring is
+// in flight (its overlay shown again, its screen shown again) appears from
+// where it appears from, still, going home: it moves as a spring from
+// rest there does, frame by frame, whatever speed and target it had.
+func TestAppearInFlightStartsStill(t *testing.T) {
+	fresh := New(10, 9, 0.35)
+	fresh.Appear(40)
+	m := New(10, 9, 0.35)
+	m.To(-25)
+	for range 7 {
+		m.Step()
+	}
+	if _, vel := m.State(); vel == 0 {
+		t.Fatal("not in flight")
+	}
+	m.Appear(40)
+	for frame := range 120 {
+		if m != fresh {
+			t.Fatalf("frame %d: appeared in flight at %+v, a spring appearing from rest at %+v", frame, m, fresh)
+		}
+		m.Step()
+		fresh.Step()
+	}
+}
+
+// TestShownAgainAfterAwayComesHome: an overlay sent away and hidden there,
+// then shown again, appears from where it appears from and comes home (the
+// six-module sample's deploy panel, opened a second time), not away again.
+func TestShownAgainAfterAwayComesHome(t *testing.T) {
+	m := New(0, 12, 1)
+	m.Appear(44) // shown
+	for !m.Step() && m.Moving() {
+	}
+	m.To(44) // sent away
+	for !m.Step() && m.Moving() {
+	}
+	if m.Cells() != 44 || m.AtHome() {
+		t.Fatalf("sent away: at %d, home %t", m.Cells(), m.AtHome())
+	}
+	m.Appear(44) // hidden there, shown again
+	if !m.AtHome() || m.Cells() != 44 {
+		t.Fatalf("shown again: at %d, target home %t", m.Cells(), m.AtHome())
+	}
+	for range 600 {
+		if m.Step() {
+			break
+		}
+	}
+	if m.Cells() != 0 || m.Moving() {
+		t.Fatalf("shown again, it came to rest at %d (moving %t), not home at 0", m.Cells(), m.Moving())
 	}
 }
