@@ -5,7 +5,8 @@ import "github.com/charmbracelet/x/ansi"
 // size measures a block as lipgloss.Size does: the widest line in cells
 // and the number of lines. Lines of printable ASCII and SGR sequences (most
 // of a design) are measured byte by byte; any other line goes to
-// ansi.StringWidth, as lipgloss measures it, so the result is the same.
+// ansi.StringWidth, as lipgloss measures it, so the result is the same
+// (FuzzSize holds them together over every byte).
 func size(s string) (width, height int) {
 	height = 1
 	start := 0
@@ -31,12 +32,14 @@ func lineWidth(l string) int {
 		case c >= 0x20 && c < 0x7f:
 			w++
 		case c == 0x1b && i+1 < len(l) && l[i+1] == '[':
-			// A CSI sequence: parameters, then a final byte.
+			// Only SGR (ESC [ digits, ';' and ':', then 'm'), which is what
+			// Lip Gloss writes: anything else goes to the slow path, whose
+			// grammar this does not repeat.
 			j := i + 2
-			for j < len(l) && l[j] >= 0x20 && l[j] <= 0x3f {
+			for j < len(l) && (l[j] >= '0' && l[j] <= '9' || l[j] == ';' || l[j] == ':') {
 				j++
 			}
-			if j >= len(l) || l[j] < 0x40 || l[j] > 0x7e {
+			if j >= len(l) || l[j] != 'm' {
 				return ansi.StringWidth(l)
 			}
 			i = j
