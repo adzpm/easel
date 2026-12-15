@@ -222,7 +222,8 @@ test('the widgets sample: every panel at 1440x900, Play, and export that builds'
   // The screen panel: key and event bindings, one line each, and the focus
   // order.
   const keys = screenKeys(page);
-  await expect(keys.locator('.binding')).toHaveCount(6);
+  await expect(keys.locator('.binding')).toHaveCount(10);
+  await expect(keys).toContainText('Elapsed: start or stop');
   await expect(keys).toContainText('Recipes: item chosen');
   await expect(keys).toContainText('Countdown: time is up');
   await page.screenshot({ path: testInfo.outputPath('widgets-panel.png') });
