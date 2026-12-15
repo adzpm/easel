@@ -376,6 +376,8 @@ var trickyNames = []string{
 	"focus", "focus next", "set focus", "typing", "layout", "update all", "update focused", "key press", "show", "back",
 	"current", "history", "show Terms", "t", "s", "key", "help", "spinner", "textinput", "input", "cmd", "msg", "k", "a",
 	"Busy", "Busy Spinner", "new Busy Spinner", "Short Help", "app Keys", "screen ID", "screen Flags",
+	"form", "keys", "values", "Values", "Form", "validate Email", "new Signup Form", "form Keeps", "form Drops",
+	"markdown", "markdown Block", "new Markdown Block", "render Markdown", "Source", "Intro Source", "reply", "huh", "glamour",
 }
 
 func (g *randomDoc) name() string {
