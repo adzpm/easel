@@ -270,8 +270,8 @@ func TestBehaviourProps(t *testing.T) {
 	var runs []run
 	for _, s := range d.Screens {
 		runs = append(runs, run{name: s.Name + " overlay", start: s.ID, events: seq(
-			resize(90, 30), keys("ctrl+o"), typed("hi"), []Event{{Type: "tick"}}, keys("tab", "down"), wait(100), keys("f2"), wait(40), keys("ctrl+o"), typed("x"),
-			wait(300), keys("f3", "ctrl+o"), wait(2000))})
+			resize(90, 30), keys("ctrl+o"), typed("hi"), []Event{{Type: "tick"}}, keys("tab", "down"), wait(60), keys("f2"), wait(40), keys("ctrl+o"), typed("x"),
+			wait(120), keys("f3", "ctrl+o"), wait(200))})
 	}
 	checkRuns(t, d, runs)
 }

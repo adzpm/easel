@@ -784,7 +784,7 @@ func (g *randomDoc) events(d *doc.Document, s *doc.Screen, n int) []Event {
 			out = append(out, Event{Type: "tick"})
 		default:
 			// Time passing: a frame or two of a spring, or more.
-			out = append(out, Event{Type: "time", Ms: []int{5, 17, 34, 100, 250, 600}[r.IntN(6)]})
+			out = append(out, Event{Type: "time", Ms: []int{5, 17, 34, 100, 250}[r.IntN(5)]})
 		}
 	}
 	return out

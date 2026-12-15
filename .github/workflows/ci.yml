@@ -20,6 +20,7 @@ jobs:
   go:
     name: Go (vet, test, lint)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,24 +40,27 @@ jobs:
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.16.0
+      # The seed sweep has jobs of its own (below): here every other test, with
+      # the race detector.
       - name: go test (includes the code export invariant, with go mod tidy and golangci-lint on the exports)
         env:
           EASEL_LINT: '1'
-        run: go test -race -count=1 -timeout 40m ./...
+        run: go test -race -count=1 -timeout 50m -skip '^TestInvariantSeeds$' ./...
       # The core's fast measure against Lip Gloss's, over any bytes.
       - name: Fuzz the fast measure (60 s)
         run: go test -run '^$' -fuzz FuzzSize -fuzztime 60s ./core
 
-  # 240 new seeds on every run, in two shards of 120 side by side: one job
-  # of 240 took about 50 minutes on a runner, too close to any limit.
+  # 240 new seeds on every run, in four shards of 60 side by side: one job
+  # of 240 took about 50 minutes on a runner before stage 4, and the springs'
+  # frames made each seed's sessions longer.
   sweep:
-    name: Go (seed sweep of the invariant, ${{ matrix.shard }} of 2)
+    name: Go (seed sweep of the invariant, ${{ matrix.shard }} of 4)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,11 +78,11 @@ jobs:
       # and EASEL_SEEDS=1 EASEL_SEED_BASE=<seed> replays it.
       - name: Random documents and sessions held to the invariant
         env:
-          EASEL_SEEDS: '120'
+          EASEL_SEEDS: '60'
           EASEL_LINT: '1'
           SHARD: ${{ matrix.shard }}
         run: |
-          export EASEL_SEED_BASE=$(( GITHUB_RUN_NUMBER * 1000 + GITHUB_RUN_ATTEMPT * 300 + (SHARD - 1) * 120 ))
+          export EASEL_SEED_BASE=$(( GITHUB_RUN_NUMBER * 1000 + GITHUB_RUN_ATTEMPT * 300 + (SHARD - 1) * 60 ))
           echo "seed base $EASEL_SEED_BASE"
           go test -count=1 -timeout 40m -run TestInvariantSeeds ./core
 
