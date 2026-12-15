@@ -151,6 +151,10 @@ func (r *Registry) Register(k *Kind) {
 			k.Widget.Keys = c.defaults
 		}
 		k.Widget.Text = k.Widget.impl.textWhen() != nil
+		k.Widget.Verbs = nil
+		for _, v := range k.Widget.impl.verbs() {
+			k.Widget.Verbs = append(k.Widget.Verbs, v.spec)
+		}
 		k.Widget.Events = nil
 		for _, e := range k.Widget.impl.events() {
 			if e.trigger == onKey && (len(e.spec.Keys) == 0 || !k.Widget.Focusable) {
@@ -328,12 +332,22 @@ func (r *Registry) checkKeys(d *doc.Document) []string {
 		}
 		events := map[doc.Event]bool{}
 		for _, b := range bs {
+			if b.Action == doc.ActionWidget && s != nil {
+				what := "the binding " + strconvQuote(b.Name)
+				n, _ := resolveWidget(r, d, s, b.Target)
+				switch {
+				case n == nil:
+					errs = append(errs, fmt.Sprintf("%s: %s is about a widget that is not on the screen", where, what))
+				case r.Kind(n.Kind).Widget.verb(b.Verb) == nil:
+					errs = append(errs, fmt.Sprintf("%s: %s: %s cannot %s", where, what, nodeLabel(r.Kind(n.Kind), n), b.Verb))
+				}
+			}
 			if b.Event != nil {
 				what := "the event binding " + strconvQuote(b.Name)
 				n, _ := resolveWidget(r, d, s, b.Event.Path)
 				switch {
 				case n == nil:
-					errs = append(errs, fmt.Sprintf("%s: %s is about a widget that is not on the screen (%q)", where, what, b.Event.Path))
+					errs = append(errs, fmt.Sprintf("%s: %s is about a widget that is not on the screen", where, what))
 				case r.Kind(n.Kind).Widget.event(b.Event.Name) == nil:
 					errs = append(errs, fmt.Sprintf("%s: %s: a %s has no event %q", where, what, strings.ToLower(r.Kind(n.Kind).Label), b.Event.Name))
 				case events[*b.Event]:

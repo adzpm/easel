@@ -89,6 +89,10 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 				doc.Walk(o, visit)
 			}
 			for _, b := range s.Keys {
+				if b.Action == doc.ActionWidget {
+					n, _ := resolveWidget(Builtin, d, s, b.Target)
+					seen["verb:"+n.Kind+"."+b.Verb] = true
+				}
 				if b.Event == nil {
 					seen["screen action:"+b.Action] = true
 					continue
@@ -123,6 +127,9 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 			for _, ev := range k.Widget.Events {
 				want = append(want, "event:"+k.Name+"."+ev.Name)
 			}
+			for _, v := range k.Widget.Verbs {
+				want = append(want, "verb:"+k.Name+"."+v.Name)
+			}
 		}
 		for _, p := range k.Props {
 			want = append(want, "prop:"+k.Name+"."+p.Name)
@@ -132,7 +139,7 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 		want = append(want, "border:"+o.Value)
 	}
 	for _, a := range doc.Actions {
-		if a != doc.ActionOverlay {
+		if a != doc.ActionOverlay && a != doc.ActionWidget {
 			want = append(want, "app action:"+a)
 		}
 		want = append(want, "screen action:"+a, "event action:"+a)

@@ -15,6 +15,8 @@ import (
 	"charm.land/bubbles/v2/timer"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/adzpm/easel/core/doc"
 )
 
 // The rest of Bubbles: list, table, paginator, timer, stopwatch and file
@@ -467,18 +469,39 @@ var intervalProp = PropSpec{Name: "interval", Label: "Interval", Type: TypeInt, 
 
 func registerTimer(r *Registry) {
 	type T = timer.Model
+	// newTimer is the timer as designed: its constructor, and the restart
+	// verb's new timer.
+	newTimer := func(p Props) op[T] {
+		d := time.Duration(p.Int("timeout")) * time.Second
+		iv := p.Int("interval")
+		if iv == 1000 {
+			return op[T]{code: "timer.New(" + durationCode(p.Int("timeout")*1000) + ")", apply: func(t *T) { *t = timer.New(d) }}
+		}
+		i := time.Duration(iv) * time.Millisecond
+		return op[T]{
+			code:  "timer.New(" + durationCode(p.Int("timeout")*1000) + ", timer.WithInterval(" + durationCode(iv) + "))",
+			apply: func(t *T) { *t = timer.New(d, timer.WithInterval(i)) },
+		}
+	}
 	w := &widgetOf[T]{
-		setupOps: func(p Props) []op[T] {
-			d := time.Duration(p.Int("timeout")) * time.Second
-			iv := p.Int("interval")
-			if iv == 1000 {
-				return []op[T]{{code: "timer.New(" + durationCode(p.Int("timeout")*1000) + ")", apply: func(t *T) { *t = timer.New(d) }}}
-			}
-			i := time.Duration(iv) * time.Millisecond
-			return []op[T]{{
-				code:  "timer.New(" + durationCode(p.Int("timeout")*1000) + ", timer.WithInterval(" + durationCode(iv) + "))",
-				apply: func(t *T) { *t = timer.New(d, timer.WithInterval(i)) },
-			}}
+		setupOps: func(p Props) []op[T] { return []op[T]{newTimer(p)} },
+		verbList: []verbOf[T]{
+			callVerb("start", "Start", "Counts down from where it stopped; nothing once the time is up.", "Start", func(t *T) tea.Cmd { return t.Start() }),
+			callVerb("stop", "Stop", "Pauses it.", "Stop", func(t *T) tea.Cmd { return t.Stop() }),
+			callVerb("toggle", "Start or stop", "Stops it if it runs, starts it if not.", "Toggle", func(t *T) tea.Cmd { return t.Toggle() }),
+			{
+				spec: VerbSpec{Name: "restart", Label: "Restart", Help: "Counts down again from the full time, running."},
+				code: func(p Props, _ *doc.Binding) ([]string, string) {
+					return []string{
+						"// A timer has no Reset: a new one, as designed, takes its place and\n// starts. The old one's ticks carry its ID and are ignored.",
+						fieldTok + " = " + newTimer(p).code,
+					}, fieldTok + ".Init()"
+				},
+				run: func(t *T, p Props, _ *doc.Binding) tea.Cmd {
+					newTimer(p).apply(t)
+					return t.Init()
+				},
+			},
 		},
 		init: func(p Props) *cmdOp[T] {
 			if p.Bool("running") {
@@ -506,7 +529,7 @@ func registerTimer(r *Registry) {
 	}
 	r.Register(&Kind{
 		Name: "timer", Label: "Timer", Category: "Status", Icon: "⏲", Palette: true, Word: "timer",
-		Description: "A countdown (bubbles/timer). An event binding can run when it runs out. Start and stop it from your code.",
+		Description: "A countdown (bubbles/timer). An event binding can run when it runs out; a binding can start, stop or restart it.",
 		Props: group([]PropSpec{
 			{Name: "timeout", Label: "Time", Type: TypeInt, Group: "Content", Default: 60.0, Min: intp(1), Max: intp(86400), Help: "Seconds to count down."},
 			intervalProp,
@@ -538,6 +561,12 @@ func registerStopwatch(r *Registry) {
 		},
 		update: func(t *T, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
 		clock:  true,
+		verbList: []verbOf[T]{
+			callVerb("start", "Start", "Runs from where it stopped.", "Start", func(t *T) tea.Cmd { return t.Start() }),
+			callVerb("stop", "Stop", "Pauses it.", "Stop", func(t *T) tea.Cmd { return t.Stop() }),
+			callVerb("toggle", "Start or stop", "Stops it if it runs, starts it if not.", "Toggle", func(t *T) tea.Cmd { return t.Toggle() }),
+			callVerb("reset", "Reset", "Back to zero; it keeps running or stopped.", "Reset", func(t *T) tea.Cmd { return t.Reset() }),
+		},
 		ticks: &tickSpec{
 			interval: func(p Props) int { return p.Int("interval") },
 			msg:      func(l live) tea.Msg { return stopwatch.TickMsg{ID: valueOf[T](l).ID()} },
@@ -547,7 +576,7 @@ func registerStopwatch(r *Registry) {
 	}
 	r.Register(&Kind{
 		Name: "stopwatch", Label: "Stopwatch", Category: "Status", Icon: "⏱", Palette: true, Word: "stopwatch",
-		Description: "The time since it started (bubbles/stopwatch). Start, stop and reset it from your code.",
+		Description: "The time since it started (bubbles/stopwatch). A binding can start, stop or reset it.",
 		Props: group([]PropSpec{
 			intervalProp,
 			{Name: "running", Label: "Running", Type: TypeBool, Group: "Content", Default: true, Help: "It starts when the program starts."},

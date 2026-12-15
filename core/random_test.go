@@ -361,6 +361,15 @@ func (g *randomDoc) bindings(d *doc.Document) {
 			b.Target = d.Screens[r.IntN(len(d.Screens))].ID
 		case doc.ActionOverlay:
 			b.Target = s.Overlays[r.IntN(len(s.Overlays))].ID
+		case doc.ActionWidget:
+			var ws []eventWidget
+			for _, w := range eventWidgets(analyze(g.reg, d), s) {
+				if len(w.kind.Widget.Verbs) > 0 {
+					ws = append(ws, w)
+				}
+			}
+			w := ws[r.IntN(len(ws))]
+			b.Target, b.Verb = w.path, w.kind.Widget.Verbs[r.IntN(len(w.kind.Widget.Verbs))].Name
 		}
 		return b
 	}
@@ -376,6 +385,12 @@ func (g *randomDoc) bindings(d *doc.Document) {
 		actions := append([]string(nil), appActions...)
 		if len(s.Overlays) > 0 {
 			actions = append(actions, doc.ActionOverlay, doc.ActionOverlay)
+		}
+		for _, w := range eventWidgets(a, s) {
+			if len(w.kind.Widget.Verbs) > 0 {
+				actions = append(actions, doc.ActionWidget, doc.ActionWidget, doc.ActionWidget)
+				break
+			}
 		}
 		for len(free) > 0 && r.IntN(3) > 0 {
 			s.Keys = append(s.Keys, newBinding(take(&free), actions, s))
@@ -404,14 +419,14 @@ func (g *randomDoc) bindings(d *doc.Document) {
 	}
 }
 
-// eventWidget is a widget of a screen whose kind has events.
+// eventWidget is a widget of a screen whose kind has events or verbs.
 type eventWidget struct {
 	path string
 	kind *Kind
 }
 
-// eventWidgets lists the widgets of a screen whose kind has events,
-// through the components placed on it.
+// eventWidgets lists the widgets of a screen whose kind has events or
+// verbs, through the components placed on it.
 func eventWidgets(a *analysis, s *doc.Screen) []eventWidget {
 	var out []eventWidget
 	var walk func(n *doc.Node, insts []string)
@@ -422,7 +437,7 @@ func eventWidgets(a *analysis, s *doc.Screen) []eventWidget {
 			}
 			return
 		}
-		if k := a.reg.Kind(n.Kind); k.Widget != nil && len(k.Widget.Events) > 0 {
+		if k := a.reg.Kind(n.Kind); k.Widget != nil && len(k.Widget.Events)+len(k.Widget.Verbs) > 0 {
 			out = append(out, eventWidget{path: doc.FocusPath(insts, n.ID), kind: k})
 		}
 		for _, ch := range n.Children {

@@ -86,6 +86,50 @@
           "help": "close",
           "action": "overlay",
           "target": "n_upbox"
+        },
+        {
+          "id": "k_wtoggle",
+          "name": "Pause clock",
+          "keys": [
+            "ctrl+t"
+          ],
+          "help": "pause",
+          "action": "widget",
+          "target": "n_watch",
+          "verb": "toggle"
+        },
+        {
+          "id": "k_wreset",
+          "name": "Reset clock",
+          "keys": [
+            "ctrl+r"
+          ],
+          "help": "reset",
+          "action": "widget",
+          "target": "n_watch",
+          "verb": "reset"
+        },
+        {
+          "id": "k_crestart",
+          "name": "Restart countdown",
+          "keys": [
+            "ctrl+g"
+          ],
+          "help": "again",
+          "action": "widget",
+          "target": "n_count",
+          "verb": "restart"
+        },
+        {
+          "id": "k_ctoggle",
+          "name": "Hold countdown",
+          "keys": [
+            "ctrl+p"
+          ],
+          "help": "hold",
+          "action": "widget",
+          "target": "n_count",
+          "verb": "toggle"
         }
       ],
       "focus": [
@@ -403,6 +447,28 @@
             "name": "timeout"
           },
           "action": "focusPrev"
+        },
+        {
+          "id": "k_astop",
+          "name": "Stay here",
+          "keys": [
+            "ctrl+x"
+          ],
+          "help": "stay",
+          "action": "widget",
+          "target": "n_auto",
+          "verb": "stop"
+        },
+        {
+          "id": "k_astart",
+          "name": "Go on",
+          "keys": [
+            "ctrl+y"
+          ],
+          "help": "go on",
+          "action": "widget",
+          "target": "n_auto",
+          "verb": "start"
         }
       ],
       "root": {
@@ -523,6 +589,39 @@
             "name": "chosen"
           },
           "action": "focusNext"
+        },
+        {
+          "id": "k_dstart",
+          "name": "Start reading",
+          "keys": [
+            "ctrl+s"
+          ],
+          "help": "read",
+          "action": "widget",
+          "target": "n_dwatch",
+          "verb": "start"
+        },
+        {
+          "id": "k_dstop",
+          "name": "Stop reading",
+          "keys": [
+            "ctrl+x"
+          ],
+          "help": "stop",
+          "action": "widget",
+          "target": "n_dwatch",
+          "verb": "stop"
+        },
+        {
+          "id": "k_dremind",
+          "name": "Remind again",
+          "event": {
+            "path": "n_dremind",
+            "name": "timeout"
+          },
+          "action": "widget",
+          "target": "n_dremind",
+          "verb": "restart"
         }
       ],
       "root": {
@@ -564,6 +663,47 @@
             "props": {
               "component": "c_more"
             }
+          },
+          {
+            "id": "n_dclocks",
+            "kind": "container",
+            "props": {
+              "direction": "row",
+              "gap": 2
+            },
+            "children": [
+              {
+                "id": "n_dwatchl",
+                "kind": "text",
+                "props": {
+                  "text": "Reading"
+                }
+              },
+              {
+                "id": "n_dwatch",
+                "kind": "stopwatch",
+                "name": "Reading time",
+                "props": {
+                  "running": false
+                }
+              },
+              {
+                "id": "n_dremindl",
+                "kind": "text",
+                "props": {
+                  "text": "Stretch in"
+                }
+              },
+              {
+                "id": "n_dremind",
+                "kind": "timer",
+                "name": "Reminder",
+                "props": {
+                  "timeout": 4,
+                  "interval": 250
+                }
+              }
+            ]
           },
           {
             "id": "n_dhelp",

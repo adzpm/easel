@@ -93,6 +93,11 @@ function rewriteFocus(screen: Screen | undefined, fn: (parts: string[]) => strin
   }
   if (screen.keys) {
     screen.keys = screen.keys.filter((b) => {
+      if (b.action === 'widget' && b.target) {
+        const next = fn(b.target.split('/'));
+        if (!next) return false;
+        b.target = next.join('/');
+      }
       if (!b.event) return true;
       const next = fn(b.event.path.split('/'));
       if (next) b.event.path = next.join('/');
@@ -138,6 +143,26 @@ export function pruneEvents(doc: EaselDocument, hasEvent: (kind: string, event: 
       if (!b.event) return true;
       const w = widgetAt(doc, s, b.event.path);
       const ok = !!w && hasEvent(w.kind, b.event.name);
+      if (!ok) n++;
+      return ok;
+    });
+    if (!s.keys.length) delete s.keys;
+  }
+  return n;
+}
+
+/**
+ * Drops the bindings that tell a widget something when the widget is gone,
+ * or no longer takes that verb (hasVerb tells), and returns how many.
+ */
+export function pruneWidgetActions(doc: EaselDocument, hasVerb: (kind: string, verb: string) => boolean): number {
+  let n = 0;
+  for (const s of doc.screens) {
+    if (!s.keys?.some((b) => b.action === 'widget')) continue;
+    s.keys = s.keys.filter((b) => {
+      if (b.action !== 'widget') return true;
+      const w = widgetAt(doc, s, b.target ?? '');
+      const ok = !!w && hasVerb(w.kind, b.verb ?? '');
       if (!ok) n++;
       return ok;
     });

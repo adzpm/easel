@@ -659,6 +659,11 @@ func (s *screenState) run(b *doc.Binding) tea.Cmd {
 		return msgCmd(backMsg{})
 	case doc.ActionQuit:
 		return tea.Quit
+	case doc.ActionWidget:
+		n, insts := resolveWidget(s.a.reg, s.a.doc, s.screen, b.Target)
+		k := s.a.reg.Kind(n.Kind)
+		cmd := k.Widget.verb(b.Verb).run(s.model.widgetOn(insts, n), props{node: n, kind: k}, b)
+		return route(k, s.screen.ID, b.Target, cmd)
 	}
 	return nil
 }

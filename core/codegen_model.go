@@ -1498,6 +1498,20 @@ func (e *Emitter) actionReturn(s *doc.Screen, b *doc.Binding, handler, args, pri
 		return ret("goBack")
 	case doc.ActionQuit:
 		return ret("tea.Quit")
+	case doc.ActionWidget:
+		n, insts := resolveWidget(e.gen.reg, e.gen.doc, s, b.Target)
+		k := e.gen.reg.Kind(n.Kind)
+		expr := stopExprOf(e.model, e.gen, insts, n)
+		stmts, cmd := k.Widget.verb(b.Verb).code(props{node: n, kind: k}, b)
+		var out []string
+		for _, st := range stmts {
+			out = append(out, fill(st, expr, ""))
+		}
+		cmd = fill(cmd, expr, "")
+		if e.gen.hasReplies(n) {
+			cmd = e.gen.useReplies() + "(" + strconv.Quote(e.base+"."+strings.TrimPrefix(expr, "m.")) + ", " + cmd + ")"
+		}
+		return strings.Join(append(out, ret(cmd)), "\n")
 	case doc.ActionNone:
 		if prior == "" {
 			return "return m." + handler + "(" + args + ")"

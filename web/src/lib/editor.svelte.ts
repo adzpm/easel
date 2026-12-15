@@ -5,7 +5,7 @@ import { untrack } from 'svelte';
 import { Core, CoreError } from './core';
 import * as D from './doc';
 import { download, MOD as MOD_KEY } from './files';
-import type { Action, Binding, Component, EaselDocument, EaselNode, Frame, Kind, PlayEvent, PropValue, RenderResult, Target } from './types';
+import type { Action, Binding, Component, EaselDocument, EaselNode, Frame, Kind, PlayEvent, PropValue, RenderResult, Target, VerbSpec } from './types';
 
 export const STORAGE_KEY = 'easel.document.v1';
 /** Where a stored project that could not be opened is kept, untouched. */
@@ -461,6 +461,7 @@ export class Editor {
     // and focus paths that lead nowhere go.
     const droppedKeys = D.dropDanglingBindings(this.doc);
     const droppedEvents = D.pruneEvents(this.doc, (k, ev) => !!this.kind(k)?.widget?.events?.some((e) => e.name === ev));
+    const droppedTells = D.pruneWidgetActions(this.doc, (k, verb) => !!this.kind(k)?.widget?.verbs?.some((v) => v.name === verb));
     D.pruneFocus(this.doc, (k) => !!this.kind(k)?.widget?.focusable);
     // Nothing the core rejects enters the history or the browser storage:
     // a document that does not validate could not be opened again.
@@ -483,7 +484,8 @@ export class Editor {
     this.afterChange();
     const removed = [
       droppedKeys ? `${droppedKeys} key binding${droppedKeys > 1 ? 's' : ''} that showed what was deleted` : '',
-      droppedEvents ? `${droppedEvents} event binding${droppedEvents > 1 ? 's' : ''} whose widget or event is gone` : '',
+      droppedEvents ? `${droppedEvents} event binding${droppedEvents > 1 ? 's' : ''} whose widget is gone` : '',
+      droppedTells ? `${droppedTells} binding${droppedTells > 1 ? 's' : ''} that told a deleted widget what to do` : '',
     ].filter(Boolean);
     if (removed.length) this.say(`Removed ${removed.join(' and ')}`);
     return true;
@@ -1021,12 +1023,20 @@ export class Editor {
         const b = this.bindingsOf(doc, scope)?.find((x) => x.id === id);
         if (!b) return;
         Object.assign(b, patch);
-        if (patch.action && patch.action !== 'screen' && patch.action !== 'overlay') delete b.target;
+        if (patch.action && patch.action !== 'screen' && patch.action !== 'overlay' && patch.action !== 'widget') delete b.target;
+        if (patch.action && patch.action !== 'widget') delete b.verb;
         if (b.help === '') delete b.help;
       },
       coalesce ? `type:binding:${id}:${Object.keys(patch).join()}` : undefined,
       'That key binding',
     );
+  }
+
+  /** The widgets of a screen a binding can tell something, with each verb. */
+  verbSources(scope: string): { path: string; label: string; verb: VerbSpec }[] {
+    const r = this.result;
+    if (scope === 'app' || !('ok' in r) || this.target.type !== 'screen' || this.target.id !== scope) return [];
+    return (r.ok.events ?? []).flatMap((src) => (this.kind(src.kind)?.widget?.verbs ?? []).map((verb) => ({ path: src.path, label: src.label, verb })));
   }
 
   /**
@@ -1055,6 +1065,11 @@ export class Editor {
 
   /** Sets the action of a binding, with a target it can take. */
   setBindingAction(scope: string, id: string, action: Action) {
+    if (action === 'widget') {
+      const w = this.verbSources(scope)[0];
+      if (!w) return this.say('No widget on the screen takes an action (a timer, a stopwatch)', 'error');
+      return this.updateBinding(scope, id, { action, target: w.path, verb: w.verb.name }, false);
+    }
     let target: string | undefined;
     if (action === 'screen') target = this.doc.screens.find((s) => s.id !== scope)?.id ?? this.doc.screens[0].id;
     if (action === 'overlay') target = this.doc.screens.find((s) => s.id === scope)?.overlays?.[0]?.id;

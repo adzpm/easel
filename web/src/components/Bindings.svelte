@@ -22,8 +22,18 @@
       { value: 'focusPrev', label: 'Focus previous' },
     ];
     if (screen) out.push({ value: 'overlay', label: 'Toggle overlay' });
+    if (screen && (verbSources.length || bindings.some((b) => b.action === 'widget'))) out.push({ value: 'widget', label: 'Tell a widget' });
     return out;
   });
+
+  // The widgets of the screen a binding can tell something (start a
+  // timer), with what each takes.
+  const verbSources = $derived(editor.verbSources(scope));
+
+  /** What a 'widget' binding tells, as the editor names it. */
+  function verbOf(b: Binding) {
+    return verbSources.find((x) => x.path === b.target && x.verb.name === b.verb);
+  }
 
   let recording = $state<string | null>(null);
 
@@ -70,6 +80,10 @@
       case 'overlay': {
         const o = screen?.overlays?.find((x) => x.id === b.target);
         return '⇅ ' + (o ? nodeLabel(editor.doc, o, editor.kind(o.kind)) : '?');
+      }
+      case 'widget': {
+        const v = verbOf(b);
+        return v ? `${v.label}: ${v.verb.label.toLowerCase()}` : '?';
       }
       default:
         return actions.find((a) => a.value === b.action)?.label ?? b.action;
@@ -198,6 +212,19 @@
               <select aria-label="Overlay {name(b)} shows" value={b.target} onchange={(e) => editor.updateBinding(scope, b.id, { target: e.currentTarget.value }, false)}>
                 {#each screen.overlays ?? [] as o (o.id)}
                   <option value={o.id}>{nodeLabel(editor.doc, o, editor.kind(o.kind))}</option>
+                {/each}
+              </select>
+            {:else if b.action === 'widget' && screen}
+              <select
+                aria-label="What {name(b)} tells"
+                value={b.target + ' ' + b.verb}
+                onchange={(e) => {
+                  const [target, verb] = e.currentTarget.value.split(' ');
+                  editor.updateBinding(scope, b.id, { target, verb }, false);
+                }}
+              >
+                {#each verbSources as v (v.path + ' ' + v.verb.name)}
+                  <option value={v.path + ' ' + v.verb.name} title={v.verb.help}>{v.label}: {v.verb.label.toLowerCase()}</option>
                 {/each}
               </select>
             {/if}

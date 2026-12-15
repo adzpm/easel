@@ -263,8 +263,9 @@ func (s *screenState) start(files sampleFS) {
 	}
 }
 
-// eventSources lists the widgets of a screen whose kind has events,
-// through the components placed on it, in document order.
+// eventSources lists the widgets of a screen whose kind has events or
+// verbs, through the components placed on it, in document order: what an
+// event binding runs on, or an action binding tells something.
 func (a *analysis) eventSources(s *doc.Screen) []EventSource {
 	var out []EventSource
 	var walk func(n *doc.Node, insts []*doc.Node)
@@ -275,7 +276,7 @@ func (a *analysis) eventSources(s *doc.Screen) []EventSource {
 			}
 			return
 		}
-		if k := a.reg.Kind(n.Kind); k.Widget != nil && len(k.Widget.Events) > 0 {
+		if k := a.reg.Kind(n.Kind); k.Widget != nil && len(k.Widget.Events)+len(k.Widget.Verbs) > 0 {
 			ids := make([]string, len(insts))
 			for i, in := range insts {
 				ids[i] = in.ID

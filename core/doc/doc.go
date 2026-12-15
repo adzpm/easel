@@ -71,9 +71,12 @@ type Binding struct {
 	// A binding without one is left out of the help.
 	Help   string `json:"help,omitempty"`
 	Action string `json:"action"`
-	// Target is the screen ID of ActionScreen and the overlay root ID of
-	// ActionOverlay.
+	// Target is the screen ID of ActionScreen, the overlay root ID of
+	// ActionOverlay and the widget path of ActionWidget (as Event.Path).
 	Target string `json:"target,omitempty"`
+	// Verb is what ActionWidget tells the widget to do, one its kind
+	// declares ("toggle", "restart").
+	Verb string `json:"verb,omitempty"`
 }
 
 // Event names an event of a widget: the path of the widget (as FocusPath
@@ -93,10 +96,11 @@ const (
 	ActionFocusNext = "focusNext" // give the keyboard to the next widget
 	ActionFocusPrev = "focusPrev" // give the keyboard to the previous widget
 	ActionOverlay   = "overlay"   // show or hide the Target overlay
+	ActionWidget    = "widget"    // tell the Target widget to do Verb (start a timer)
 )
 
 // Actions lists every binding action.
-var Actions = []string{ActionNone, ActionScreen, ActionBack, ActionQuit, ActionFocusNext, ActionFocusPrev, ActionOverlay}
+var Actions = []string{ActionNone, ActionScreen, ActionBack, ActionQuit, ActionFocusNext, ActionFocusPrev, ActionOverlay, ActionWidget}
 
 // FocusPath is the focus path of a widget: the IDs of the instances that
 // lead to it, then its own, joined by "/". A widget placed directly on the
@@ -332,10 +336,20 @@ func (d *Document) checkBindings(use func(id, what string) error) error {
 		} else if len(b.Keys) == 0 {
 			return fmt.Errorf("%s has no keys", what)
 		}
+		if b.Verb != "" && b.Action != ActionWidget {
+			return fmt.Errorf("%s has a verb its action does not take", what)
+		}
 		switch b.Action {
 		case ActionNone, ActionBack, ActionQuit, ActionFocusNext, ActionFocusPrev:
 			if b.Target != "" {
 				return fmt.Errorf("%s has a target its action does not take", what)
+			}
+		case ActionWidget:
+			if s == nil {
+				return fmt.Errorf("%s works on every screen, but widgets belong to a screen", what)
+			}
+			if b.Target == "" || b.Verb == "" {
+				return fmt.Errorf("%s names no widget or nothing for it to do", what)
 			}
 		case ActionScreen:
 			if !screens[b.Target] {

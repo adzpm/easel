@@ -19,7 +19,7 @@ export interface EaselNode {
   children?: EaselNode[];
 }
 
-export type Action = 'none' | 'screen' | 'back' | 'quit' | 'focusNext' | 'focusPrev' | 'overlay';
+export type Action = 'none' | 'screen' | 'back' | 'quit' | 'focusNext' | 'focusPrev' | 'overlay' | 'widget';
 
 /** The event of a widget an event binding runs on (core/doc.Event). */
 export interface EventRef {
@@ -37,7 +37,10 @@ export interface Binding {
   event?: EventRef;
   help?: string;
   action: Action;
+  /** The screen of 'screen', the overlay root of 'overlay', the widget path of 'widget'. */
   target?: string;
+  /** What a 'widget' binding tells its widget to do (one of its kind's verbs). */
+  verb?: string;
 }
 
 export interface Screen {
@@ -88,6 +91,13 @@ export interface PropSpec {
 }
 
 /** An event of a widget kind (core.EventSpec). */
+/** What a binding can tell a widget of a kind to do (core.VerbSpec). */
+export interface VerbSpec {
+  name: string;
+  label: string;
+  help?: string;
+}
+
 export interface EventSpec {
   name: string;
   label: string;
@@ -116,7 +126,7 @@ export interface Kind {
   /** The prop whose value names an unnamed node. */
   nameProp?: string;
   /** Set on stateful kinds (Bubbles widgets). */
-  widget?: { focusable?: boolean; text?: boolean; keys?: string[]; events?: EventSpec[] };
+  widget?: { focusable?: boolean; text?: boolean; keys?: string[]; events?: EventSpec[]; verbs?: VerbSpec[] };
 }
 
 export interface Rect {

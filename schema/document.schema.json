@@ -24,7 +24,8 @@
             "quit",
             "focusNext",
             "focusPrev",
-            "overlay"
+            "overlay",
+            "widget"
           ]
         },
         "event": {
@@ -66,6 +67,12 @@
           "type": "string"
         },
         "target": {
+          "description": "The screen of the screen action, the overlay root of the overlay action, the widget path of the widget action.",
+          "type": "string"
+        },
+        "verb": {
+          "description": "What the widget action tells its widget to do, one of the widget kind's verbs.",
+          "minLength": 1,
           "type": "string"
         }
       },

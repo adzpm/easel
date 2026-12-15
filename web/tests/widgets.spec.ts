@@ -290,7 +290,7 @@ test('an event binding follows its widget: change its event, delete the widget, 
   await expect(b.getByLabel(/^Help text of/)).toHaveCount(0);
   await layer(page, 'Timer').click();
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('Removed 1 event binding whose widget or event is gone');
+  await expect(page.getByRole('status')).toContainText('Removed 1 event binding whose widget is gone');
   await selectNothing(page);
   await expect(screenKeys(page).locator('.binding')).toHaveCount(0);
   await page.keyboard.press('ControlOrMeta+Z');

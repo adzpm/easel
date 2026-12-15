@@ -7,6 +7,8 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/adzpm/easel/core/doc"
 )
 
 // Widget makes a kind stateful. Each node of the kind is a Bubbles model:
@@ -33,8 +35,57 @@ type Widget struct {
 	// Events are what the widget can tell the screen: an event binding runs
 	// an action on one of them.
 	Events []EventSpec `json:"events,omitempty"`
+	// Verbs are what a binding can tell the widget to do (start a timer).
+	Verbs []VerbSpec `json:"verbs,omitempty"`
 
 	impl widgetImpl
+}
+
+// verb returns the verb of the kind with the given name, or nil.
+func (w *Widget) verb(name string) *verbImpl {
+	for _, v := range w.impl.verbs() {
+		if v.spec.Name == name {
+			return v
+		}
+	}
+	return nil
+}
+
+// VerbSpec describes a verb of a widget kind for the editor: an action
+// binding (doc.ActionWidget) tells the widget to do it.
+type VerbSpec struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+	Help  string `json:"help,omitempty"`
+}
+
+// verbImpl is how a verb runs, in the generated code and in the runtime.
+// Both are given the binding, so that a verb that takes a value (an
+// animation's target) can read it from there.
+type verbImpl struct {
+	spec VerbSpec
+	// code returns the statements that do it and the command they return,
+	// with fieldTok for the widget.
+	code func(p Props, b *doc.Binding) (stmts []string, cmd string)
+	// run does the same at run time.
+	run func(w live, p Props, b *doc.Binding) tea.Cmd
+}
+
+// verbOf is a verb of a Bubbles model of type T.
+type verbOf[T any] struct {
+	spec VerbSpec
+	code func(p Props, b *doc.Binding) (stmts []string, cmd string)
+	run  func(t *T, p Props, b *doc.Binding) tea.Cmd
+}
+
+// callVerb is a verb that calls a method of the model returning a
+// command: Start, Stop, Toggle, Reset.
+func callVerb[T any](name, label, help, method string, fn func(t *T) tea.Cmd) verbOf[T] {
+	return verbOf[T]{
+		spec: VerbSpec{Name: name, Label: label, Help: help},
+		code: func(Props, *doc.Binding) ([]string, string) { return nil, fieldTok + "." + method + "()" },
+		run:  func(t *T, _ Props, _ *doc.Binding) tea.Cmd { return fn(t) },
+	}
 }
 
 // event returns the event of the kind with the given name, or nil.
@@ -127,8 +178,10 @@ type widgetImpl interface {
 	// and must reach it alone (a list's filter matches carry no ID): their
 	// Go types, and the check at run time.
 	replies() ([]string, func(tea.Msg) bool)
-	// events are the widget's events.
+	// events are the widget's events, and verbs what a binding can tell it
+	// to do.
 	events() []*eventImpl
+	verbs() []*verbImpl
 	// decls are the package-level declarations its code needs.
 	decls(p Props) []decl
 	// readsClock reports whether its view reads the clock.
@@ -301,9 +354,11 @@ type widgetOf[T any] struct {
 	// own key handling (see widgetImpl.replies).
 	replyTypes []string
 	isReply    func(tea.Msg) bool
-	// evs are the widget's events, and declsOf its declarations.
-	evs     []*eventImpl
-	declsOf func(p Props) []decl
+	// evs are the widget's events, verbList its verbs and declsOf its
+	// declarations.
+	evs      []*eventImpl
+	verbList []verbOf[T]
+	declsOf  func(p Props) []decl
 
 	claim *keyClaim
 }
@@ -457,6 +512,14 @@ func (w *widgetOf[T]) textWhen() *textCond {
 func (w *widgetOf[T]) replies() ([]string, func(tea.Msg) bool) { return w.replyTypes, w.isReply }
 
 func (w *widgetOf[T]) events() []*eventImpl { return w.evs }
+
+func (w *widgetOf[T]) verbs() []*verbImpl {
+	out := make([]*verbImpl, len(w.verbList))
+	for i, v := range w.verbList {
+		out[i] = &verbImpl{spec: v.spec, code: v.code, run: func(l live, p Props, b *doc.Binding) tea.Cmd { return v.run(valueOf[T](l), p, b) }}
+	}
+	return out
+}
 
 func (w *widgetOf[T]) readsClock() bool { return w.clock }
 

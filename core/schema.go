@@ -98,7 +98,8 @@ func DocumentSchema(reg *Registry) ([]byte, error) {
 					},
 					"help":   map[string]any{"type": "string"},
 					"action": map[string]any{"enum": doc.Actions},
-					"target": map[string]any{"type": "string"},
+					"target": map[string]any{"type": "string", "description": "The screen of the screen action, the overlay root of the overlay action, the widget path of the widget action."},
+					"verb":   map[string]any{"type": "string", "minLength": 1, "description": "What the widget action tells its widget to do, one of the widget kind's verbs."},
 				},
 			},
 			"node": map[string]any{
