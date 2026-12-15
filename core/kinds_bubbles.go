@@ -487,7 +487,6 @@ func registerSpinner(r *Registry) {
 	})
 }
 
-
 // ----- progress -----
 
 // progressFrame is how long a progress bar waits for its next frame while

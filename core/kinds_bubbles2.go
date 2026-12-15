@@ -556,7 +556,7 @@ func registerTimer(r *Registry) {
 		},
 		update: func(t *T, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
 		wait:   func(t *T) time.Duration { return t.Interval },
-		view: plainView[T](func(t *T) string { return t.View() }),
+		view:   plainView[T](func(t *T) string { return t.View() }),
 		evs: []*eventImpl{{
 			spec:    EventSpec{Name: "timeout", Label: "Time is up", Help: "The timer ran out."},
 			trigger: onMsg, msgType: "timer.TimeoutMsg",
