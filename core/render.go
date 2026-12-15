@@ -34,6 +34,10 @@ type RenderRequest struct {
 	// that holds it.
 	Select string `json:"select,omitempty"`
 
+	// Replay puts blocks with motion where the editor replays their spring,
+	// by node ID, in cells, over their designed value.
+	Replay map[string]int `json:"replay,omitempty"`
+
 	// Renderer renders external content natively (see Renderer).
 	Renderer Renderer `json:"-"`
 }
@@ -121,11 +125,14 @@ type RenderResult struct {
 	GoNames map[string]string `json:"goNames,omitempty"`
 }
 
-// EventSource is a widget of a screen whose kind has events.
+// EventSource is a widget of a screen whose kind has events or verbs, or a
+// block with motion (Motion set: it has the "came to rest" event, and the
+// animate action moves it).
 type EventSource struct {
-	Path  string `json:"path"`
-	Label string `json:"label"`
-	Kind  string `json:"kind"`
+	Path   string `json:"path"`
+	Label  string `json:"label"`
+	Kind   string `json:"kind"`
+	Motion bool   `json:"motion,omitempty"`
 }
 
 // FocusEntry is one place of a screen's focus order.
@@ -240,6 +247,7 @@ func RenderValid(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResu
 	a.external = req.External
 	c := a.context(req.External)
 	c.designed = true
+	c.replay = req.Replay
 	var view string
 	var boxes []Box
 	var focus []FocusEntry
@@ -335,17 +343,25 @@ func (a *analysis) eventSources(s *doc.Screen) []EventSource {
 	var walk func(n *doc.Node, insts []*doc.Node)
 	walk = func(n *doc.Node, insts []*doc.Node) {
 		if n.Kind == "instance" {
+			if n.Motion != nil {
+				ids := make([]string, len(insts))
+				for i, in := range insts {
+					ids[i] = in.ID
+				}
+				out = append(out, EventSource{Path: doc.FocusPath(ids, n.ID), Label: a.label(n), Kind: n.Kind, Motion: true})
+			}
 			if c := a.doc.Component(instanceRef(n)); c != nil {
 				walk(c.Root, append(append([]*doc.Node(nil), insts...), n))
 			}
 			return
 		}
-		if k := a.reg.Kind(n.Kind); k.Widget != nil && len(k.Widget.Events)+len(k.Widget.Verbs) > 0 {
+		k := a.reg.Kind(n.Kind)
+		if k.Widget != nil && len(k.Widget.Events)+len(k.Widget.Verbs) > 0 || n.Motion != nil {
 			ids := make([]string, len(insts))
 			for i, in := range insts {
 				ids[i] = in.ID
 			}
-			out = append(out, EventSource{Path: doc.FocusPath(ids, n.ID), Label: a.focusLabel(focusStop{node: n, kind: k, insts: insts}), Kind: n.Kind})
+			out = append(out, EventSource{Path: doc.FocusPath(ids, n.ID), Label: a.focusLabel(focusStop{node: n, kind: k, insts: insts}), Kind: n.Kind, Motion: n.Motion != nil})
 		}
 		if a.reg.owns(n) {
 			return

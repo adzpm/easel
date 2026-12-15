@@ -4,7 +4,7 @@
 import type { Action, Binding, Component, EaselDocument, EaselNode, Kind, ListItem, PropValue, Screen, Target, Template } from './types';
 
 export const FORMAT = 'easel';
-export const VERSION = 4;
+export const VERSION = 5;
 
 // Note: never write `(x.list ??= []).push(v)` here. On Svelte state the
 // assigned array is wrapped in a proxy and the original is not watched.
@@ -44,6 +44,12 @@ export function allIds(doc: EaselDocument): Set<string> {
 /** Whether a block of the document has a background color. */
 export function hasBackgrounds(doc: EaselDocument): boolean {
   const has = (n: EaselNode): boolean => !!n.props?.background || (n.children ?? []).some(has);
+  return doc.screens.some((s) => has(s.root) || (s.overlays ?? []).some(has)) || (doc.components ?? []).some((c) => has(c.root));
+}
+
+/** Whether a document has a block of a kind, on a screen or in a component. */
+export function hasKind(doc: EaselDocument, kind: string): boolean {
+  const has = (n: EaselNode): boolean => n.kind === kind || (n.children ?? []).some(has);
   return doc.screens.some((s) => has(s.root) || (s.overlays ?? []).some(has)) || (doc.components ?? []).some((c) => has(c.root));
 }
 
@@ -93,7 +99,7 @@ function rewriteFocus(screen: Screen | undefined, fn: (parts: string[]) => strin
   }
   if (screen.keys) {
     screen.keys = screen.keys.filter((b) => {
-      if (b.action === 'widget' && b.target) {
+      if ((b.action === 'widget' || b.action === 'animate') && b.target) {
         const next = fn(b.target.split('/'));
         if (!next) return false;
         b.target = next.join('/');

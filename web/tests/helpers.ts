@@ -1,7 +1,12 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import { starterDocument } from '../src/lib/doc';
 
-/** Opens easel on a fresh project (or the given document). */
-export async function openEditor(page: Page, doc?: unknown) {
+/**
+ * Opens easel on a new project (the one New gives), or the given document.
+ * A first visit, with nothing stored, shows the six-module sample instead
+ * (see openFirstVisit).
+ */
+export async function openEditor(page: Page, doc: unknown = starterDocument()) {
   await page.addInitScript((state) => {
     if (sessionStorage.getItem('easel-test-init')) return;
     sessionStorage.setItem('easel-test-init', '1');
@@ -86,6 +91,17 @@ export async function drag(page: Page, from: { x: number; y: number }, to: { x: 
 export async function center(l: Locator): Promise<{ x: number; y: number }> {
   const b = (await l.boundingBox())!;
   return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+}
+
+/** Opens easel as a first visitor does: nothing stored in the browser. */
+export async function openFirstVisit(page: Page) {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('easel-test-init')) return;
+    sessionStorage.setItem('easel-test-init', '1');
+    localStorage.clear();
+  });
+  await page.goto('/');
+  await expect(page.getByTestId('stage')).toBeVisible();
 }
 
 /** Opens easel with raw text stored as the project. */

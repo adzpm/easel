@@ -4,6 +4,7 @@
 import { untrack } from 'svelte';
 import { AssetError, Core, CoreError, Glamour } from './core';
 import * as D from './doc';
+import launch from './launch.json';
 import { download, MOD as MOD_KEY } from './files';
 import type {
   Action,
@@ -14,9 +15,11 @@ import type {
   ExternalRequest,
   Frame,
   Kind,
+  Motion,
   PlayEvent,
   PropValue,
   RenderResult,
+  Size,
   Target,
   VerbSpec,
 } from './types';
@@ -92,10 +95,11 @@ export function recoveryFile(raw: string): string {
  * What changed for a document made with an earlier easel: the note about
  * backgrounds only when the document has one.
  */
-export function migrationNote(version: number, backgrounds: boolean): string {
+export function migrationNote(version: number, backgrounds: boolean, progress = false): string {
   const changes: string[] = [];
   if (version <= 1) changes.push('it now quits on q and ctrl+c through an app key binding');
   if (version <= 2 && backgrounds) changes.push('backgrounds now fill the gaps between blocks');
+  if (version <= 4 && progress) changes.push('progress bars now fill to their percent with their own spring as their screen shows');
   if (!changes.length) return 'It was made with an earlier easel and opens as it was.';
   return `It was made with an earlier easel: ${changes.join(', and ')}.`;
 }
@@ -108,7 +112,8 @@ export class Editor {
    * what reads it follows every edit without tracking each of its
    * thousands of values.
    */
-  doc = $state.raw<EaselDocument>(D.starterDocument());
+  /** The first design a visitor sees: the six-module sample (core/testdata/samples/launch.json). */
+  doc = $state.raw<EaselDocument>(D.clone(launch as unknown as EaselDocument));
   /** Counts the documents loaded into the core; the canvas follows it. */
   docVersion = $state(0);
   /** The JSON of the document the core holds. */
@@ -244,7 +249,7 @@ export class Editor {
     // The original is kept: save the project in the current version.
     if (migrated) {
       this.persist();
-      this.say(migrationNote(this.savedVersion, D.hasBackgrounds(this.doc)) + ' The original is kept in this browser.');
+      this.say(migrationNote(this.savedVersion, D.hasBackgrounds(this.doc), D.hasKind(this.doc, 'progress')) + ' The original is kept in this browser.');
     }
     if (typeof window !== 'undefined') {
       window.addEventListener('storage', (e) => {
@@ -311,10 +316,19 @@ export class Editor {
     try {
       const target = t.type === 'screen' ? { screen: t.id } : { component: t.id };
       const select = this.formSelect;
-      let r = this.core.renderLoaded(target, this.size.w, this.size.h, this.revealed, select, this.externalOf(this.drawnExternal));
+      const replay = this.replaying ? { [this.replaying.id]: this.replaying.cells[this.replaying.frame] } : undefined;
+      let r = this.core.renderLoaded(target, this.size.w, this.size.h, this.revealed, select, this.externalOf(this.drawnExternal), replay);
       if (r.missing?.length && r.missing.every((m) => this.external.has(m.key))) {
         // Rendered before (another width, an undone edit): draw it now.
-        r = this.core.renderLoaded(target, this.size.w, this.size.h, this.revealed, select, this.externalOf([...(r.external ?? []), ...r.missing.map((m) => m.key)]));
+        r = this.core.renderLoaded(
+          target,
+          this.size.w,
+          this.size.h,
+          this.revealed,
+          select,
+          this.externalOf([...(r.external ?? []), ...r.missing.map((m) => m.key)]),
+          replay,
+        );
       }
       this.drawnExternal = r.external ?? [];
       if (r.missing?.length) void this.renderExternal(r.missing, () => this.drawSoon());
@@ -452,11 +466,12 @@ export class Editor {
 
   /** The running design, while Play mode is on. */
   play = $state<{ session: number; frame: Frame } | null>(null);
-  private playTimer: ReturnType<typeof setInterval> | undefined;
-  private playStarted = 0;
-  private ticked: Record<string, number> = {};
+  /** The next step of Play's clock, while the program waits for time. */
+  private playWake: { raf?: number; timeout?: ReturnType<typeof setTimeout> } = {};
+  /** When Play's clock last moved (performance.now()). */
+  private playAt = 0;
 
-  /** Runs the screen on the canvas: keys go to it, spinners turn, screens switch. */
+  /** Runs the screen on the canvas: keys go to it, spinners turn, springs move, screens switch. */
   startPlay() {
     const t = this.target;
     if (t.type !== 'screen') return this.say('Play runs a screen: open one first', 'error');
@@ -464,16 +479,14 @@ export class Editor {
     try {
       const frame = this.core.playStart(this.doc, t.id, this.size.w, this.size.h, this.externalOf(this.drawnExternal));
       this.play = { session: frame.session, frame };
+      this.playAt = performance.now();
       if (this.stopsOn(frame)) return;
       this.fillPlay(frame);
+      this.wakeAt(frame.next);
     } catch (e) {
       return this.say('Cannot play: ' + (e as Error).message, 'error');
     }
-    this.playStarted = performance.now();
-    this.ticked = {};
-    this.playTimer = setInterval(() => this.tick(), 16);
   }
-
   /**
    * Stops Play, with a message, on a frame the program would not go past:
    * it quit or crashed, or the core met what it cannot follow faithfully.
@@ -499,22 +512,79 @@ export class Editor {
   }
 
   stopPlay() {
-    clearInterval(this.playTimer);
+    this.sleep();
     if (this.play) this.core.playStop(this.play.session);
     this.play = null;
   }
 
-  /** Sends events to the running design. */
+  /**
+   * Sends events to the running design. Time passes first: the core's
+   * clock catches up with the time since it last moved, so that a key comes
+   * between the frames it came between (see step).
+   */
   sendPlay(events: PlayEvent[], external?: Record<string, string>) {
     if (!this.play || (!events.length && !external)) return;
+    const time = events.length ? this.elapsed() : [];
+    this.applyPlay([...time, ...events], external);
+  }
+
+  private applyPlay(events: PlayEvent[], external?: Record<string, string>) {
+    if (!this.play) return;
     try {
       const frame = this.core.playSend(this.play.session, events, external);
       this.play = { session: frame.session, frame };
-      if (!this.stopsOn(frame)) this.fillPlay(frame);
+      if (!this.stopsOn(frame)) {
+        this.fillPlay(frame);
+        this.wakeAt(frame.next);
+      }
     } catch (e) {
       this.stopPlay();
       this.say('Play stopped: ' + (e as Error).message, 'error');
     }
+  }
+
+  /**
+   * The time since Play's clock last moved, as an event, and the clock
+   * moved to now. A tab the browser throttled or put to sleep owes a long
+   * time: past maxCatchUp ms the clock skips ahead instead, as if Play had
+   * been paused (the program would have run on, but catching up that much
+   * would freeze the editor).
+   */
+  private elapsed(): PlayEvent[] {
+    const maxCatchUp = 2000;
+    const now = performance.now();
+    const ms = Math.floor(now - this.playAt);
+    if (ms <= 0) return [];
+    this.playAt = now - (now - this.playAt - ms);
+    return [{ type: 'time', ms: ms > maxCatchUp ? 0 : ms }];
+  }
+
+  /**
+   * Plans the next step of Play's clock: when the program next waits for
+   * time (next ms from now; -1 for nothing). Frames come at the browser's
+   * own (60 a second, while something moves); nothing runs on an idle
+   * screen. One step at most is ever planned: a late browser catches up by
+   * time in one step, it never queues frames.
+   */
+  private wakeAt(next: number) {
+    this.sleep();
+    if (!this.play || next < 0) return;
+    const step = () => {
+      this.playWake = {};
+      if (!this.play) return;
+      this.applyPlay(this.elapsed());
+    };
+    if (next <= 16 && typeof requestAnimationFrame === 'function') {
+      this.playWake.raf = requestAnimationFrame(step);
+    } else {
+      this.playWake.timeout = setTimeout(step, Math.max(0, Math.ceil(next)));
+    }
+  }
+
+  private sleep() {
+    if (this.playWake.raf !== undefined) cancelAnimationFrame(this.playWake.raf);
+    if (this.playWake.timeout !== undefined) clearTimeout(this.playWake.timeout);
+    this.playWake = {};
   }
 
   /**
@@ -535,35 +605,137 @@ export class Editor {
     else void this.renderExternal(missing, give);
   }
 
-  /**
-   * Sends every tick that is due, so that widgets keep real time whatever
-   * their interval (a 10 ms timer, 60 fps animation frames) and however
-   * late the poll runs. Ticks are sent in time order across widgets. A tab
-   * the browser throttled or put to sleep would owe thousands at once: past
-   * maxCatchUp ms of backlog, the clock skips ahead instead, as if Play had
-   * been paused (the program would have run on, but a burst of that size
-   * would freeze the editor).
-   */
-  private tick() {
-    if (!this.play) return;
-    const maxCatchUp = 2000;
-    const now = performance.now() - this.playStarted;
-    const due: { at: number; event: PlayEvent }[] = [];
-    for (const sp of this.play.frame.tickers ?? []) {
-      const key = sp.screen + ' ' + sp.path;
-      const interval = Math.max(1, sp.interval);
-      const last = Math.floor(now / interval);
-      let from = (this.ticked[key] ?? 0) + 1;
-      if ((last - from) * interval > maxCatchUp) from = last - Math.floor(maxCatchUp / interval);
-      for (let n = from; n <= last; n++) due.push({ at: n * interval, event: { type: 'tick', screen: sp.screen, path: sp.path } });
-      this.ticked[key] = Math.max(this.ticked[key] ?? 0, last);
-    }
-    due.sort((a, b) => a.at - b.at);
-    this.sendPlay(due.map((d) => d.event));
-  }
-
   kind(name: string): Kind | undefined {
     return this.core.kind(name);
+  }
+
+  // ----- motion -----
+
+  /** The block whose spring the canvas replays, with the cells of each frame. */
+  replaying = $state<{ id: string; cells: number[]; frame: number } | null>(null);
+  private replayTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /**
+   * Gives a block a spring, or changes or takes it away (undefined). A
+   * spring that moves a width or a height needs a fixed one: the block
+   * gets its size as drawn.
+   */
+  setMotion(id: string, motion: Motion | undefined, typing?: string) {
+    this.stopReplay();
+    const r = this.result;
+    const box = 'ok' in r ? r.ok.boxes.find((b) => b.id === id) : undefined;
+    this.edit(
+      (doc) => {
+        const p = D.findNode(doc, id);
+        if (!p) return;
+        if (!motion) {
+          delete p.node.motion;
+          return;
+        }
+        const m: Motion = { ...motion };
+        if (m.prop === 'width' || m.prop === 'height') {
+          delete m.value;
+          const size = p.node.props?.[m.prop] as Size | undefined;
+          if (size?.mode !== 'fixed') {
+            if (!p.node.props) p.node.props = {};
+            p.node.props[m.prop] = { mode: 'fixed', value: Math.max(1, box ? (m.prop === 'width' ? box.w : box.h) : 10) };
+          }
+        } else if (!m.value) {
+          delete m.value;
+        }
+        if (m.from === undefined) delete m.from;
+        p.node.motion = m;
+      },
+      typing ? `type:motion:${id}:${typing}` : undefined,
+      'That motion',
+    );
+  }
+
+  /** Whether a block is in the content of a viewport (laid out once for its width: it cannot move). */
+  inViewportContent(id: string): boolean {
+    let p = D.findNode(this.doc, id);
+    while (p?.parent) {
+      if (p.parent.kind === 'viewport') return true;
+      p = D.findNode(this.doc, p.parent.id);
+    }
+    return false;
+  }
+
+  /** The spring a block starts with when motion is turned on. */
+  newMotion(): Motion {
+    const p = this.core.springs.presets[1] ?? this.core.springs.presets[0];
+    return { prop: 'x', frequency: p.frequency, damping: p.damping };
+  }
+
+  /**
+   * Where the replay of a block's spring starts: where it appears from,
+   * else the value the first binding that moves it sends it to; undefined
+   * when there is neither.
+   */
+  replayFrom(id: string): number | undefined {
+    const p = D.findNode(this.doc, id);
+    const m = p?.node.motion;
+    if (!m) return undefined;
+    if (m.from !== undefined) return m.from;
+    for (const s of this.doc.screens) {
+      for (const b of s.keys ?? []) {
+        const last = b.target?.split('/').pop();
+        if (b.action === 'animate' && last === id && b.value !== undefined) return b.value;
+      }
+    }
+    return undefined;
+  }
+
+  /** The designed value of a block's spring: its offset, or its fixed width or height. */
+  motionHome(n: EaselNode): number {
+    const m = n.motion;
+    if (!m) return 0;
+    if (m.prop === 'width' || m.prop === 'height') {
+      const size = n.props?.[m.prop] as Size | undefined;
+      return size?.mode === 'fixed' ? (size.value ?? 0) : 0;
+    }
+    return m.value ?? 0;
+  }
+
+  /**
+   * Plays a block's spring on the canvas, without Play: from where its
+   * replay starts to its designed value, at 60 frames a second.
+   */
+  replay(id: string) {
+    this.stopReplay();
+    const p = D.findNode(this.doc, id);
+    const from = this.replayFrom(id);
+    if (!p?.node.motion || from === undefined) return;
+    const m = p.node.motion;
+    let cells: number[];
+    try {
+      cells = this.core.springPath(from, this.motionHome(p.node), m.frequency, m.damping);
+    } catch (e) {
+      return this.say('Cannot replay: ' + (e as Error).message, 'error');
+    }
+    // The block starts where it appears from, then moves frame by frame.
+    this.replaying = { id, cells: [from, ...cells], frame: 0 };
+    const started = performance.now();
+    const next = () => {
+      if (!this.replaying || this.replaying.id !== id) return;
+      const frame = Math.min(this.replaying.cells.length - 1, Math.floor(((performance.now() - started) * 60) / 1000));
+      this.replaying = { ...this.replaying, frame };
+      this.draw();
+      if (frame >= this.replaying.cells.length - 1) {
+        this.replayTimer = setTimeout(() => this.stopReplay(), 250);
+        return;
+      }
+      this.replayTimer = setTimeout(next, 1000 / 60);
+    };
+    this.draw();
+    this.replayTimer = setTimeout(next, 1000 / 60);
+  }
+
+  stopReplay() {
+    clearTimeout(this.replayTimer);
+    if (!this.replaying) return;
+    this.replaying = null;
+    this.drawSoon();
   }
 
   // ----- history -----
@@ -1249,6 +1421,7 @@ export class Editor {
       for (const ev of this.kind(src.kind)?.widget?.events ?? []) {
         if (!free && !taken.includes(src.path + ' ' + ev.name)) free = { path: src.path, name: ev.name, label: ev.label };
       }
+      if (!free && src.motion && !taken.includes(src.path + ' rest')) free = { path: src.path, name: 'rest', label: 'Came to rest' };
     }
     if (!free) return this.say('Every event of the widgets on this screen has a binding', 'error');
     let id = '';
@@ -1277,8 +1450,10 @@ export class Editor {
         const b = this.bindingsOf(doc, scope)?.find((x) => x.id === id);
         if (!b) return;
         Object.assign(b, patch);
-        if (patch.action && patch.action !== 'screen' && patch.action !== 'overlay' && patch.action !== 'widget') delete b.target;
-        if (patch.action && patch.action !== 'widget') delete b.verb;
+        if (patch.action && patch.action !== 'screen' && patch.action !== 'overlay' && patch.action !== 'widget' && patch.action !== 'animate') delete b.target;
+        if (patch.action && patch.action !== 'widget' && patch.action !== 'animate') delete b.verb;
+        if (b.value === undefined || !this.takesValue(scope, b)) delete b.value;
+        if (b.event && !b.event.at) delete b.event.at;
         if (b.help === '') delete b.help;
       },
       coalesce ? `type:binding:${id}:${Object.keys(patch).join()}` : undefined,
@@ -1298,11 +1473,12 @@ export class Editor {
    * its event, as it was made ("Item chosen", or "Item chosen 2"), takes the
    * name of the new one; a name the user chose stays.
    */
-  setBindingEvent(scope: string, id: string, event: { path: string; name: string }) {
+  setBindingEvent(scope: string, id: string, event: { path: string; name: string; at?: 'home' | 'away' }) {
     const sc = this.doc.screens.find((s) => s.id === scope);
     const b = this.bindingsOf(this.doc, scope)?.find((x) => x.id === id);
     if (!sc || !b?.event) return;
     const labelOf = (ev: { path: string; name: string }) => {
+      if (ev.name === 'rest') return 'Came to rest';
       const w = D.widgetAt(this.doc, sc, ev.path);
       return (w && this.kind(w.kind)?.widget?.events?.find((e) => e.name === ev.name)?.label) ?? '';
     };
@@ -1317,12 +1493,48 @@ export class Editor {
     this.updateBinding(scope, id, patch, false);
   }
 
+  /** Whether a binding's action and verb take a value (animate to 24, set a bar to 80%). */
+  takesValue(scope: string, b: Binding): boolean {
+    if (b.action === 'animate') return b.verb === 'to' || b.verb === 'toggle';
+    if (b.action !== 'widget') return false;
+    const w = this.verbSources(scope).find((x) => x.path === b.target && x.verb.name === b.verb);
+    // On a screen the canvas does not show, the value stays as it is.
+    return w ? !!w.verb.value : b.value !== undefined;
+  }
+
+  /** The blocks with motion of a screen: what animate moves, what comes to rest. */
+  motionSources(scope: string): { path: string; label: string }[] {
+    const r = this.result;
+    if (scope === 'app' || !('ok' in r) || this.target.type !== 'screen' || this.target.id !== scope) return [];
+    return (r.ok.events ?? []).filter((src) => src.motion).map((src) => ({ path: src.path, label: src.label }));
+  }
+
+  /** Sets what a 'widget' binding tells its widget, with the value its verb takes. */
+  setBindingVerb(scope: string, id: string, target: string, verb: string) {
+    const w = this.verbSources(scope).find((x) => x.path === target && x.verb.name === verb);
+    const b = this.bindingsOf(this.doc, scope)?.find((x) => x.id === id);
+    const value = w?.verb.value ? (b?.value ?? w.verb.value.default) : undefined;
+    this.updateBinding(scope, id, { target, verb, value }, false);
+  }
+
+  /** Sets how an 'animate' binding moves its block, with a value when it takes one. */
+  setAnimateVerb(scope: string, id: string, verb: string) {
+    const b = this.bindingsOf(this.doc, scope)?.find((x) => x.id === id);
+    const value = verb === 'back' ? undefined : (b?.value ?? 0);
+    this.updateBinding(scope, id, { verb, value }, false);
+  }
+
   /** Sets the action of a binding, with a target it can take. */
   setBindingAction(scope: string, id: string, action: Action) {
     if (action === 'widget') {
       const w = this.verbSources(scope)[0];
       if (!w) return this.say('No widget on the screen takes an action (a timer, a stopwatch)', 'error');
-      return this.updateBinding(scope, id, { action, target: w.path, verb: w.verb.name }, false);
+      return this.updateBinding(scope, id, { action, target: w.path, verb: w.verb.name, value: w.verb.value?.default }, false);
+    }
+    if (action === 'animate') {
+      const m = this.motionSources(scope)[0];
+      if (!m) return this.say('No block on the screen has motion: give one motion in its properties', 'error');
+      return this.updateBinding(scope, id, { action, target: m.path, verb: 'toggle', value: 0 }, false);
     }
     let target: string | undefined;
     if (action === 'screen') target = this.doc.screens.find((s) => s.id !== scope)?.id ?? this.doc.screens[0].id;
@@ -1404,7 +1616,7 @@ export class Editor {
     if (!this.edit((d) => D.replaceDocument(d, doc), undefined, `Opening ${fileName}`)) return;
     this.recovery = null;
     this.show({ type: 'screen', id: doc.screens[0].id });
-    this.say(version && version < doc.version ? `Opened ${fileName}. ${migrationNote(version, D.hasBackgrounds(doc))} The file is unchanged.` : `Opened ${fileName}`);
+    this.say(version && version < doc.version ? `Opened ${fileName}. ${migrationNote(version, D.hasBackgrounds(doc), D.hasKind(doc, 'progress'))} The file is unchanged.` : `Opened ${fileName}`);
   }
 
   fileName(): string {

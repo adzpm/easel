@@ -23,8 +23,22 @@
     ];
     if (screen) out.push({ value: 'overlay', label: 'Toggle overlay' });
     if (screen && (verbSources.length || bindings.some((b) => b.action === 'widget'))) out.push({ value: 'widget', label: 'Tell a widget' });
+    if (screen && (motionSources.length || bindings.some((b) => b.action === 'animate'))) out.push({ value: 'animate', label: 'Animate' });
     return out;
   });
+
+  // The blocks of the screen with motion: what 'animate' moves.
+  const motionSources = $derived(editor.motionSources(scope));
+  const ANIMATE: { value: string; label: string; help: string }[] = [
+    { value: 'toggle', label: 'Toggle to', help: 'Moves it to the value, or back to its designed value when it is going there: pressed again in flight, it turns round.' },
+    { value: 'to', label: 'Move to', help: 'Moves it to the value, from where it is.' },
+    { value: 'back', label: 'Move back', help: 'Moves it back to its designed value.' },
+  ];
+  const REST_AT: { value: '' | 'home' | 'away'; label: string }[] = [
+    { value: '', label: 'anywhere' },
+    { value: 'home', label: 'at its designed value' },
+    { value: 'away', label: 'away from it' },
+  ];
 
   // The widgets of the screen a binding can tell something (start a
   // timer), with what each takes.
@@ -48,14 +62,17 @@
     editor.updateBinding(scope, b.id, { keys: [...keysOf(b), k] }, false);
   }
 
-  // The widgets of the screen that have events, with their events: what an
-  // event binding can run on.
+  // The widgets of the screen that have events, with their events, and the
+  // blocks with motion, which come to rest: what an event binding can run
+  // on.
+  const REST = { name: 'rest', label: 'Came to rest', help: 'Its spring came to rest: an exit animation can close an overlay or change screens next.' };
   const sources = $derived.by(() => {
     const r = editor.result;
     if (!screen || !('ok' in r)) return [];
-    return (r.ok.events ?? []).flatMap((src) =>
-      (editor.kind(src.kind)?.widget?.events ?? []).map((ev) => ({ path: src.path, label: src.label, event: ev })),
-    );
+    return (r.ok.events ?? []).flatMap((src) => [
+      ...(editor.kind(src.kind)?.widget?.events ?? []).map((ev) => ({ path: src.path, label: src.label, event: ev as { name: string; label: string; help?: string; keys?: string[] } })),
+      ...(src.motion ? [{ path: src.path, label: src.label, event: REST as { name: string; label: string; help?: string; keys?: string[] } }] : []),
+    ]);
   });
 
   /** The event a binding runs on, as the editor names it. */
@@ -83,7 +100,12 @@
       }
       case 'widget': {
         const v = verbOf(b);
-        return v ? `${v.label}: ${v.verb.label.toLowerCase()}` : '?';
+        return v ? `${v.label}: ${v.verb.label.toLowerCase()}${v.verb.value && b.value !== undefined ? ' ' + b.value + v.verb.value.unit : ''}` : '?';
+      }
+      case 'animate': {
+        const m = motionSources.find((x) => x.path === b.target);
+        const how = b.verb === 'back' ? 'back' : `${b.verb === 'toggle' ? '⇄' : '→'} ${b.value ?? 0}`;
+        return m ? `↝ ${m.label} ${how}` : '?';
       }
       default:
         return actions.find((a) => a.value === b.action)?.label ?? b.action;
@@ -134,7 +156,9 @@
         <span class="ks">
           {#if b.event}
             {@const ev = eventOf(b)}
-            <span class="chip ev" title={ev?.event.help}>{ev ? `${ev.label}: ${ev.event.label.toLowerCase()}` : '?'}</span>
+            <span class="chip ev" title={ev?.event.help}
+              >{ev ? `${ev.label}: ${ev.event.label.toLowerCase()}${b.event.at ? ' ' + REST_AT.find((x) => x.value === b.event?.at)?.label : ''}` : '?'}</span
+            >
           {:else}
             {#each b.keys ?? [] as k (k)}<span class="chip mono">{keyLabel(k)}</span>{/each}
           {/if}
@@ -172,6 +196,20 @@
                 >
               {/each}
             </select>
+            {#if b.event.name === 'rest'}
+              <select
+                aria-label="Where {name(b)} fires"
+                value={b.event.at ?? ''}
+                onchange={(e) => {
+                  const at = e.currentTarget.value as '' | 'home' | 'away';
+                  editor.setBindingEvent(scope, b.id, { path: b.event!.path, name: 'rest', ...(at ? { at } : {}) });
+                }}
+              >
+                {#each REST_AT as r (r.value)}
+                  <option value={r.value}>Came to rest {r.label}</option>
+                {/each}
+              </select>
+            {/if}
           {:else}
           <div class="keys">
             {#each b.keys ?? [] as k (k)}
@@ -220,15 +258,62 @@
                 value={b.target + ' ' + b.verb}
                 onchange={(e) => {
                   const [target, verb] = e.currentTarget.value.split(' ');
-                  editor.updateBinding(scope, b.id, { target, verb }, false);
+                  editor.setBindingVerb(scope, b.id, target, verb);
                 }}
               >
                 {#each verbSources as v (v.path + ' ' + v.verb.name)}
                   <option value={v.path + ' ' + v.verb.name} title={v.verb.help}>{v.label}: {v.verb.label.toLowerCase()}</option>
                 {/each}
               </select>
+            {:else if b.action === 'animate' && screen}
+              <select aria-label="Block {name(b)} moves" value={b.target} onchange={(e) => editor.updateBinding(scope, b.id, { target: e.currentTarget.value }, false)}>
+                {#each motionSources as m (m.path)}
+                  <option value={m.path}>{m.label}</option>
+                {/each}
+              </select>
             {/if}
           </div>
+          {#if b.action === 'animate' && screen}
+            <div class="line">
+              <select aria-label="How {name(b)} moves it" value={b.verb} onchange={(e) => editor.setAnimateVerb(scope, b.id, e.currentTarget.value)}>
+                {#each ANIMATE as a (a.value)}
+                  <option value={a.value} title={a.help}>{a.label}</option>
+                {/each}
+              </select>
+              {#if b.verb !== 'back'}
+                <input
+                  class="num mono"
+                  type="number"
+                  min="-1000"
+                  max="1000"
+                  step="1"
+                  aria-label="Cells {name(b)} moves it to"
+                  value={b.value ?? 0}
+                  onchange={(e) => {
+                    const v = Math.round(Number(e.currentTarget.value));
+                    if (Number.isFinite(v) && v >= -1000 && v <= 1000) editor.updateBinding(scope, b.id, { value: v }, false);
+                  }}
+                /><span class="unit">cells</span>
+              {/if}
+            </div>
+          {:else if b.action === 'widget' && verbOf(b)?.verb.value}
+            {@const vv = verbOf(b)!.verb.value!}
+            <div class="line">
+              <input
+                class="num mono"
+                type="number"
+                min={vv.min}
+                max={vv.max}
+                step="1"
+                aria-label="Value of {name(b)}"
+                value={b.value ?? vv.default}
+                onchange={(e) => {
+                  const v = Math.round(Number(e.currentTarget.value));
+                  if (Number.isFinite(v) && v >= vv.min && v <= vv.max) editor.updateBinding(scope, b.id, { value: v }, false);
+                }}
+              /><span class="unit">{vv.unit}</span>
+            </div>
+          {/if}
           {#if !b.event || keysOf(b).length}
           <input
             class="help-text"
@@ -247,13 +332,26 @@
 <div class="adds">
   <button class="ghost add" onclick={() => editor.addBinding(scope)}>+ Key binding</button>
   {#if sources.length}
-    <button class="ghost add" title="Run an action when a widget of the screen tells something: an item chosen, a timer run out, a file selected" onclick={() => editor.addEvent(scope)}
+    <button
+      class="ghost add"
+      title="Run an action when a widget of the screen tells something (an item chosen, a timer run out, a file selected) or a block's spring comes to rest"
+      onclick={() => editor.addEvent(scope)}
       >+ Event</button
     >
   {/if}
 </div>
 
 <style>
+  .num {
+    width: 64px;
+  }
+
+  .unit {
+    color: var(--text-faint);
+    font-size: 11px;
+    align-self: center;
+  }
+
   .adds {
     display: flex;
     gap: 6px;

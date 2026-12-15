@@ -14,6 +14,8 @@
 //	easelCore.playStart(req)    -> Frame | {error}
 //	easelCore.playSend(req)     -> Frame | {error}
 //	easelCore.playStop(id)
+//	easelCore.springs()         -> {presets, minFrequency, maxFrequency, minDamping, maxDamping}
+//	easelCore.springPath(req)   -> [cells per frame] | {error}
 //
 // A render request is {"doc": Document, "screen" | "component": id,
 // "width": n, "height": n, "external": {...}, "show": [overlay ids]}.
@@ -59,6 +61,8 @@ func main() {
 		"migrate":      jsonFunc(migrate),
 		"playStart":    jsonFunc(playStart),
 		"playSend":     jsonFunc(playSend),
+		"springs":    js.FuncOf(func(js.Value, []js.Value) any { return encode(core.SpringInfo(), nil) }),
+		"springPath": jsonFunc(springPath),
 		"playStop": js.FuncOf(func(_ js.Value, args []js.Value) any {
 			if len(args) == 1 && args[0].Type() == js.TypeNumber {
 				delete(sessions, args[0].Int())
@@ -293,4 +297,22 @@ func playSend(b []byte) (any, error) {
 		_ = app.Apply(e)
 	}
 	return frameOf(in.Session, app, in.External)
+}
+
+// springPath gives the cells of a spring's replay: {"from", "to",
+// "frequency", "damping"}.
+func springPath(b []byte) (any, error) {
+	var in struct {
+		From      int     `json:"from"`
+		To        int     `json:"to"`
+		Frequency float64 `json:"frequency"`
+		Damping   float64 `json:"damping"`
+	}
+	if err := json.Unmarshal(b, &in); err != nil {
+		return nil, err
+	}
+	if in.From < -core.MaxTerminal || in.From > core.MaxTerminal || in.To < -core.MaxTerminal || in.To > core.MaxTerminal {
+		return nil, errors.New("a replay moves within the terminal's range")
+	}
+	return core.SpringPath(in.From, in.To, in.Frequency, in.Damping), nil
 }

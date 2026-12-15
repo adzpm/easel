@@ -383,3 +383,38 @@ func resolveBlock(reg *Registry, d *doc.Document, s *doc.Screen, path string) (*
 	}
 	return nil, nil
 }
+
+// Springs is what the editor offers for springs: the presets and the
+// ranges of frequency and damping.
+type Springs struct {
+	Presets      []SpringPreset `json:"presets"`
+	MinFrequency float64        `json:"minFrequency"`
+	MaxFrequency float64        `json:"maxFrequency"`
+	MinDamping   float64        `json:"minDamping"`
+	MaxDamping   float64        `json:"maxDamping"`
+}
+
+// SpringInfo is what the editor offers for springs.
+func SpringInfo() Springs {
+	return Springs{Presets: SpringPresets, MinFrequency: MinFrequency, MaxFrequency: MaxFrequency, MinDamping: MinDamping, MaxDamping: MaxDamping}
+}
+
+// MaxReplay bounds the frames of a replay (30 s).
+const MaxReplay = 30 * motion.FrameRate
+
+// SpringPath is where a spring of the given settings puts a block frame by
+// frame, in cells, as it moves from from to to: the frames the editor
+// replays on the canvas, the first one after a frame, the last one at
+// rest.
+func SpringPath(from, to int, frequency, damping float64) []int {
+	frequency = min(MaxFrequency, max(MinFrequency, frequency))
+	damping = min(MaxDamping, max(MinDamping, damping))
+	m := motion.New(float64(to), frequency, damping)
+	m.Appear(float64(from))
+	var out []int
+	for len(out) < MaxReplay && m.Moving() {
+		m.Step()
+		out = append(out, m.Cells())
+	}
+	return out
+}

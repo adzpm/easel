@@ -1,6 +1,6 @@
 // Loads the Go core (WebAssembly) and wraps its JSON API.
 
-import type { Box, EaselDocument, Export, ExternalRequest, Frame, Kind, PlayEvent, RenderResult } from './types';
+import type { Box, EaselDocument, Export, ExternalRequest, Frame, Kind, PlayEvent, RenderResult, Springs } from './types';
 
 interface CoreAPI {
   version: string;
@@ -15,6 +15,8 @@ interface CoreAPI {
   playStart(req: string): string;
   playSend(req: string): string;
   playStop(session: number): void;
+  springs(): string;
+  springPath(req: string): string;
 }
 
 declare const __CORE_WASM__: string;
@@ -254,8 +256,21 @@ export class Core {
     show?: string[],
     select?: string,
     external?: Record<string, string>,
+    replay?: Record<string, number>,
   ): RenderResult {
-    return readBoxes(this.call<RenderResult>((s) => this.api.renderLoaded(s), { ...target, width, height, show, select, external }));
+    return readBoxes(this.call<RenderResult>((s) => this.api.renderLoaded(s), { ...target, width, height, show, select, external, replay }));
+  }
+
+  /** The spring presets and the ranges of frequency and damping. */
+  get springs(): Springs {
+    this.springInfo ??= JSON.parse(this.api.springs()) as Springs;
+    return this.springInfo;
+  }
+  private springInfo?: Springs;
+
+  /** Where a spring puts a block frame by frame, in cells, as it moves from from to to. */
+  springPath(from: number, to: number, frequency: number, damping: number): number[] {
+    return this.call<number[]>((s) => this.api.springPath(s), { from, to, frequency, damping });
   }
 
   /** The document in the current version: earlier versions are migrated. Throws when the core rejects it. */

@@ -17,15 +17,45 @@ export interface EaselNode {
   name?: string;
   props?: Record<string, PropValue>;
   children?: EaselNode[];
+  /** A spring that moves one of the block's numbers (core/doc.Motion). */
+  motion?: Motion;
 }
 
-export type Action = 'none' | 'screen' | 'back' | 'quit' | 'focusNext' | 'focusPrev' | 'overlay' | 'widget';
+/** The springs the editor offers (core.Springs). */
+export interface Springs {
+  presets: { name: string; label: string; frequency: number; damping: number }[];
+  minFrequency: number;
+  maxFrequency: number;
+  minDamping: number;
+  maxDamping: number;
+}
+
+/** What a spring moves: the offset across or down, the fixed width or height. */
+export type MoveProp = 'x' | 'y' | 'width' | 'height';
+
+/** A spring (Harmonica) on a block (core/doc.Motion). */
+export interface Motion {
+  prop: MoveProp;
+  /** The designed offset of x and y, in cells. */
+  value?: number;
+  /** Where the block appears from each time its screen or overlay shows. */
+  from?: number;
+  frequency: number;
+  damping: number;
+}
+
+export type Action = 'none' | 'screen' | 'back' | 'quit' | 'focusNext' | 'focusPrev' | 'overlay' | 'widget' | 'animate';
+
+/** How the animate action moves a block's spring. */
+export type AnimateVerb = 'to' | 'back' | 'toggle';
 
 /** The event of a widget an event binding runs on (core/doc.Event). */
 export interface EventRef {
-  /** The widget: the instances that lead to it, then its own ID, joined by /. */
+  /** The widget, or the block with motion: the instances that lead to it, then its own ID, joined by /. */
   path: string;
   name: string;
+  /** Where a block's spring came to rest ("rest"): at its designed value, away from it; anywhere when left out. */
+  at?: 'home' | 'away';
 }
 
 /** A key binding (keys that run an action) or, on a screen, an event binding (core/doc.Binding). */
@@ -39,8 +69,10 @@ export interface Binding {
   action: Action;
   /** The screen of 'screen', the overlay root of 'overlay', the widget path of 'widget'. */
   target?: string;
-  /** What a 'widget' binding tells its widget to do (one of its kind's verbs). */
+  /** What a 'widget' binding tells its widget to do (one of its kind's verbs), how 'animate' moves the block. */
   verb?: string;
+  /** The number a verb takes: the cells 'animate' moves to, a progress bar's percent. */
+  value?: number;
 }
 
 export interface Screen {
@@ -98,6 +130,8 @@ export interface VerbSpec {
   name: string;
   label: string;
   help?: string;
+  /** The number it takes (a percent), with its unit and range. */
+  value?: { unit: string; min: number; max: number; default: number };
 }
 
 export interface EventSpec {
@@ -193,8 +227,8 @@ export interface RenderResult {
   warnings: { id: string; prop?: string; message: string }[] | null;
   /** The focus order of the screen. */
   focus?: FocusEntry[];
-  /** The widgets of the screen that have events. */
-  events?: { path: string; label: string; kind: string }[];
+  /** The widgets of the screen that have events or verbs, and the blocks with motion (motion set). */
+  events?: { path: string; label: string; kind: string; motion?: boolean }[];
   /** Content another module renders (Markdown), still to be sent: the host renders it from args and gives it back under key. */
   missing?: ExternalRequest[];
   /** The keys of the external content the frame drew: give them again with the next render. */
@@ -227,7 +261,8 @@ export type PlayEvent =
   | { type: 'resize'; width: number; height: number }
   | { type: 'key'; key: string }
   | { type: 'paste'; text: string }
-  | { type: 'tick'; screen?: string; path?: string }
+  | { type: 'time'; ms: number }
+  | { type: 'tick' }
   | { type: 'wheel'; dir: 'up' | 'down' };
 
 /** What Play mode shows after each step. */
@@ -244,8 +279,8 @@ export interface Frame {
   unknown?: string[];
   /** A chain of commands answering each other was cut: Play stops. */
   truncated?: boolean;
-  /** The widgets that tick (spinners, timers, stopwatches): the host sends their ticks on time. */
-  tickers: { screen: string; path: string; interval: number }[] | null;
+  /** When the next thing the program waits for time for is due (a spinner's next frame, a spring's), in ms from now; -1 for nothing. */
+  next: number;
 }
 
 export interface ExportFile {
