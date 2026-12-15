@@ -577,6 +577,15 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 	return r
 }
 
+// moveFrame is what a block whose size a spring moves takes on that axis
+// for its border and padding: it draws nothing until it is wider.
+func moveFrame(b *box) int {
+	if b.moveW {
+		return b.border.H() + b.padding.H()
+	}
+	return b.border.V() + b.padding.V()
+}
+
 // fillStyle is the style of the cells a moved block uncovers: the
 // background around it, if any.
 func fillStyle(bg string) lipgloss.Style {
@@ -618,10 +627,11 @@ func (c *RenderContext) place(n *doc.Node, aw, ah int, hasW, hasH bool, inh inhe
 	k := c.reg.Kind(n.Kind)
 	b := resolveBox(n, k, inh)
 	if b.moveW || b.moveH {
-		// A spring moves its fixed size: at 0 or less it draws nothing (Lip
-		// Gloss joins an empty block as one empty line of no width).
+		// A spring moves its fixed size: no wider (or taller) than its
+		// border and padding, it draws nothing (Lip Gloss joins an empty
+		// block as one empty line of no width).
 		cells := c.cells(n)
-		if cells <= 0 {
+		if cells <= moveFrame(b) {
 			return rendered{s: "", w: 0, h: 1, boxes: []Box{{ID: n.ID, Parent: parent, Kind: n.Kind, Depth: depth}}}
 		}
 		if b.moveW {
@@ -754,6 +764,16 @@ func (c *RenderContext) place(n *doc.Node, aw, ah int, hasW, hasH bool, inh inhe
 	}
 	if fillH || b.moveH {
 		st = st.Height(boxH)
+	}
+	if b.moveW || b.moveH {
+		// A block a spring sizes is cut to its size, on the axes it has one:
+		// what it holds can be wider or taller than the block on the way.
+		if b.moveW || knownW {
+			st = st.MaxWidth(boxW + b.margin.H())
+		}
+		if b.moveH || knownH {
+			st = st.MaxHeight(boxH + b.margin.V())
+		}
 	}
 	out := content
 	if len(spec) > 0 || fillW || fillH || b.moveW || b.moveH {

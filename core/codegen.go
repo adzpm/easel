@@ -809,13 +809,42 @@ func (e *Emitter) cellsOf(n *doc.Node) string {
 }
 
 // sizeGuard is, for a block whose width or height a spring moves, the Go
-// expression of its size in cells: it is drawn only above 0. "" for any
-// other block.
+// condition under which it draws nothing: no wider (or taller) than its
+// border and padding. "" for any other block.
 func (e *Emitter) sizeGuard(n *doc.Node) string {
 	if mo := n.Motion; mo != nil && (mo.Prop == doc.MoveWidth || mo.Prop == doc.MoveHeight) && n.Kind != "instance" && e.model != nil {
-		return e.cellsOf(n)
+		k := e.gen.reg.Kind(n.Kind)
+		return e.cellsOf(n) + " <= " + strconv.Itoa(moveFrame(resolveBox(n, k, inherit{})))
 	}
 	return ""
+}
+
+// drawnIf is the opposite of a size guard: the condition under which the
+// block draws.
+func drawnIf(guard string) string {
+	return strings.Replace(guard, " <= ", " > ", 1)
+}
+
+// maxSize is the Go of the calls that cut a block a spring sizes to its
+// size, on the axes it has one (see RenderContext.place): w and h are its
+// outer size on each axis, or "".
+func maxSize(w, h string) string {
+	out := ""
+	if w != "" {
+		out += ".MaxWidth(" + w + ")"
+	}
+	if h != "" {
+		out += ".MaxHeight(" + h + ")"
+	}
+	return out
+}
+
+// plusInt is the Go of expr + n.
+func plusInt(expr string, n int) string {
+	if n == 0 {
+		return expr
+	}
+	return expr + "+" + strconv.Itoa(n)
 }
 
 // place writes the expression of a node where its container puts it,
@@ -958,7 +987,29 @@ func (e *Emitter) place(n *doc.Node, aw, ah string, inh inherit, root bool) stri
 	case b.moveH:
 		expr += ".Height(" + e.cellsOf(n) + ")"
 	}
+	if b.moveW || b.moveH {
+		expr += maxSize(e.outerSize(n, b, true, aw, fillW), e.outerSize(n, b, false, ah, fillH))
+	}
 	return expr + ".Render(" + content + ")"
+}
+
+// outerSize is the Go of a block's outer size (margins included) on one
+// axis, for a block a spring sizes: its cells on the axis that moves, its
+// fixed size or the space it fills, "" when it hugs.
+func (e *Emitter) outerSize(n *doc.Node, b *box, across bool, avail string, fills bool) string {
+	moves, size, margin := b.moveW, b.width, b.margin.H()
+	if !across {
+		moves, size, margin = b.moveH, b.height, b.margin.V()
+	}
+	switch {
+	case moves:
+		return plusInt(e.cellsOf(n), margin)
+	case size.Mode == Fixed:
+		return strconv.Itoa(size.Value + margin)
+	case fills:
+		return avail
+	}
+	return ""
 }
 
 // movedInner is the Go of the inner size of a block whose size a spring
@@ -1057,10 +1108,10 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 		})
 		if guard := e.sizeGuard(s.node); guard != "" && !e.gen.reg.Kind(s.node.Kind).Container {
 			// A spring moves its size: at 0 or less it draws nothing.
-			block := s.name + " := \"\"\nif " + guard + " > 0 {\n" + strings.Join(append(append([]string(nil), stmts...), s.name+" = "+expr), "\n") + "\n}"
+			block := s.name + " := \"\"\nif " + drawnIf(guard) + " {\n" + strings.Join(append(append([]string(nil), stmts...), s.name+" = "+expr), "\n") + "\n}"
 			lines = append(lines, block)
 			if len(sizes) > 0 {
-				units = append(units, sizeUnit{code: "if " + guard + " > 0 {\n" + strings.Join(sizes, "\n") + "\n}", effect: true})
+				units = append(units, sizeUnit{code: "if " + drawnIf(guard) + " {\n" + strings.Join(sizes, "\n") + "\n}", effect: true})
 			}
 			units = append(units, sizeUnit{code: block, decl: s.name})
 			return
@@ -1225,6 +1276,11 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 		case b.moveH:
 			ret += ".\n\t\tHeight(" + e.cellsOf(n) + ")"
 		}
+		if b.moveW || b.moveH {
+			if m := maxSize(e.outerSize(n, b, true, "width", fillW), e.outerSize(n, b, false, "height", fillH)); m != "" {
+				ret += ".\n\t\t" + strings.TrimPrefix(strings.ReplaceAll(m, ".Max", ".\n\t\tMax"), ".\n\t\t")
+			}
+		}
 		ret += ".\n\t\tRender(" + join + ")"
 	}
 	if mo := n.Motion; mo != nil && (mo.Prop == doc.MoveX || mo.Prop == doc.MoveY) && fn == "View" && e.model != nil && e.model.comp {
@@ -1245,7 +1301,7 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 	}
 	if guard != "" {
 		// A spring moves its size: at 0 or less it draws nothing.
-		lines = append([]string{"if " + guard + " <= 0 {\n\t\treturn \"\"\n\t}"}, lines...)
+		lines = append([]string{"if " + guard + " {\n\t\treturn \"\"\n\t}"}, lines...)
 	}
 
 	decls := func(src string) string {
@@ -1287,7 +1343,7 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 	// as the w and h they become.
 	sizeNames := strings.NewReplacer(wTok, "w", hTok, "h")
 	if guard != "" {
-		body = append(body, "if "+guard+" <= 0 {\n\t\treturn\n\t}")
+		body = append(body, "if "+guard+" {\n\t\treturn\n\t}")
 	}
 	for _, u := range pruneUnits(units, sizeNames.Replace) {
 		body = append(body, u.code)

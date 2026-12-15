@@ -744,20 +744,20 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 	case rootGuard != "":
 		// A spring moves its size: at 0 or less it draws nothing.
 		if len(rsizes) > 0 {
-			resize = append(resize, "if "+rootGuard+" > 0 {\n"+strings.Join(rsizes, "\n")+"\n}")
+			resize = append(resize, "if "+drawnIf(rootGuard)+" {\n"+strings.Join(rsizes, "\n")+"\n}")
 		}
 	default:
 		resize = append(resize, rsizes...)
 	}
 	if len(s.Overlays) == 0 {
 		if rootGuard != "" {
-			lines = append(lines, "if "+rootGuard+" <= 0 {\n\t\treturn \"\"\n\t}")
+			lines = append(lines, "if "+rootGuard+" {\n\t\treturn \"\"\n\t}")
 		}
 		lines = append(lines, stmts...)
 		lines = append(lines, "return "+rootExpr)
 	} else {
 		if rootGuard != "" {
-			lines = append(lines, "base := \"\"\nif "+rootGuard+" > 0 {\n"+strings.Join(append(append([]string(nil), stmts...), "base = "+rootExpr), "\n")+"\n}")
+			lines = append(lines, "base := \"\"\nif "+drawnIf(rootGuard)+" {\n"+strings.Join(append(append([]string(nil), stmts...), "base = "+rootExpr), "\n")+"\n}")
 		} else {
 			lines = append(lines, stmts...)
 			lines = append(lines, "base := "+rootExpr)
@@ -775,7 +775,7 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 				oguard = e.sizeGuard(o)
 			}
 			if oguard != "" && len(osizes) > 0 {
-				osizes = []string{"if " + oguard + " > 0 {\n" + strings.Join(osizes, "\n") + "\n}"}
+				osizes = []string{"if " + drawnIf(oguard) + " {\n" + strings.Join(osizes, "\n") + "\n}"}
 			}
 			if f := mi.show[o]; f != "" && len(osizes) > 0 {
 				resize = append(resize, "if m."+f+" {\n"+strings.Join(osizes, "\n")+"\n}")
@@ -788,7 +788,7 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 			draw := append(append([]string(nil), ostmts...), name+" := "+oexpr)
 			if oguard != "" {
 				// A spring moves its size: at 0 or less it draws nothing.
-				draw = []string{name + " := \"\"\nif " + oguard + " > 0 {\n" + strings.Join(append(append([]string(nil), ostmts...), name+" = "+oexpr), "\n") + "\n}"}
+				draw = []string{name + " := \"\"\nif " + drawnIf(oguard) + " {\n" + strings.Join(append(append([]string(nil), ostmts...), name+" = "+oexpr), "\n") + "\n}"}
 			}
 			if mo := o.Motion; mo != nil && (mo.Prop == doc.MoveX || mo.Prop == doc.MoveY) {
 				// Its spring moves it on the screen, which cuts it.

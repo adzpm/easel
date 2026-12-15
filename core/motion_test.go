@@ -1,7 +1,16 @@
 package core
 
 import (
+	"math"
+	"strings"
 	"testing"
+	"testing/synctest"
+
+	"github.com/charmbracelet/harmonica"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/easel/core/motion"
 )
 
 // launchRuns drive the six-module sample: the sidebar folding away and back
@@ -64,4 +73,252 @@ func TestBehaviourMotion(t *testing.T) {
 		runs = append(runs, held)
 	}
 	checkInvariant(t, d, runs...)
+}
+
+// playOn runs a design on a fake clock and calls each step after its
+// event, with the app.
+func playOn(t *testing.T, d *doc.Document, start string, events []Event, each func(i int, app *App)) *App {
+	t.Helper()
+	var app *App
+	synctest.Test(t, func(t *testing.T) {
+		var err error
+		app, err = NewApp(Builtin, d, start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		app.Start()
+		for i, ev := range events {
+			if err := app.Apply(ev); err != nil {
+				t.Fatal(err)
+			}
+			if each != nil {
+				each(i, app)
+			}
+		}
+	})
+	return app
+}
+
+// boxOf finds the box of a node in a frame.
+func boxOf(r *RenderResult, id string) (Box, bool) {
+	for _, b := range r.Boxes {
+		if b.ID == id {
+			return b, true
+		}
+	}
+	return Box{}, false
+}
+
+func render(t *testing.T, app *App) *RenderResult {
+	t.Helper()
+	r, err := app.Render(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// TestSidebarOpensThroughEveryWidth: a sidebar whose width a spring moves
+// from 0 to its designed 24 cells is drawn at widths in between, never
+// narrower than the last frame (a spring that does not overshoot), and at
+// rest exactly 24 wide, with its text laid out at that width; and its
+// spring went through Harmonica's own positions for the same settings.
+func TestSidebarOpensThroughEveryWidth(t *testing.T) {
+	d := mustDoc(t, `{"format":"easel","version":5,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"container","props":{"direction":"row","width":{"mode":"fill"},"height":{"mode":"fill"}},"children":[
+		{"id":"side","kind":"container","props":{"width":{"mode":"fixed","value":24},"height":{"mode":"fill"},"border":"normal"},"motion":{"prop":"width","from":0,"frequency":12,"damping":1},
+		 "children":[{"id":"txt","kind":"text","props":{"text":"a sidebar of words that wrap as it opens","width":{"mode":"fill"}}}]},
+		{"id":"main","kind":"text","props":{"text":"main","width":{"mode":"fill"}}}]}}]}`)
+	spring := harmonica.NewSpring(harmonica.FPS(60), 12, 1)
+	pos, vel := 0.0, 0.0
+	var widths []int
+	app := playOn(t, d, "s", seq(resize(80, 12), ticks(120)), func(i int, app *App) {
+		if i == 0 {
+			return
+		}
+		mo := app.byID["s"].model.motions["side"]
+		pos, vel = spring.Update(pos, vel, 24)
+		if mo.Moving() && (mo.Cells() != int(math.Round(pos))) {
+			t.Fatalf("frame %d: the spring is at %d cells, Harmonica's at %v", i, mo.Cells(), pos)
+		}
+		b, _ := boxOf(render(t, app), "side")
+		widths = append(widths, b.W)
+		if main, _ := boxOf(render(t, app), "main"); main.X != b.W {
+			t.Fatalf("frame %d: the main text starts at %d, the sidebar is %d wide", i, main.X, b.W)
+		}
+	})
+	distinct := map[int]bool{}
+	for i, w := range widths {
+		distinct[w] = true
+		if i > 0 && w < widths[i-1] {
+			t.Fatalf("the sidebar narrowed from %d to %d while it opened: %v", widths[i-1], w, widths)
+		}
+	}
+	if widths[0] > 6 || widths[len(widths)-1] != 24 || len(distinct) < 10 {
+		t.Fatalf("widths %v: want from near 0 through at least 10 widths to 24", widths)
+	}
+	if app.byID["s"].model.motions["side"].Moving() || app.byID["s"].framing {
+		t.Fatal("the spring still moves after 2 s, or the frames still run")
+	}
+	r := render(t, app)
+	if !strings.Contains(ansi.Strip(r.View), "a sidebar of words") || strings.Contains(ansi.Strip(r.View), "a sidebar of words that") {
+		t.Fatalf("the text is not laid out at the sidebar's width:\n%s", ansi.Strip(r.View))
+	}
+}
+
+// TestSpringsMoveAsHarmonica: a motion's positions are Harmonica's own for
+// the same settings, bit for bit, frame by frame, until it comes to rest at
+// its target exactly; then it stops.
+func TestSpringsMoveAsHarmonica(t *testing.T) {
+	for _, f := range []float64{MinFrequency, 5, 9, 12, 33.3, MaxFrequency} {
+		for _, z := range []float64{MinDamping, 0.35, 0.7, 1, 1.5, MaxDamping} {
+			for _, move := range [][2]float64{{0, 24}, {24, 0}, {-40, 3}, {1000, -1000}, {5, 5.0}} {
+				m := motion.New(move[1], f, z)
+				m.Appear(move[0])
+				s := harmonica.NewSpring(harmonica.FPS(motion.FrameRate), f, z)
+				pos, vel := move[0], 0.0
+				for frame := 0; ; frame++ {
+					if frame > 60*40 {
+						t.Fatalf("f %v z %v %v: no rest after 40 s", f, z, move)
+					}
+					if !m.Moving() {
+						break
+					}
+					rested := m.Step()
+					pos, vel = s.Update(pos, vel, move[1])
+					if rested {
+						if m.Cells() != int(move[1]) || math.Abs(pos-move[1]) >= 0.25 {
+							t.Fatalf("f %v z %v %v: came to rest at %d, Harmonica at %v", f, z, move, m.Cells(), pos)
+						}
+						break
+					}
+					if m.Cells() != int(math.Round(pos)) {
+						t.Fatalf("f %v z %v %v frame %d: %d cells, Harmonica's %v", f, z, move, frame, m.Cells(), pos)
+					}
+				}
+			}
+		}
+	}
+}
+
+// twoScreens is a design with a sidebar folding away, an overlay that
+// slides in, and a second screen: what a screen left mid-flight does.
+const twoScreens = `{"format":"easel","version":5,"name":"t","screens":[
+	{"id":"a","name":"A","root":{"id":"ra","kind":"container","props":{"direction":"row","width":{"mode":"fill"},"height":{"mode":"fill"}},"children":[
+		{"id":"side","kind":"container","props":{"width":{"mode":"fixed","value":20},"height":{"mode":"fill"}},"motion":{"prop":"width","frequency":5,"damping":1},
+		 "children":[{"id":"st","kind":"text","props":{"text":"side"}}]},
+		{"id":"body","kind":"text","props":{"text":"body"}}]},
+	 "overlays":[{"id":"panel","kind":"container","props":{"anchor":"right","hidden":true,"border":"rounded"},"motion":{"prop":"x","from":30,"frequency":5,"damping":1},
+		"children":[{"id":"pt","kind":"text","props":{"text":"panel"}}]}],
+	 "keys":[{"id":"k1","name":"Fold","keys":["f2"],"action":"animate","target":"side","verb":"toggle","value":0},
+		{"id":"k2","name":"Panel","keys":["f3"],"action":"overlay","target":"panel"},
+		{"id":"k3","name":"Other","keys":["f4"],"action":"screen","target":"b"},
+		{"id":"e1","name":"Folded","event":{"path":"side","name":"rest","at":"away"},"action":"none"}]},
+	{"id":"b","name":"B","root":{"id":"rb","kind":"text","props":{"text":"other"}},"keys":[{"id":"k4","name":"Back","keys":["esc"],"action":"back"}]}]}`
+
+// TestLeftMidFlight: a spring in flight when its screen is left stays
+// where it was, and no frame runs for it (an idle screen costs nothing);
+// shown again, it goes on from there. A spring in an overlay hidden in
+// flight stays too; shown again, the overlay's block appears from its
+// start again.
+func TestLeftMidFlight(t *testing.T) {
+	d := mustDoc(t, twoScreens)
+	var at [4]int
+	var held [4]bool
+	app := playOn(t, d, "a", seq(resize(60, 10), wait(100), keys("f2"), wait(150), keys("f4"), wait(1000), keys("esc"), wait(3000)), func(i int, app *App) {
+		side := app.byID["a"].model.motions["side"]
+		_, ok := app.NextDue()
+		switch i {
+		case 3: // in flight
+			at[0], held[0] = side.Cells(), ok
+		case 5: // a second on the other screen
+			at[1], held[1] = side.Cells(), ok
+		case 6: // shown again
+			at[2], held[2] = side.Cells(), ok
+		case 7: // at rest
+			at[3], held[3] = side.Cells(), ok
+		}
+	})
+	if at[0] <= 0 || at[0] >= 20 || !held[0] {
+		t.Fatalf("in flight: %d cells, frames %t", at[0], held[0])
+	}
+	if at[1] != at[0] || held[1] {
+		t.Fatalf("on the other screen the spring went from %d to %d cells, frames %t: it must stay where it was, with no frame", at[0], at[1], held[1])
+	}
+	if at[2] != at[0] || !held[2] {
+		t.Fatalf("shown again: %d cells (left at %d), frames %t", at[2], at[0], held[2])
+	}
+	if at[3] != 0 || held[3] {
+		t.Fatalf("at the end: %d cells, frames %t: want folded away, at rest", at[3], held[3])
+	}
+	_ = app
+
+	var x [3]int
+	playOn(t, d, "a", seq(resize(60, 10), keys("f3"), wait(120), keys("f3"), wait(500), keys("f3")), func(i int, app *App) {
+		panel := app.byID["a"].model.motions["panel"]
+		switch i {
+		case 2:
+			x[0] = panel.Cells()
+		case 4:
+			x[1] = panel.Cells()
+			if _, ok := app.NextDue(); ok {
+				t.Fatal("a frame runs while the overlay is hidden")
+			}
+		case 5:
+			x[2] = panel.Cells()
+		}
+	})
+	if x[0] <= 0 || x[0] >= 30 || x[1] != x[0] || x[2] != 30 {
+		t.Fatalf("the panel's offsets: in flight %d, hidden half a second later %d, shown again %d: want it to stay while hidden and appear from 30 again", x[0], x[1], x[2])
+	}
+}
+
+// TestToggleTurnsRoundInFlight: pressed again in flight, a toggle sends
+// the spring back from where it is, at the speed it has: no jump.
+func TestToggleTurnsRoundInFlight(t *testing.T) {
+	d := mustDoc(t, twoScreens)
+	var cells []int
+	playOn(t, d, "a", seq(resize(60, 10), keys("f2"), ticks(10), keys("f2"), ticks(200)), func(i int, app *App) {
+		cells = append(cells, app.byID["a"].model.motions["side"].Cells())
+	})
+	turned := cells[11]
+	for i := 2; i < len(cells); i++ {
+		if d := cells[i] - cells[i-1]; d > 3 || d < -3 {
+			t.Fatalf("the spring jumped from %d to %d cells: %v", cells[i-1], cells[i], cells)
+		}
+	}
+	if turned <= 0 || turned >= 20 || cells[len(cells)-1] != 20 {
+		t.Fatalf("cells %v: want it to turn round in flight and come back to 20", cells)
+	}
+}
+
+// TestCameToRestFiresOnce: the "came to rest" event fires once each time
+// the spring comes to rest where its binding says, never while it moves:
+// here it shows or hides the panel, which counts its firings.
+func TestCameToRestFiresOnce(t *testing.T) {
+	d := mustDoc(t, strings.Replace(twoScreens, `"action":"none"}]},`, `"action":"overlay","target":"panel"}]},`, 1))
+	var st motionStats
+	flips, shown := 0, false
+	synctest.Test(t, func(t *testing.T) {
+		app, err := NewApp(Builtin, d, "a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		watch := watchMotion(app, &st)
+		app.Start()
+		for _, ev := range seq(resize(60, 10), keys("f2"), wait(3000), keys("f2"), wait(3000), keys("f2"), wait(100), keys("f2"), wait(3000)) {
+			if err := app.Apply(ev); err != nil {
+				t.Fatal(err)
+			}
+			watch()
+			if now := !app.byID["a"].hidden["panel"]; now != shown {
+				flips++
+				shown = now
+			}
+		}
+	})
+	// Folded away (fires), back home (does not: "away"), folded then
+	// turned round in flight before it rested (does not).
+	if flips != 1 || st.events.Load() != 1 || st.rested.Load() != 3 {
+		t.Fatalf("the panel flipped %d times, %d came-to-rest events counted over %d rests: want 1, 1 over 3", flips, st.events.Load(), st.rested.Load())
+	}
 }
