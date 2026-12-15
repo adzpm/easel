@@ -112,6 +112,7 @@ func registerBubbles(r *Registry) {
 	registerProgress(r)
 	registerViewport(r)
 	registerHelp(r)
+	registerBubbles2(r)
 }
 
 // ----- text input -----
@@ -128,18 +129,20 @@ var echoModes = map[string]struct {
 func registerTextInput(r *Registry) {
 	w := &widgetOf[textinput.Model]{
 		setupOps: textInputSetup,
-		init: func(p Props) string {
+		init: func(p Props) *cmdOp[textinput.Model] {
 			if p.Bool("cursorBlink") {
-				return "textinput.Blink"
+				return &cmdOp[textinput.Model]{code: "textinput.Blink", run: func(*textinput.Model) tea.Cmd { return textinput.Blink }}
 			}
-			return ""
+			return nil
 		},
-		update:    func(t *textinput.Model, msg tea.Msg) { *t, _ = t.Update(msg) },
-		after:     textInputAfter,
-		focusFn:   func(t *textinput.Model) { t.Focus() },
-		blurFn:    func(t *textinput.Model) { t.Blur() },
-		focusedFn: func(t *textinput.Model) bool { return t.Focused() },
-		focusSrc:  [3]string{"\x00.Focus()", "\x00.Blur()", "\x00.Focused()"},
+		update:       func(t *textinput.Model, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
+		text:         &cond[textinput.Model]{fn: func(*textinput.Model) bool { return true }},
+		after:        textInputAfter,
+		focusFn:      func(t *textinput.Model) tea.Cmd { return t.Focus() },
+		focusReturns: true,
+		blurFn:       func(t *textinput.Model) { t.Blur() },
+		focusedFn:    func(t *textinput.Model) bool { return t.Focused() },
+		focusSrc:     [3]string{"\x00.Focus()", "\x00.Blur()", "\x00.Focused()"},
 		// Its keys, but the suggestion keys (tab, up, down), which go to the
 		// key bindings first: tab often moves the focus.
 		keys: &ownKeys[textinput.Model]{typ: "textinput.KeyMap", get: func(t *textinput.Model) any { return t.KeyMap },
@@ -163,7 +166,7 @@ func registerTextInput(r *Registry) {
 		},
 	}
 	r.Register(&Kind{
-		Name: "textinput", Label: "Text input", Category: "Bubbles", Icon: "⌶", Palette: true, Word: "input",
+		Name: "textinput", Label: "Text input", Category: "Input", Icon: "⌶", Palette: true, Word: "input",
 		Description: "A one-line text field (bubbles/textinput). It takes typed text when it has the keyboard.",
 		Props: group([]PropSpec{
 			{Name: "value", Label: "Value", Type: TypeString, Group: "Content", Default: "", Help: "The text it starts with."},
@@ -173,7 +176,7 @@ func registerTextInput(r *Registry) {
 				Options: []Option{{"normal", "Text"}, {"password", "Password"}, {"none", "Hidden"}}},
 			{Name: "charLimit", Label: "Max length", Type: TypeInt, Group: "Content", Default: 0.0, Min: intp(0), Max: intp(10000),
 				Help: "The most characters it takes; 0 is no limit."},
-			{Name: "suggestions", Label: "Suggestions", Type: TypeList, Group: "Content", Default: []any{}, MaxItems: 200,
+			{Name: "suggestions", Label: "Suggestions", Type: TypeList, Group: "Content", Default: []any{}, MaxItems: 200, Item: "Suggestion",
 				Fields: []PropSpec{{Name: "text", Label: "Suggestion", Type: TypeString, Default: ""}},
 				Help:   "Completions offered as you type; tab accepts one."},
 			colorProp("promptColor", "Prompt", "Empty keeps the Bubbles default."),
@@ -233,7 +236,9 @@ func textInputSetup(p Props) []op[textinput.Model] {
 	}
 	type S = textinput.Styles
 	field := func(path string, get func(*S) *lipgloss.Style) styleField[S] { return styleField[S]{path, get} }
-	var sops []op[S]
+	// On a background, the prompt, the text and the placeholder carry it
+	// (see behind).
+	sops := behind(textinput.DefaultDarkStyles(), p.bg, "s.")
 	sops = append(sops, fg([]styleField[S]{
 		field("Focused.Prompt", func(s *S) *lipgloss.Style { return &s.Focused.Prompt }),
 		field("Blurred.Prompt", func(s *S) *lipgloss.Style { return &s.Blurred.Prompt }),
@@ -311,19 +316,21 @@ func stringsCode(v []string) string {
 func registerTextArea(r *Registry) {
 	w := &widgetOf[textarea.Model]{
 		setupOps: textAreaSetup,
-		init: func(p Props) string {
+		init: func(p Props) *cmdOp[textarea.Model] {
 			if p.Bool("cursorBlink") {
-				return "textarea.Blink"
+				return &cmdOp[textarea.Model]{code: "textarea.Blink", run: func(*textarea.Model) tea.Cmd { return textarea.Blink }}
 			}
-			return ""
+			return nil
 		},
-		update:    func(t *textarea.Model, msg tea.Msg) { *t, _ = t.Update(msg) },
-		focusFn:   func(t *textarea.Model) { t.Focus() },
-		blurFn:    func(t *textarea.Model) { t.Blur() },
-		focusedFn: func(t *textarea.Model) bool { return t.Focused() },
-		focusSrc:  [3]string{"\x00.Focus()", "\x00.Blur()", "\x00.Focused()"},
-		keys:      &ownKeys[textarea.Model]{typ: "textarea.KeyMap", get: func(t *textarea.Model) any { return t.KeyMap }, fresh: textarea.New},
-		sizeOn:    func(*box) (bool, bool) { return true, true },
+		update:       func(t *textarea.Model, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
+		text:         &cond[textarea.Model]{fn: func(*textarea.Model) bool { return true }},
+		focusFn:      func(t *textarea.Model) tea.Cmd { return t.Focus() },
+		focusReturns: true,
+		blurFn:       func(t *textarea.Model) { t.Blur() },
+		focusedFn:    func(t *textarea.Model) bool { return t.Focused() },
+		focusSrc:     [3]string{"\x00.Focus()", "\x00.Blur()", "\x00.Focused()"},
+		keys:         &ownKeys[textarea.Model]{typ: "textarea.KeyMap", get: func(t *textarea.Model) any { return t.KeyMap }, fresh: textarea.New},
+		sizeOn:       func(*box) (bool, bool) { return true, true },
 		sizeOps: func(_ Props, width, height dim) []op[textarea.Model] {
 			var out []op[textarea.Model]
 			if width.ok {
@@ -341,7 +348,7 @@ func registerTextArea(r *Registry) {
 		},
 	}
 	r.Register(&Kind{
-		Name: "textarea", Label: "Text area", Category: "Bubbles", Icon: "¶", Palette: true, Word: "editor",
+		Name: "textarea", Label: "Text area", Category: "Input", Icon: "¶", Palette: true, Word: "editor",
 		Description: "A multi-line text editor (bubbles/textarea). It takes typed text when it has the keyboard.",
 		Props: group([]PropSpec{
 			{Name: "value", Label: "Value", Type: TypeText, Group: "Content", Default: "", Help: "The text it starts with."},
@@ -393,7 +400,8 @@ func textAreaSetup(p Props) []op[textarea.Model] {
 			field("Blurred."+name, func(s *S) *lipgloss.Style { return get(&s.Blurred) }),
 		}
 	}
-	var sops []op[S]
+	// On a background, every part of the text area carries it (see behind).
+	sops := behind(textarea.DefaultDarkStyles(), p.bg, "s.")
 	sops = append(sops, fg(both("Text", func(s *textarea.StyleState) *lipgloss.Style { return &s.Text }), p.String("textColor"), false)...)
 	sops = append(sops, fg(both("Placeholder", func(s *textarea.StyleState) *lipgloss.Style { return &s.Placeholder }), p.String("placeholderColor"), false)...)
 	sops = append(sops, fg(both("Prompt", func(s *textarea.StyleState) *lipgloss.Style { return &s.Prompt }), p.String("promptColor"), false)...)
@@ -454,8 +462,10 @@ func registerSpinner(r *Registry) {
 				apply: func(t *spinner.Model) { *t = spinner.New(spinner.WithSpinner(s)) },
 			}}
 		},
-		init:   func(Props) string { return "\x00.Tick" },
-		update: func(t *spinner.Model, msg tea.Msg) { *t, _ = t.Update(msg) },
+		init: func(Props) *cmdOp[spinner.Model] {
+			return &cmdOp[spinner.Model]{code: "\x00.Tick", run: func(t *spinner.Model) tea.Cmd { return t.Tick }}
+		},
+		update: func(t *spinner.Model, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
 		ticks: &tickSpec{
 			interval: spinnerInterval,
 			msg:      func(l live) tea.Msg { return spinner.TickMsg{ID: valueOf[spinner.Model](l).ID()} },
@@ -469,7 +479,7 @@ func registerSpinner(r *Registry) {
 		},
 	}
 	r.Register(&Kind{
-		Name: "spinner", Label: "Spinner", Category: "Bubbles", Icon: "◌", Palette: true, Word: "spinner",
+		Name: "spinner", Label: "Spinner", Category: "Status", Icon: "◌", Palette: true, Word: "spinner",
 		Description: "An activity indicator (bubbles/spinner). Its text color is the spinner's color.",
 		Props: group([]PropSpec{
 			{Name: "spinner", Label: "Spinner", Type: TypeEnum, Group: "Content", Default: "dot", Options: options},
@@ -505,7 +515,7 @@ func registerProgress(r *Registry) {
 		},
 	}
 	r.Register(&Kind{
-		Name: "progress", Label: "Progress", Category: "Bubbles", Icon: "▰", Palette: true, Word: "bar",
+		Name: "progress", Label: "Progress", Category: "Status", Icon: "▰", Palette: true, Word: "bar",
 		Description: "A progress bar (bubbles/progress). Set its percent from your code with SetPercent.",
 		Props: group([]PropSpec{
 			{Name: "percent", Label: "Percent", Type: TypeInt, Group: "Content", Default: 40.0, Min: intp(0), Max: intp(100)},
@@ -572,7 +582,7 @@ func registerHelp(r *Registry) {
 		},
 	}
 	r.Register(&Kind{
-		Name: "help", Label: "Help", Category: "Bubbles", Icon: "?", Palette: true, Word: "help",
+		Name: "help", Label: "Help", Category: "Status", Icon: "?", Palette: true, Word: "help",
 		Description: "The key bindings of the screen, then the app's (bubbles/help). In a component it shows the app's.",
 		Props: group([]PropSpec{
 			{Name: "full", Label: "Full help", Type: TypeBool, Group: "Content", Default: false, Help: "Show the bindings in a column instead of one line."},
@@ -606,6 +616,9 @@ func helpSetup(p Props) []op[help.Model] {
 			}, "\x00.Styles.%[1]s = \x00.Styles.%[1]s.Foreground(%[2]s)", f, colorCode(c)))
 		}
 	}
+	// On a background, the keys and their descriptions carry it (see
+	// behind).
+	ops = append(ops, onField(behind(help.New().Styles, p.bg, fieldTok+".Styles."), func(t *T) *help.Styles { return &t.Styles })...)
 	set(p.String("keyColor"), "ShortKey", "FullKey")
 	set(p.String("descColor"), "ShortDesc", "FullDesc")
 	set(p.String("separatorColor"), "ShortSeparator", "FullSeparator", "Ellipsis")
@@ -638,7 +651,8 @@ func registerViewport(r *Registry) {
 		setupOps: func(Props) []op[T] {
 			return []op[T]{{code: "viewport.New()", apply: func(t *T) { *t = viewport.New() }}}
 		},
-		update: func(t *T, msg tea.Msg) { *t, _ = t.Update(msg) },
+		update: func(t *T, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
+		scroll: &wheelOf[T]{native: true},
 		keys:   &ownKeys[T]{typ: "viewport.KeyMap", get: func(t *T) any { return t.KeyMap }, fresh: func() T { return viewport.New() }},
 		// The layout sizes it whatever its box does: hugging, it takes the
 		// size of its content.
@@ -661,7 +675,7 @@ func registerViewport(r *Registry) {
 		},
 	}
 	r.Register(&Kind{
-		Name: "viewport", Label: "Viewport", Category: "Bubbles", Icon: "⇕", Palette: true, Container: true, Word: "scroller",
+		Name: "viewport", Label: "Viewport", Category: "Data", Icon: "⇕", Palette: true, Container: true, Word: "scroller",
 		Description: "A scrolling area (bubbles/viewport). Its blocks are the content it starts with, laid out at its width; it scrolls with the arrow and page keys when it has the keyboard.",
 		Props: group([]PropSpec{
 			{Name: "gap", Label: "Gap", Type: TypeInt, Group: "Layout", Default: 0.0, Min: intp(0), Max: intp(100), Help: "Lines between blocks."},

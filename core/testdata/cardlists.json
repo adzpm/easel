@@ -1,0 +1,171 @@
+{
+  "format": "easel",
+  "version": 3,
+  "name": "Card lists",
+  "module": "example.com/cardlists",
+  "keys": [
+    {
+      "id": "k_quit",
+      "name": "Quit",
+      "keys": [
+        "ctrl+c"
+      ],
+      "action": "quit"
+    },
+    {
+      "id": "k_next",
+      "name": "Next",
+      "keys": [
+        "tab"
+      ],
+      "action": "focusNext"
+    }
+  ],
+  "components": [
+    {
+      "id": "c_card",
+      "name": "Card",
+      "root": {
+        "id": "n_croot",
+        "kind": "container",
+        "props": {
+          "direction": "column"
+        },
+        "children": [
+          {
+            "id": "n_inner",
+            "kind": "itemlist",
+            "name": "Inner",
+            "props": {
+              "title": "Inner",
+              "width": {
+                "mode": "fixed",
+                "value": 26
+              },
+              "height": {
+                "mode": "fixed",
+                "value": 10
+              },
+              "showDescription": false,
+              "items": [
+                {
+                  "title": "CARD00 aword"
+                },
+                {
+                  "title": "CARD01 bword"
+                },
+                {
+                  "title": "CARD02 cword"
+                },
+                {
+                  "title": "CARD03 dword"
+                },
+                {
+                  "title": "CARD04 eword"
+                },
+                {
+                  "title": "CARD05 fword"
+                },
+                {
+                  "title": "CARD06 gword"
+                },
+                {
+                  "title": "CARD07 hword"
+                },
+                {
+                  "title": "CARD08 iword"
+                },
+                {
+                  "title": "CARD09 jword"
+                },
+                {
+                  "title": "CARD10 kword"
+                },
+                {
+                  "title": "CARD11 zword"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "screens": [
+    {
+      "id": "s_main",
+      "name": "Main",
+      "keys": [
+        {
+          "id": "k_p1",
+          "name": "Pick one",
+          "event": {
+            "path": "n_one/n_inner",
+            "name": "chosen"
+          },
+          "action": "none"
+        },
+        {
+          "id": "k_p2",
+          "name": "Pick two",
+          "event": {
+            "path": "n_two/n_inner",
+            "name": "chosen"
+          },
+          "action": "none"
+        },
+        {
+          "id": "k_ov",
+          "name": "Toggle",
+          "keys": [
+            "ctrl+o"
+          ],
+          "action": "overlay",
+          "target": "n_over"
+        }
+      ],
+      "root": {
+        "id": "n_root",
+        "kind": "container",
+        "props": {
+          "direction": "row",
+          "gap": 2,
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_one",
+            "kind": "instance",
+            "props": {
+              "component": "c_card"
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_over",
+          "kind": "container",
+          "props": {
+            "anchor": "right",
+            "border": "rounded"
+          },
+          "children": [
+            {
+              "id": "n_two",
+              "kind": "instance",
+              "props": {
+                "component": "c_card"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

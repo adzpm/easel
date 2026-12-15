@@ -60,12 +60,15 @@ func play(t *testing.T, d *doc.Document, start string, events []Event) *App {
 	if err != nil {
 		t.Fatal(err)
 	}
+	app.Start()
 	for _, ev := range events {
-		msg, err := app.Msg(ev)
+		msgs, err := app.Msgs(ev)
 		if err != nil {
 			t.Fatal(err)
 		}
-		app.Run(msg)
+		for _, msg := range msgs {
+			app.Run(msg)
+		}
 	}
 	return app
 }
@@ -294,7 +297,7 @@ func TestCrashesAreFaithful(t *testing.T) {
 	type T = spinner.Model
 	bomb := &widgetOf[T]{
 		setupOps: func(Props) []op[T] { return []op[T]{{code: "spinner.New()", apply: func(t *T) { *t = spinner.New() }}} },
-		update:   func(t *T, msg tea.Msg) { *t, _ = t.Update(msg) },
+		update:   func(t *T, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
 		after: func(Props) []op[T] {
 			return []op[T]{{
 				code:  "if \x00.ID() >= 0 {\npanic(\"easel test: this widget panics\")\n}",
@@ -302,6 +305,8 @@ func TestCrashesAreFaithful(t *testing.T) {
 			}}
 		},
 		view: func(*Leaf) (string, func(*T) string) { return "\x00.View()", func(t *T) string { return t.View() } },
+		ticks: &tickSpec{interval: func(Props) int { return 100 }, msg: func(live) tea.Msg { return spinner.TickMsg{} },
+			code: func(string) string { return "spinner.TickMsg{}" }, all: spinner.TickMsg{}, allCode: "spinner.TickMsg{}"},
 	}
 	reg.Register(&Kind{Name: "bomb", Label: "Bomb", Category: "Test", Word: "bomb", Props: sizeProps(Hug, Hug),
 		Widget: &Widget{Package: "charm.land/bubbles/v2/spinner", Type: "spinner.Model", impl: bomb}})
@@ -314,12 +319,15 @@ func TestCrashesAreFaithful(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	app.Start()
 	for _, ev := range events {
-		msg, err := app.Msg(ev)
+		msgs, err := app.Msgs(ev)
 		if err != nil {
 			t.Fatal(err)
 		}
-		app.Run(msg)
+		for _, msg := range msgs {
+			app.Run(msg)
+		}
 	}
 	if app.Crash != "easel test: this widget panics" {
 		t.Fatalf("crash %q", app.Crash)

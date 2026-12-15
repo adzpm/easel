@@ -14,6 +14,7 @@ import (
 // per level.
 type outline struct {
 	text     string
+	line     int // its line in the text, from 1
 	children []*outline
 }
 
@@ -26,14 +27,16 @@ func parseOutline(s string) []*outline {
 	stack := []level{{-1, &root}}
 	var last *outline
 	lastDepth := -1
+	n := 0
 	for line := range strings.SplitSeq(s, "\n") {
+		n++
 		trimmed := strings.TrimLeft(line, " \t")
 		if strings.TrimSpace(trimmed) == "" {
 			continue
 		}
 		indent := line[:len(line)-len(trimmed)]
 		depth := strings.Count(indent, "\t") + strings.Count(indent, " ")/2
-		item := &outline{text: strings.TrimRight(trimmed, " \t\r")}
+		item := &outline{text: strings.TrimRight(trimmed, " \t\r"), line: n}
 		if last != nil && depth > lastDepth {
 			// One level deeper than the previous line, however far it is
 			// indented.
@@ -60,12 +63,12 @@ var listEnumerators = map[string]struct {
 	code string
 	fn   list.Enumerator
 }{
-	"bullet":   {"list.Bullet", list.Bullet},
-	"dash":     {"list.Dash", list.Dash},
-	"asterisk": {"list.Asterisk", list.Asterisk},
-	"arabic":   {"list.Arabic", list.Arabic},
-	"alphabet": {"list.Alphabet", list.Alphabet},
-	"roman":    {"list.Roman", list.Roman},
+	"bullet":   {"lglist.Bullet", list.Bullet},
+	"dash":     {"lglist.Dash", list.Dash},
+	"asterisk": {"lglist.Asterisk", list.Asterisk},
+	"arabic":   {"lglist.Arabic", list.Arabic},
+	"alphabet": {"lglist.Alphabet", list.Alphabet},
+	"roman":    {"lglist.Roman", list.Roman},
 }
 
 var treeEnumerators = map[string]struct {
@@ -95,8 +98,8 @@ func registerData(r *Registry) {
 		{Name: "enumeratorColor", Label: "Marker color", Type: TypeColor, Group: "Content", Default: "", Help: "Empty uses the text color."},
 	}
 	r.Register(&Kind{
-		Name: "list", Label: "List", Category: "Content", Icon: "•", Palette: true, Word: "items", CreateIn: fillInColumn,
-		Description: "A list (lipgloss/list). Indent a line by two spaces to nest it.",
+		Name: "list", Label: "Static list", Category: "Content", Icon: "•", Palette: true, Word: "items", CreateIn: fillInColumn,
+		Description: "A list drawn as it is (lipgloss/list). Indent a line by two spaces to nest it. For a list the user moves through, use List under Widgets.",
 		Props: group([]PropSpec{
 			{Name: "items", Label: "Items", Type: TypeText, Group: "Content", Default: "First\nSecond\nThird"},
 			{Name: "enumerator", Label: "Marker", Type: TypeEnum, Group: "Content", Default: "bullet",
@@ -119,8 +122,8 @@ func registerData(r *Registry) {
 	})
 	tableBorders := []Option{{"normal", "Normal"}, {"rounded", "Rounded"}, {"thick", "Thick"}, {"double", "Double"}, {"hidden", "Hidden"}, {"ascii", "ASCII"}, {"markdown", "Markdown"}}
 	r.Register(&Kind{
-		Name: "table", Label: "Table", Category: "Content", Icon: "▦", Palette: true, Word: "rows", CreateIn: fillInColumn,
-		Description: "A table (lipgloss/table). One row per line, cells split by |, the first line is the header.",
+		Name: "table", Label: "Static table", Category: "Content", Icon: "▦", Palette: true, Word: "rows", CreateIn: fillInColumn,
+		Description: "A table drawn as it is (lipgloss/table). One row per line, cells split by |, the first line is the header. For rows the user moves through, use Table under Widgets.",
 		Props: group([]PropSpec{
 			{Name: "rows", Label: "Rows", Type: TypeText, Group: "Content", Default: "Name | Role\nAda | Admin\nLinus | Maintainer"},
 			{Name: "tableBorder", Label: "Lines", Type: TypeEnum, Group: "Content", Default: "rounded", Options: tableBorders},
@@ -170,7 +173,7 @@ func listEmit(g *Emitter, l *Leaf) string {
 	var build func(items []*outline, indent string) string
 	build = func(items []*outline, indent string) string {
 		var b strings.Builder
-		b.WriteString("list.New(\n")
+		b.WriteString("lglist.New(\n")
 		for _, it := range items {
 			b.WriteString(indent + "\t" + strconv.Quote(it.text) + ",\n")
 			if len(it.children) > 0 {
@@ -321,7 +324,7 @@ func tableEmit(g *Emitter, l *Leaf) string {
 		return strings.Join(q, ", ")
 	}
 	var b strings.Builder
-	b.WriteString("table.New().\n")
+	b.WriteString("lgtable.New().\n")
 	b.WriteString("\t\tBorder(" + borders[l.P.String("tableBorder")].code + ").\n")
 	b.WriteString("\t\tBorderStyle(" + line + ").\n")
 	if l.P.Bool("rowLines") {
@@ -331,7 +334,7 @@ func tableEmit(g *Emitter, l *Leaf) string {
 		b.WriteString("\t\tBorderColumn(false).\n")
 	}
 	b.WriteString("\t\tStyleFunc(func(row, _ int) lipgloss.Style {\n")
-	b.WriteString("\t\t\tif row == table.HeaderRow {\n\t\t\t\treturn " + header + "\n\t\t\t}\n")
+	b.WriteString("\t\t\tif row == lgtable.HeaderRow {\n\t\t\t\treturn " + header + "\n\t\t\t}\n")
 	b.WriteString("\t\t\treturn " + cell + "\n\t\t}).\n")
 	b.WriteString("\t\tHeaders(" + quote(headers) + ")")
 	for _, r := range rows {

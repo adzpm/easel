@@ -6,7 +6,9 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+	"testing/synctest"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/adzpm/easel/core/doc"
@@ -58,6 +60,11 @@ func eachNode(d *doc.Document, fn func(n *doc.Node)) {
 // all its blocks draws them as a plain column of the same width does, at
 // several terminal sizes and after resizes.
 func TestViewportShowsItsBlocksLikeAColumn(t *testing.T) {
+	// On a fake clock: a stopwatch shows the same time in both renders.
+	synctest.Test(t, viewportsLikeColumns)
+}
+
+func viewportsLikeColumns(t *testing.T) {
 	vk := Builtin.Kind("viewport")
 	ck := Builtin.Kind("container")
 	sizes := [][2]int{{80, 24}, {44, 14}, {120, 40}, {30, 9}}
@@ -132,10 +139,11 @@ func TestViewportShowsItsBlocksLikeAColumn(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				app.Start()
 				for _, size := range sizes {
 					app.Run(tea_resize(size))
 				}
-				r, err := app.Render()
+				r, err := app.Render(nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -153,8 +161,8 @@ func TestViewportShowsItsBlocksLikeAColumn(t *testing.T) {
 }
 
 func tea_resize(size [2]int) any {
-	msg, _ := (&App{}).Msg(Event{Type: "resize", Width: size[0], Height: size[1]})
-	return msg
+	msgs, _ := (&App{}).Msgs(Event{Type: "resize", Width: size[0], Height: size[1]})
+	return msgs[0]
 }
 
 // TestFixedWidgetsKeepTheirSize: a widget the layout sizes, whose box has a
@@ -198,14 +206,15 @@ func TestFixedWidgetsKeepTheirSize(t *testing.T) {
 							continue
 						}
 						room := sz.Value - bx.border.H() - bx.padding.H()
-						least := 12
+						least := max(12, leastWidth(p))
 						if axis == "height" {
 							room, least = sz.Value-bx.border.V()-bx.padding.V(), 3
 						}
 						// Lines wrap when the box is narrow (a text area's
-						// placeholder below its prompt and line numbers): the
-						// height holds only with room across.
-						if room < least || (axis == "height" && b.Inner.W < 20) {
+						// placeholder below its prompt and line numbers, a
+						// table's header): the height holds only with room
+						// across.
+						if room < least || (axis == "height" && b.Inner.W < max(20, leastWidth(p))) {
 							continue
 						}
 						got := b.W
@@ -226,6 +235,22 @@ func TestFixedWidgetsKeepTheirSize(t *testing.T) {
 	}
 }
 
+// leastWidth is the width a widget needs not to wrap: a table's columns, a
+// file picker's rows.
+func leastWidth(p Props) int {
+	switch p.kind.Name {
+	case "datatable":
+		n := 0
+		for _, c := range tableColumns(p) {
+			n += c.Width + 2
+		}
+		return n
+	case "filepicker":
+		return 60
+	}
+	return 0
+}
+
 // inViewportBox reports whether a box is inside a viewport, which cuts it.
 func inViewportBox(byID map[string]Box, b Box) bool {
 	for p, ok := byID[b.Parent]; ok; p, ok = byID[p.Parent] {
@@ -241,7 +266,7 @@ func inViewportBox(byID map[string]Box, b Box) bool {
 func TestSignupTermsWrap(t *testing.T) {
 	d := loadSamples(t)["signup"]
 	app := play(t, d, "s_form", seq(resize(80, 30), keys("f1")))
-	r, err := app.Render()
+	r, err := app.Render(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,4 +296,76 @@ func lineDiff(a, b string) string {
 		}
 	}
 	return strings.Join(out, "\n")
+}
+
+// TestBackgroundsHaveNoHoles: a container with a background shows it in
+// every cell its children leave: the gaps between them, the lines beside a
+// shorter child and the cells after a narrower one. (Version 2 documents
+// drew those cells without it.)
+func TestBackgroundsHaveNoHoles(t *testing.T) {
+	checked := 0
+	for name, d := range intentDocs(t) {
+		d = copyDoc(t, d)
+		nodes := map[string]*doc.Node{}
+		eachNode(d, func(n *doc.Node) { nodes[n.ID] = n })
+		for _, s := range d.Screens {
+			s.Overlays, s.Keys = nil, nil // overlays cover the screen
+			for _, size := range [][2]int{{80, 24}, {120, 40}, {44, 14}} {
+				r, err := Render(Builtin, d, RenderRequest{Screen: s.ID, Width: size[0], Height: size[1]})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(r.Warnings) > 0 {
+					continue // content wider than its box wraps
+				}
+				bg := make([][]int, r.Height)
+				for y := range bg {
+					bg[y] = make([]int, r.Width)
+					for x := range bg[y] {
+						bg[y][x] = -1
+					}
+					if y < len(r.Grid.Rows) {
+						for _, run := range r.Grid.Rows[y] {
+							for x := run.X; x < run.X+run.W && x < r.Width; x++ {
+								bg[y][x] = run.Bg
+							}
+						}
+					}
+				}
+				children := map[string][]Box{}
+				for _, b := range r.Boxes {
+					children[b.Parent] = append(children[b.Parent], b)
+				}
+				for _, b := range r.Boxes {
+					n := nodes[b.ID]
+					if n == nil || n.Kind != "container" {
+						continue
+					}
+					c, _ := n.Props["background"].(string)
+					if c == "" || b.Inner.X+b.Inner.W > r.Width || b.Inner.Y+b.Inner.H > r.Height {
+						continue
+					}
+					want := colorInt(lipgloss.Color(c))
+					for y := b.Inner.Y; y < b.Inner.Y+b.Inner.H; y++ {
+					cells:
+						for x := b.Inner.X; x < b.Inner.X+b.Inner.W; x++ {
+							for _, ch := range children[b.ID] {
+								o := ch.Outer
+								if x >= o.X && x < o.X+o.W && y >= o.Y && y < o.Y+o.H {
+									continue cells
+								}
+							}
+							if bg[y][x] != want {
+								t.Fatalf("%s, screen %s at %v: the container %s has a hole at %d,%d (background %x, want %x)", name, s.Name, size, n.ID, x, y, bg[y][x], want)
+							}
+							checked++
+						}
+					}
+				}
+			}
+		}
+	}
+	if checked < 1000 {
+		t.Fatalf("only %d cells checked", checked)
+	}
 }

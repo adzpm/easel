@@ -7,16 +7,19 @@
 
   let { editor }: { editor: Editor } = $props();
 
-  // The palette, by category: Lip Gloss blocks, then the Bubbles widgets.
+  // The palette, by category: the Lip Gloss blocks, then the Bubbles
+  // widgets by what they are for. A Lip Gloss list or table only draws;
+  // the widgets of the same name are the ones the user moves through.
+  const WIDGETS = ['Input', 'Data', 'Status'];
   const groups = $derived.by(() => {
     const out: { name: string; kinds: typeof editor.core.kinds }[] = [];
     for (const k of editor.core.kinds.filter((x) => x.palette)) {
-      const name = k.category === 'Bubbles' ? 'Bubbles' : 'Blocks';
+      const name = WIDGETS.includes(k.category) ? k.category : 'Blocks';
       let g = out.find((x) => x.name === name);
       if (!g) out.push((g = { name, kinds: [] }));
       g.kinds.push(k);
     }
-    return out;
+    return out.sort((a, b) => ['Blocks', ...WIDGETS].indexOf(a.name) - ['Blocks', ...WIDGETS].indexOf(b.name));
   });
   const components = $derived(editor.doc.components ?? []);
 
@@ -50,7 +53,7 @@
   <section class="insert" aria-label="Insert">
     <h2 class="section-title">Insert</h2>
     {#each groups as g, gi (g.name)}
-    {#if gi > 0}<h3 class="sub">{g.name}</h3>{/if}
+    {#if gi === 1}<h3 class="sub widgets" title="Bubbles: widgets with state, which the screen runs">Widgets · {g.name}</h3>{:else if gi > 1}<h3 class="sub">{g.name}</h3>{/if}
     <div class="tiles">
       {#each g.kinds as k (k.name)}
         <button

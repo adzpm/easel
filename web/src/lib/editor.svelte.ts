@@ -1,10 +1,11 @@
 // The editor state: the document, what the canvas shows, the selection, the
 // undo history and the edit actions every part of the UI calls.
 
+import { untrack } from 'svelte';
 import { Core, CoreError } from './core';
 import * as D from './doc';
-import { MOD as MOD_KEY } from './files';
-import type { Action, Binding, Component, EaselDocument, EaselNode, Frame, Kind, PlayEvent, PropValue, RenderResult, Target } from './types';
+import { download, MOD as MOD_KEY } from './files';
+import type { Action, Binding, Component, EaselDocument, EaselNode, Frame, Kind, PlayEvent, PropValue, RenderResult, Target, VerbSpec } from './types';
 
 export const STORAGE_KEY = 'easel.document.v1';
 /** Where a stored project that could not be opened is kept, untouched. */
@@ -40,8 +41,9 @@ export interface DropTarget {
   row?: { id: string; pos: 'before' | 'after' | 'inside'; depth: number };
 }
 
+/** A step of the undo history: the document's JSON, and what the editor showed. */
 interface Snapshot {
-  doc: EaselDocument;
+  doc: string;
   target: Target;
   selection: string | null;
 }
@@ -69,13 +71,42 @@ export function recoveryFile(raw: string): string {
   return raw;
 }
 
+/** What changed for a design made with an earlier version of easel. */
+/**
+ * What changed for a document made with an earlier easel: the note about
+ * backgrounds only when the document has one.
+ */
+export function migrationNote(version: number, backgrounds: boolean): string {
+  const changes: string[] = [];
+  if (version <= 1) changes.push('it now quits on q and ctrl+c through an app key binding');
+  if (version <= 2 && backgrounds) changes.push('backgrounds now fill the gaps between blocks');
+  if (!changes.length) return 'It was made with an earlier easel and opens as it was.';
+  return `It was made with an earlier easel: ${changes.join(', and ')}.`;
+}
+
 export class Editor {
   readonly core: Core;
-  doc = $state<EaselDocument>(D.starterDocument());
+  /**
+   * The document. It is a plain object, not a deep reactive one: edits
+   * change it in place, then replace it by a fresh copy (see commit), so
+   * what reads it follows every edit without tracking each of its
+   * thousands of values.
+   */
+  doc = $state.raw<EaselDocument>(D.starterDocument());
+  /** Counts the documents loaded into the core; the canvas follows it. */
+  docVersion = $state(0);
+  /** The JSON of the document the core holds. */
+  private current = '';
   target = $state<Target>({ type: 'screen', id: 's_main' });
   selection = $state<string | null>(null);
   size = $state({ w: 80, h: 24 });
-  collapsed = $state<Record<string, boolean>>({});
+  /** The containers folded in the layer tree (replaced whole by fold). */
+  collapsed = $state.raw<Record<string, boolean>>({});
+
+  /** Folds or unfolds a container in the layer tree. */
+  fold(id: string, on: boolean) {
+    this.collapsed = { ...this.collapsed, [id]: on };
+  }
   status = $state<{ text: string; tone: 'info' | 'error'; at: number } | null>(null);
   exportOpen = $state(false);
   zoom = $state(1);
@@ -88,8 +119,8 @@ export class Editor {
 
   canUndo = $state(false);
   canRedo = $state(false);
-  private past: string[] = [];
-  private future: string[] = [];
+  private past: Snapshot[] = [];
+  private future: Snapshot[] = [];
   private lastKey = '';
   private lastTime = 0;
   private clipboard: string | null = null;
@@ -106,6 +137,30 @@ export class Editor {
   private lastWritten: string | null = null;
   private saveFailed = false;
 
+  /**
+   * The project as an earlier easel stored it, when this browser had no
+   * room to keep it beside the migrated one: the editor saves nothing here
+   * (which would overwrite it) until the user downloads it or lets it go.
+   */
+  unsavedOriginal = $state<{ raw: string; version: number } | null>(null);
+
+  /** Downloads the original the browser could not keep, then saves as usual. */
+  downloadOriginal() {
+    const o = this.unsavedOriginal;
+    if (!o) return;
+    download(`project-before-version-${o.version + 1}.easel.json`, recoveryFile(o.raw), 'application/json');
+    this.releaseOriginal();
+  }
+
+  /** Lets the original go: the project saves in this browser again. */
+  releaseOriginal() {
+    this.unsavedOriginal = null;
+    this.flush();
+  }
+
+  /** The version of the stored project when it had to be migrated. */
+  private savedVersion = 0;
+
   constructor(core: Core) {
     this.core = core;
     const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
@@ -113,21 +168,26 @@ export class Editor {
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
-        const s = (parsed && typeof parsed === 'object' && 'format' in parsed ? { doc: parsed } : parsed) as Partial<Snapshot> & {
+        const s = (parsed && typeof parsed === 'object' && 'format' in parsed ? { doc: parsed } : parsed) as {
+          doc?: EaselDocument;
+          target?: Target;
           size?: { w: number; h: number };
         };
         if (!s || typeof s !== 'object' || !s.doc) throw new Error('it holds no easel document');
         const version = (s.doc as { version?: unknown }).version;
         const doc = core.migrate(s.doc);
         if (typeof version === 'number' && version < doc.version) {
+          this.savedVersion = version;
           // Keep the stored text as it was: older versions of easel open it.
           try {
             const key = MIGRATED_PREFIX + version;
             if (localStorage.getItem(key) === null) localStorage.setItem(key, saved);
             migrated = true;
           } catch {
-            // Storage is full: keep the stored text as it is; the migrated
-            // project saves on the next edit.
+            // Storage is full: the original cannot be kept beside the
+            // project. Saving here would overwrite it, so nothing is saved
+            // until the user has a copy (see unsavedOriginal).
+            this.unsavedOriginal = { raw: saved, version };
           }
         }
         this.doc = doc;
@@ -152,8 +212,23 @@ export class Editor {
       }
     }
     if (!D.roots(this.doc, this.target).length) this.target = { type: 'screen', id: this.doc.screens[0].id };
+    this.commit();
+    this.draw();
+    // The canvas follows what it shows.
+    $effect.root(() => {
+      $effect(() => {
+        void this.docVersion;
+        void this.target;
+        void this.size;
+        void this.revealed;
+        untrack(() => this.drawSoon());
+      });
+    });
     // The original is kept: save the project in the current version.
-    if (migrated) this.persist();
+    if (migrated) {
+      this.persist();
+      this.say(migrationNote(this.savedVersion, D.hasBackgrounds(this.doc)) + ' The original is kept in this browser.');
+    }
     if (typeof window !== 'undefined') {
       window.addEventListener('storage', (e) => {
         if (e.key === STORAGE_KEY && e.newValue !== null && e.newValue !== this.lastWritten && !this.recovery) {
@@ -167,7 +242,8 @@ export class Editor {
   /** Leaves the recovery screen with a new project; the backup stays. */
   recoverWithNewProject() {
     this.recovery = null;
-    D.replaceDocument(this.doc, D.starterDocument());
+    this.doc = D.starterDocument();
+    this.commit();
     this.show({ type: 'screen', id: this.doc.screens[0].id });
     this.flush();
   }
@@ -178,10 +254,11 @@ export class Editor {
     this.conflict = false;
     if (!saved) return;
     try {
-      const s = JSON.parse(saved) as Snapshot;
+      const s = JSON.parse(saved) as { doc: unknown; target: Target };
       const doc = this.core.migrate(s.doc);
       this.past.push(this.snapshot());
-      D.replaceDocument(this.doc, doc);
+      this.doc = doc;
+      this.commit();
       this.target = D.roots(this.doc, s.target).length ? s.target : { type: 'screen', id: this.doc.screens[0].id };
       this.selection = null;
       this.lastWritten = saved;
@@ -200,17 +277,43 @@ export class Editor {
 
   // ----- rendering -----
 
-  /** The canvas content, rendered by the core whenever the document changes. */
-  result = $derived.by((): { ok: RenderResult } | { error: string } => {
-    if (this.play) return { ok: this.play.frame.result };
+  /**
+   * The design on the canvas. The core draws it again at the next frame
+   * after the document, the screen shown, the size or the overlay being
+   * edited changed: an edit (a key typed in a field) shows at once, and a
+   * large design's canvas follows a frame later, drawn once for all the
+   * edits of that frame.
+   */
+  design = $state.raw<{ ok: RenderResult } | { error: string }>({ error: 'Loading the design' });
+  /** Set while the canvas is behind the document: it draws at the next frame. */
+  drawPending = $state(false);
+
+  /** Draws the design now. */
+  private draw() {
     const t = this.target;
     try {
       const target = t.type === 'screen' ? { screen: t.id } : { component: t.id };
-      return { ok: this.core.render(this.doc, target, this.size.w, this.size.h, this.revealed) };
+      this.design = { ok: this.core.renderLoaded(target, this.size.w, this.size.h, this.revealed) };
     } catch (e) {
-      return { error: e instanceof CoreError ? e.message : String(e) };
+      this.design = { error: e instanceof CoreError ? e.message : String(e) };
     }
-  });
+  }
+
+  /** Draws the design once the browser has shown the edit (after the next frame). */
+  private drawSoon() {
+    if (this.drawPending) return;
+    this.drawPending = true;
+    const later = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn: () => void) => fn();
+    later(() =>
+      setTimeout(() => {
+        this.drawPending = false;
+        this.draw();
+      }, 0),
+    );
+  }
+
+  /** What the canvas shows: the design, or the running one while playing. */
+  result = $derived.by((): { ok: RenderResult } | { error: string } => (this.play ? { ok: this.play.frame.result } : this.design));
 
   /** The overlay being edited, drawn even when it starts hidden. */
   get revealed(): string[] {
@@ -234,14 +337,39 @@ export class Editor {
     if (t.type !== 'screen') return this.say('Play runs a screen: open one first', 'error');
     this.stopPlay();
     try {
-      const frame = this.core.playStart($state.snapshot(this.doc) as EaselDocument, t.id, this.size.w, this.size.h);
+      const frame = this.core.playStart(this.doc, t.id, this.size.w, this.size.h);
       this.play = { session: frame.session, frame };
+      if (this.stopsOn(frame)) return;
     } catch (e) {
       return this.say('Cannot play: ' + (e as Error).message, 'error');
     }
     this.playStarted = performance.now();
     this.ticked = {};
-    this.playTimer = setInterval(() => this.tick(), 50);
+    this.playTimer = setInterval(() => this.tick(), 16);
+  }
+
+  /**
+   * Stops Play, with a message, on a frame the program would not go past:
+   * it quit or crashed, or the core met what it cannot follow faithfully.
+   */
+  private stopsOn(frame: Frame): boolean {
+    let msg: string;
+    let tone: 'info' | 'error' = 'error';
+    if (frame.quit) {
+      msg = 'The program quit: Play stopped';
+      tone = 'info';
+    } else if (frame.crash) {
+      msg = `The program would crash here (${frame.crash}): Play stopped`;
+    } else if (frame.unknown?.length) {
+      msg = `The program gave a command easel does not know (${frame.unknown.join(', ')}): Play stopped, since the canvas may no longer match the program. Please report it.`;
+    } else if (frame.truncated) {
+      msg = "The program's commands kept answering each other without end: Play stopped, since the canvas may no longer match the program.";
+    } else {
+      return false;
+    }
+    this.stopPlay();
+    this.say(msg, tone);
+    return true;
   }
 
   stopPlay() {
@@ -256,33 +384,38 @@ export class Editor {
     try {
       const frame = this.core.playSend(this.play.session, events);
       this.play = { session: frame.session, frame };
-      if (frame.quit) {
-        this.stopPlay();
-        this.say('The program quit: Play stopped');
-      } else if (frame.crash) {
-        this.stopPlay();
-        this.say(`The program would crash here (${frame.crash}): Play stopped`, 'error');
-      }
+      this.stopsOn(frame);
     } catch (e) {
       this.stopPlay();
       this.say('Play stopped: ' + (e as Error).message, 'error');
     }
   }
 
-  /** Sends the spinner ticks that are due. */
+  /**
+   * Sends every tick that is due, so that widgets keep real time whatever
+   * their interval (a 10 ms timer, 60 fps animation frames) and however
+   * late the poll runs. Ticks are sent in time order across widgets. A tab
+   * the browser throttled or put to sleep would owe thousands at once: past
+   * maxCatchUp ms of backlog, the clock skips ahead instead, as if Play had
+   * been paused (the program would have run on, but a burst of that size
+   * would freeze the editor).
+   */
   private tick() {
     if (!this.play) return;
+    const maxCatchUp = 2000;
     const now = performance.now() - this.playStarted;
-    const events: PlayEvent[] = [];
-    for (const sp of this.play.frame.spinners ?? []) {
+    const due: { at: number; event: PlayEvent }[] = [];
+    for (const sp of this.play.frame.tickers ?? []) {
       const key = sp.screen + ' ' + sp.path;
-      const due = Math.floor(now / Math.max(16, sp.interval));
-      if (due > (this.ticked[key] ?? 0)) {
-        this.ticked[key] = due;
-        events.push({ type: 'tick', screen: sp.screen, path: sp.path });
-      }
+      const interval = Math.max(1, sp.interval);
+      const last = Math.floor(now / interval);
+      let from = (this.ticked[key] ?? 0) + 1;
+      if ((last - from) * interval > maxCatchUp) from = last - Math.floor(maxCatchUp / interval);
+      for (let n = from; n <= last; n++) due.push({ at: n * interval, event: { type: 'tick', screen: sp.screen, path: sp.path } });
+      this.ticked[key] = Math.max(this.ticked[key] ?? 0, last);
     }
-    this.sendPlay(events);
+    due.sort((a, b) => a.at - b.at);
+    this.sendPlay(due.map((d) => d.event));
   }
 
   kind(name: string): Kind | undefined {
@@ -291,39 +424,57 @@ export class Editor {
 
   // ----- history -----
 
-  private snapshot(): string {
-    return JSON.stringify({ doc: this.doc, target: this.target, selection: this.selection });
+  private snapshot(): Snapshot {
+    return { doc: this.current, target: this.target, selection: this.selection };
   }
 
-  private restore(json: string) {
-    const s = JSON.parse(json) as Snapshot;
-    this.doc = s.doc;
-    this.target = D.roots(s.doc, s.target).length ? s.target : { type: 'screen', id: s.doc.screens[0].id };
-    this.selection = s.selection && D.findNode(s.doc, s.selection) ? s.selection : null;
+  private restore(s: Snapshot) {
+    this.commit(s.doc);
+    this.target = D.roots(this.doc, s.target).length ? s.target : { type: 'screen', id: this.doc.screens[0].id };
+    this.selection = s.selection && D.findNode(this.doc, s.selection) ? s.selection : null;
   }
 
   /**
-   * Runs one edit of the document. Edits with the same coalesce key in quick
-   * succession (typing, dragging a handle) undo as one step.
+   * Loads the document into the core (which checks it: this throws when
+   * the core rejects it) and makes everything that shows it follow. json
+   * is its JSON, when known.
+   */
+  private commit(json = JSON.stringify(this.doc)) {
+    this.core.load(json);
+    this.current = json;
+    // A new copy, every object of it new: what shows a part of the
+    // document (a binding, a component, a layer row) sees that it changed.
+    this.doc = JSON.parse(json) as EaselDocument;
+    this.docVersion++;
+  }
+
+  /**
+   * Runs one edit of the document. Edits with the same coalesce key undo as
+   * one step: text typed into one field in quick succession ("type:" keys),
+   * or the moves of one drag ("drag:" keys, one per gesture). Every other
+   * edit (a button, a choice, + Row, Remove) is a step of its own.
    */
   edit(fn: (doc: EaselDocument) => void, coalesce?: string, what = 'That change'): boolean {
     const before = this.snapshot();
     fn(this.doc);
     // Deleting a screen or an overlay takes the bindings that show it along,
     // and focus paths that lead nowhere go.
-    const dropped = D.dropDanglingBindings(this.doc);
+    const droppedKeys = D.dropDanglingBindings(this.doc);
+    const droppedEvents = D.pruneEvents(this.doc, (k, ev) => !!this.kind(k)?.widget?.events?.some((e) => e.name === ev));
+    const droppedTells = D.pruneWidgetActions(this.doc, (k, verb) => !!this.kind(k)?.widget?.verbs?.some((v) => v.name === verb));
     D.pruneFocus(this.doc, (k) => !!this.kind(k)?.widget?.focusable);
     // Nothing the core rejects enters the history or the browser storage:
     // a document that does not validate could not be opened again.
     try {
-      this.core.validate(this.doc);
+      this.commit();
     } catch (e) {
       this.restore(before);
       this.say(`${what} was not made: ${(e as Error).message}`, 'error');
       return false;
     }
     const now = performance.now();
-    if (!(coalesce && coalesce === this.lastKey && now - this.lastTime < 1200)) {
+    const joins = !!coalesce && coalesce === this.lastKey && (coalesce.startsWith('drag:') || now - this.lastTime < 1200);
+    if (!joins) {
       this.past.push(before);
       if (this.past.length > 300) this.past.shift();
     }
@@ -331,7 +482,12 @@ export class Editor {
     this.lastTime = now;
     this.future = [];
     this.afterChange();
-    if (dropped) this.say(`Removed ${dropped} key binding${dropped > 1 ? 's' : ''} that showed what was deleted`);
+    const removed = [
+      droppedKeys ? `${droppedKeys} key binding${droppedKeys > 1 ? 's' : ''} that showed what was deleted` : '',
+      droppedEvents ? `${droppedEvents} event binding${droppedEvents > 1 ? 's' : ''} whose widget is gone` : '',
+      droppedTells ? `${droppedTells} binding${droppedTells > 1 ? 's' : ''} that told a deleted widget what to do` : '',
+    ].filter(Boolean);
+    if (removed.length) this.say(`Removed ${removed.join(' and ')}`);
     return true;
   }
 
@@ -370,9 +526,11 @@ export class Editor {
   /** Saves to this browser now, unless that would overwrite other work. */
   flush() {
     clearTimeout(this.saveTimer);
-    if (this.recovery || this.conflict) return;
+    if (this.recovery || this.conflict || this.unsavedOriginal) return;
     try {
-      const text = JSON.stringify({ doc: this.doc, target: this.target, size: this.size });
+      // The document's JSON is the one the core holds: it is not encoded
+      // again.
+      const text = '{"doc":' + this.current + ',"target":' + JSON.stringify(this.target) + ',"size":' + JSON.stringify(this.size) + '}';
       if (text === this.lastWritten) return;
       localStorage.setItem(STORAGE_KEY, text);
       this.lastWritten = text;
@@ -446,13 +604,13 @@ export class Editor {
         break;
       case 'in':
         if (cur.children?.length) {
-          if (this.collapsed[cur.id]) this.collapsed[cur.id] = false;
+          if (this.collapsed[cur.id]) this.fold(cur.id, false);
           else this.select(cur.children[0].id);
         }
         break;
       case 'out': {
         if (cur.children?.length && !this.collapsed[cur.id]) {
-          this.collapsed[cur.id] = true;
+          this.fold(cur.id, true);
           break;
         }
         const p = this.selected;
@@ -531,30 +689,42 @@ export class Editor {
     this.select(id);
   }
 
-  setProp(id: string, name: string, value: PropValue | undefined) {
+  /**
+   * Sets a prop. typing names the text field the value was typed into (a
+   * cell of a list has its own): typing there in quick succession undoes as
+   * one step. Without it, the change is a step of its own.
+   */
+  setProp(id: string, name: string, value: PropValue | undefined, typing?: string) {
     this.edit((doc) => {
       const p = D.findNode(doc, id);
-      if (p) D.setProp(p.node, name, value);
-    }, `prop:${id}:${name}`);
+      if (!p) return;
+      D.setProp(p.node, name, value);
+      // The lists that follow this one (a table's rows and its columns)
+      // drop the cells of the items it no longer has.
+      for (const spec of this.kind(p.node.kind)?.props ?? []) {
+        if (spec.follows === name) D.pruneFollowing(p.node, spec.name, name);
+      }
+    }, typing === undefined ? undefined : `type:prop:${id}:${name}:${typing}`);
   }
 
-  rename(id: string, name: string) {
+  /** Renames a block; typed says it is typed into the name field as it goes. */
+  rename(id: string, name: string, typed = false) {
     this.edit((doc) => {
       const p = D.findNode(doc, id);
       if (!p) return;
       if (name.trim()) p.node.name = name.trim();
       else delete p.node.name;
-    }, `name:${id}`);
+    }, typed ? `type:name:${id}` : undefined);
   }
 
-  /** Sets fixed sizes in whole cells. */
-  resize(id: string, w: number | null, h: number | null) {
+  /** Sets fixed sizes in whole cells; the moves of one drag (gesture) undo as one step. */
+  resize(id: string, w: number | null, h: number | null, gesture = 0) {
     this.edit((doc) => {
       const p = D.findNode(doc, id);
       if (!p) return;
       if (w !== null) D.setProp(p.node, 'width', { mode: 'fixed', value: Math.max(0, Math.round(w)) });
       if (h !== null) D.setProp(p.node, 'height', { mode: 'fixed', value: Math.max(0, Math.round(h)) });
-    }, `resize:${id}`);
+    }, `drag:resize:${id}:${gesture}`);
   }
 
   deleteSelection() {
@@ -739,7 +909,7 @@ export class Editor {
     this.edit((doc) => {
       const s = doc.screens.find((x) => x.id === id) ?? doc.components?.find((x) => x.id === id);
       if (s) s.name = name.trim();
-    }, `rename:${id}`);
+    });
   }
 
   addOverlay() {
@@ -795,7 +965,7 @@ export class Editor {
       const all = [...(doc.keys ?? []), ...doc.screens.flatMap((s) => s.keys ?? [])];
       const b = D.newBinding(doc, D.uniqueName(all.map((x) => x.name ?? ''), 'Key'), [], 'none');
       // A binding needs a key: the first free one of the safe pool.
-      const used = all.flatMap((x) => x.keys);
+      const used = all.flatMap((x) => x.keys ?? []);
       b.keys = [this.safeKeys().find((k) => !used.includes(k)) ?? 'f1'];
       id = b.id;
       if (scope === 'app') {
@@ -811,22 +981,95 @@ export class Editor {
     if (id) this.openBinding = id;
   }
 
+  /**
+   * Adds an event binding on a screen: the first event of its widgets
+   * that has none yet.
+   */
+  addEvent(scope: string) {
+    const r = this.result;
+    const s = this.doc.screens.find((x) => x.id === scope);
+    if (!s || !('ok' in r)) return;
+    const taken = (s.keys ?? []).filter((b) => b.event).map((b) => b.event!.path + ' ' + b.event!.name);
+    let free: { path: string; name: string; label: string } | undefined;
+    for (const src of r.ok.events ?? []) {
+      for (const ev of this.kind(src.kind)?.widget?.events ?? []) {
+        if (!free && !taken.includes(src.path + ' ' + ev.name)) free = { path: src.path, name: ev.name, label: ev.label };
+      }
+    }
+    if (!free) return this.say('Every event of the widgets on this screen has a binding', 'error');
+    let id = '';
+    const event = { path: free.path, name: free.name };
+    this.edit(
+      (doc) => {
+        const sc = doc.screens.find((x) => x.id === scope);
+        if (!sc) return;
+        const all = [...(doc.keys ?? []), ...doc.screens.flatMap((x) => x.keys ?? [])];
+        const b = D.newBinding(doc, D.uniqueName(all.map((x) => x.name ?? ''), free.label), [], 'none');
+        delete b.keys;
+        b.event = event;
+        id = b.id;
+        if (!sc.keys) sc.keys = [];
+        sc.keys.push(b);
+      },
+      undefined,
+      'The new event binding',
+    );
+    if (id) this.openBinding = id;
+  }
+
   updateBinding(scope: string, id: string, patch: Partial<Binding>, coalesce = true) {
     this.edit(
       (doc) => {
         const b = this.bindingsOf(doc, scope)?.find((x) => x.id === id);
         if (!b) return;
         Object.assign(b, patch);
-        if (patch.action && patch.action !== 'screen' && patch.action !== 'overlay') delete b.target;
+        if (patch.action && patch.action !== 'screen' && patch.action !== 'overlay' && patch.action !== 'widget') delete b.target;
+        if (patch.action && patch.action !== 'widget') delete b.verb;
         if (b.help === '') delete b.help;
       },
-      coalesce ? `binding:${id}:${Object.keys(patch).join()}` : undefined,
+      coalesce ? `type:binding:${id}:${Object.keys(patch).join()}` : undefined,
       'That key binding',
     );
   }
 
+  /** The widgets of a screen a binding can tell something, with each verb. */
+  verbSources(scope: string): { path: string; label: string; verb: VerbSpec }[] {
+    const r = this.result;
+    if (scope === 'app' || !('ok' in r) || this.target.type !== 'screen' || this.target.id !== scope) return [];
+    return (r.ok.events ?? []).flatMap((src) => (this.kind(src.kind)?.widget?.verbs ?? []).map((verb) => ({ path: src.path, label: src.label, verb })));
+  }
+
+  /**
+   * Points an event binding at another event. A binding still named after
+   * its event, as it was made ("Item chosen", or "Item chosen 2"), takes the
+   * name of the new one; a name the user chose stays.
+   */
+  setBindingEvent(scope: string, id: string, event: { path: string; name: string }) {
+    const sc = this.doc.screens.find((s) => s.id === scope);
+    const b = this.bindingsOf(this.doc, scope)?.find((x) => x.id === id);
+    if (!sc || !b?.event) return;
+    const labelOf = (ev: { path: string; name: string }) => {
+      const w = D.widgetAt(this.doc, sc, ev.path);
+      return (w && this.kind(w.kind)?.widget?.events?.find((e) => e.name === ev.name)?.label) ?? '';
+    };
+    const old = labelOf(b.event);
+    const patch: Partial<Binding> = { event };
+    const name = b.name ?? '';
+    if (old && (name === old || (name.startsWith(old + ' ') && /^\d+$/.test(name.slice(old.length + 1))))) {
+      const all = [...(this.doc.keys ?? []), ...this.doc.screens.flatMap((x) => x.keys ?? [])].filter((x) => x.id !== id);
+      const label = labelOf(event);
+      if (label) patch.name = D.uniqueName(all.map((x) => x.name ?? ''), label);
+    }
+    this.updateBinding(scope, id, patch, false);
+  }
+
   /** Sets the action of a binding, with a target it can take. */
   setBindingAction(scope: string, id: string, action: Action) {
+    if (action === 'widget') {
+      const w = this.verbSources(scope)[0];
+      if (!w) return this.say('No widget on the screen takes an action (a timer, a stopwatch)', 'error');
+      return this.updateBinding(scope, id, { action, target: w.path, verb: w.verb.name }, false);
+    }
     let target: string | undefined;
     if (action === 'screen') target = this.doc.screens.find((s) => s.id !== scope)?.id ?? this.doc.screens[0].id;
     if (action === 'overlay') target = this.doc.screens.find((s) => s.id === scope)?.overlays?.[0]?.id;
@@ -848,7 +1091,7 @@ export class Editor {
   /** Moves a widget one place up or down the focus order of the screen on the canvas. */
   moveFocus(path: string, delta: -1 | 1) {
     const t = this.target;
-    const r = this.result;
+    const r = this.design;
     if (t.type !== 'screen' || !('ok' in r)) return;
     const order = (r.ok.focus ?? []).map((f) => f.path);
     const i = order.indexOf(path);
@@ -864,7 +1107,7 @@ export class Editor {
   setDocName(name: string) {
     this.edit((doc) => {
       doc.name = name;
-    }, 'docname');
+    });
   }
 
   /** Why a Go module path cannot be used, or "" when it can. */
@@ -879,7 +1122,7 @@ export class Editor {
     this.edit((doc) => {
       if (module.trim()) doc.module = module.trim();
       else delete doc.module;
-    }, 'module');
+    });
   }
 
   // ----- files -----
@@ -896,15 +1139,18 @@ export class Editor {
    */
   open(text: string, fileName = 'the file') {
     let doc: EaselDocument;
+    let version: number;
     try {
-      doc = this.core.migrate(documentOf(JSON.parse(text)));
+      const raw = documentOf(JSON.parse(text));
+      version = Number((raw as { version?: unknown })?.version) || 0;
+      doc = this.core.migrate(raw);
     } catch (e) {
       return this.say(`Cannot open ${fileName}: ${(e as Error).message}`, 'error');
     }
     this.recovery = null;
     this.edit((d) => D.replaceDocument(d, doc));
     this.show({ type: 'screen', id: doc.screens[0].id });
-    this.say(`Opened ${fileName}`);
+    this.say(version && version < doc.version ? `Opened ${fileName}. ${migrationNote(version, D.hasBackgrounds(doc))} The file is unchanged.` : `Opened ${fileName}`);
   }
 
   fileName(): string {

@@ -226,9 +226,20 @@
 
   // Play mode: the canvas takes the keyboard and the design runs.
   const playing = $derived(!!editor.play);
+  // While playing, the keyboard goes to an invisible text field on the
+  // canvas: it takes key presses like the canvas did, and it lets an input
+  // method compose text (Chinese, Japanese, Korean), which goes to the
+  // program as the characters it typed.
+  let ime: HTMLTextAreaElement | undefined = $state();
+  let composing = false;
   $effect(() => {
-    if (playing && stage) stage.focus({ preventScroll: true });
+    if (playing && ime) ime.focus({ preventScroll: true });
   });
+
+  function typeText(text: string) {
+    const keys = [...text].filter((c) => c !== '\n' && c !== '\r').map((c) => ({ type: 'key' as const, key: c === ' ' ? 'space' : c }));
+    if (keys.length) editor.sendPlay(keys);
+  }
   // The terminal follows the preview size while playing.
   $effect(() => {
     const { w, h } = editor.size;
@@ -241,6 +252,8 @@
 
   function onPlayKey(e: KeyboardEvent) {
     if (!editor.play) return;
+    // Keys that go to an input method while it composes are its own.
+    if (e.isComposing || composing || e.key === 'Process') return;
     // Paste comes as a paste event, as a terminal's bracketed paste, and
     // ⌘. or ctrl+. stops Play.
     if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyV' || e.code === 'Period')) return;
@@ -249,6 +262,21 @@
     e.preventDefault();
     e.stopPropagation();
     editor.sendPlay([{ type: 'key', key: k }]);
+  }
+
+  // The mouse wheel scrolls the widget that has the keyboard, as in the
+  // exported program. A trackpad sends many small turns: one step per 40
+  // pixels.
+  let wheelRest = 0;
+  function onPlayWheel(e: WheelEvent) {
+    if (!editor.play) return;
+    e.preventDefault();
+    wheelRest += e.deltaMode === 0 ? e.deltaY : e.deltaY * 40;
+    const steps = Math.trunc(wheelRest / 40);
+    if (!steps) return;
+    wheelRest -= steps * 40;
+    const dir = steps > 0 ? 'down' : 'up';
+    editor.sendPlay(Array.from({ length: Math.min(10, Math.abs(steps)) }, () => ({ type: 'wheel' as const, dir })));
   }
 
   function onPlayPaste(e: ClipboardEvent) {
@@ -267,7 +295,7 @@
 
   function onPointerDown(e: PointerEvent) {
     if (playing) {
-      stage?.focus({ preventScroll: true });
+      ime?.focus({ preventScroll: true });
       return;
     }
     if (e.button !== 0) return;
@@ -300,11 +328,15 @@
     if (p && editor.kind(p.node.kind)?.props.some((s) => s.group === 'Content')) editor.focusProp = 'content';
   }
 
+  // Each drag of a handle is one undo step.
+  let resizeGestures = 0;
+
   function startResize(e: PointerEvent, axis: 'x' | 'y' | 'xy') {
     if (!selectedBox || !editor.selection) return;
     e.stopPropagation();
     e.preventDefault();
     const id = editor.selection;
+    const gesture = ++resizeGestures;
     const { w: w0, h: h0 } = selectedBox;
     const x0 = e.clientX;
     const y0 = e.clientY;
@@ -317,7 +349,7 @@
       const key = `${w}x${h}`;
       if (key !== last) {
         last = key;
-        editor.resize(id, w, h);
+        editor.resize(id, w, h, gesture);
       }
     };
     const up = () => {
@@ -365,6 +397,7 @@
         bind:this={stage}
         tabindex={playing ? 0 : -1}
         data-playing={playing ? '' : undefined}
+        data-pending={editor.drawPending ? '' : undefined}
         data-testid="stage"
         data-cell-w={metrics.w}
         data-cell-h={metrics.h}
@@ -375,12 +408,35 @@
         aria-label={playing ? `Playing ${playScreen}: keys go to the program` : `Canvas: ${targetName} at ${result.width} by ${result.height}`}
         onkeydown={onPlayKey}
         onpaste={onPlayPaste}
+        onwheel={onPlayWheel}
         onpointermove={onPointerMove}
         onpointerleave={() => (hover = null)}
         onpointerdown={onPointerDown}
         ondblclick={onDoubleClick}
       >
         <canvas bind:this={canvas} aria-hidden="true"></canvas>
+        {#if playing}
+          <textarea
+            class="ime"
+            bind:this={ime}
+            aria-label="Keys for the program"
+            autocapitalize="off"
+            autocomplete="off"
+            spellcheck="false"
+            oncompositionstart={() => (composing = true)}
+            oncompositionend={(e) => {
+              composing = false;
+              typeText(e.data ?? '');
+              e.currentTarget.value = '';
+            }}
+            oninput={(e) => {
+              const ev = e as unknown as InputEvent;
+              if (composing || ev.isComposing || ev.inputType === 'insertCompositionText') return;
+              typeText(e.currentTarget.value);
+              e.currentTarget.value = '';
+            }}
+          ></textarea>
+        {/if}
         {#if hoverBox && !editor.drag && !playing}
           <div class="hover" style={px(hoverBox)}></div>
         {/if}
@@ -428,6 +484,21 @@
 </div>
 
 <style>
+  .ime {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 1px;
+    height: 1em;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    resize: none;
+    overflow: hidden;
+    caret-color: transparent;
+    pointer-events: none;
+  }
+
   .viewport {
     flex: 1;
     min-width: 0;

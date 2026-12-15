@@ -2,6 +2,19 @@
   "$defs": {
     "binding": {
       "additionalProperties": false,
+      "description": "A key binding (keys), or on a screen an event binding (event): what runs the action.",
+      "oneOf": [
+        {
+          "required": [
+            "keys"
+          ]
+        },
+        {
+          "required": [
+            "event"
+          ]
+        }
+      ],
       "properties": {
         "action": {
           "enum": [
@@ -11,8 +24,29 @@
             "quit",
             "focusNext",
             "focusPrev",
-            "overlay"
+            "overlay",
+            "widget"
           ]
+        },
+        "event": {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "description": "The event, one of the widget kind's events.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "path": {
+              "description": "The widget: the IDs of the instances that lead to it, then its own, joined by /.",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "name"
+          ],
+          "type": "object"
         },
         "help": {
           "type": "string"
@@ -33,12 +67,17 @@
           "type": "string"
         },
         "target": {
+          "description": "The screen of the screen action, the overlay root of the overlay action, the widget path of the widget action.",
+          "type": "string"
+        },
+        "verb": {
+          "description": "What the widget action tells its widget to do, one of the widget kind's verbs.",
+          "minLength": 1,
           "type": "string"
         }
       },
       "required": [
         "id",
-        "keys",
         "action"
       ],
       "type": "object"
@@ -2627,6 +2666,1417 @@
           "if": {
             "properties": {
               "kind": {
+                "const": "itemlist"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "children": {
+                "maxItems": 0
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "enum": [
+                      "topLeft",
+                      "top",
+                      "topRight",
+                      "left",
+                      "center",
+                      "right",
+                      "bottomLeft",
+                      "bottom",
+                      "bottomRight"
+                    ],
+                    "title": "Anchor"
+                  },
+                  "background": {
+                    "description": "Empty inherits from the container.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Background",
+                    "type": "string"
+                  },
+                  "border": {
+                    "enum": [
+                      "none",
+                      "normal",
+                      "rounded",
+                      "thick",
+                      "double",
+                      "block",
+                      "outerHalfBlock",
+                      "innerHalfBlock",
+                      "hidden",
+                      "ascii"
+                    ],
+                    "title": "Border"
+                  },
+                  "borderBackground": {
+                    "description": "Empty takes the background of the block.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Background",
+                    "type": "string"
+                  },
+                  "borderColor": {
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Color",
+                    "type": "string"
+                  },
+                  "borderSides": {
+                    "items": {
+                      "type": "boolean"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "title": "Sides",
+                    "type": "array"
+                  },
+                  "filtering": {
+                    "description": "/ filters the items by their titles.",
+                    "title": "Filter",
+                    "type": "boolean"
+                  },
+                  "focusable": {
+                    "description": "Whether the widget takes the keyboard in its turn. The screen's focus order sets the turn.",
+                    "title": "Takes focus",
+                    "type": "boolean"
+                  },
+                  "foreground": {
+                    "description": "Empty inherits from the container.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Text color",
+                    "type": "string"
+                  },
+                  "height": {
+                    "additionalProperties": false,
+                    "description": "Hug keeps the list's own height (14 lines), fixed is a number of lines, fill takes the space the container leaves.",
+                    "properties": {
+                      "mode": {
+                        "enum": [
+                          "hug",
+                          "fixed",
+                          "fill"
+                        ]
+                      },
+                      "value": {
+                        "maximum": 1000,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "title": "Height",
+                    "type": "object"
+                  },
+                  "hidden": {
+                    "description": "Start with the overlay hidden; a key binding of the screen shows it.",
+                    "title": "Hidden at start",
+                    "type": "boolean"
+                  },
+                  "infinite": {
+                    "description": "Moving past the last item goes to the first.",
+                    "title": "Wrap around",
+                    "type": "boolean"
+                  },
+                  "itemName": {
+                    "description": "The status bar counts the items with this word and the next.",
+                    "title": "Item word",
+                    "type": "string"
+                  },
+                  "items": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "description": {
+                          "title": "Description",
+                          "type": "string"
+                        },
+                        "title": {
+                          "title": "Title",
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "maxItems": 1000,
+                    "title": "Items",
+                    "type": "array"
+                  },
+                  "itemsName": {
+                    "title": "Items word",
+                    "type": "string"
+                  },
+                  "margin": {
+                    "items": {
+                      "maximum": 100,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "title": "Margin",
+                    "type": "array"
+                  },
+                  "offsetX": {
+                    "maximum": 1000,
+                    "minimum": -1000,
+                    "title": "Offset X",
+                    "type": "integer"
+                  },
+                  "offsetY": {
+                    "maximum": 1000,
+                    "minimum": -1000,
+                    "title": "Offset Y",
+                    "type": "integer"
+                  },
+                  "padding": {
+                    "items": {
+                      "maximum": 100,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "title": "Padding",
+                    "type": "array"
+                  },
+                  "selectedColor": {
+                    "description": "The selected item's color. Empty keeps the Bubbles default.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Selected",
+                    "type": "string"
+                  },
+                  "showDescription": {
+                    "title": "Descriptions",
+                    "type": "boolean"
+                  },
+                  "showHelp": {
+                    "title": "Help",
+                    "type": "boolean"
+                  },
+                  "showPagination": {
+                    "title": "Pages",
+                    "type": "boolean"
+                  },
+                  "showStatusBar": {
+                    "title": "Status bar",
+                    "type": "boolean"
+                  },
+                  "showTitle": {
+                    "title": "Title bar",
+                    "type": "boolean"
+                  },
+                  "title": {
+                    "title": "Title",
+                    "type": "string"
+                  },
+                  "titleColor": {
+                    "description": "The title bar's background. Empty keeps the Bubbles default.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Title bar",
+                    "type": "string"
+                  },
+                  "width": {
+                    "additionalProperties": false,
+                    "description": "Hug keeps the list's own width (40 cells), fixed is a number of cells, fill takes the space the container leaves.",
+                    "properties": {
+                      "mode": {
+                        "enum": [
+                          "hug",
+                          "fixed",
+                          "fill"
+                        ]
+                      },
+                      "value": {
+                        "maximum": 1000,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "title": "Width",
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "datatable"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "children": {
+                "maxItems": 0
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "enum": [
+                      "topLeft",
+                      "top",
+                      "topRight",
+                      "left",
+                      "center",
+                      "right",
+                      "bottomLeft",
+                      "bottom",
+                      "bottomRight"
+                    ],
+                    "title": "Anchor"
+                  },
+                  "background": {
+                    "description": "Empty inherits from the container.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Background",
+                    "type": "string"
+                  },
+                  "border": {
+                    "enum": [
+                      "none",
+                      "normal",
+                      "rounded",
+                      "thick",
+                      "double",
+                      "block",
+                      "outerHalfBlock",
+                      "innerHalfBlock",
+                      "hidden",
+                      "ascii"
+                    ],
+                    "title": "Border"
+                  },
+                  "borderBackground": {
+                    "description": "Empty takes the background of the block.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Background",
+                    "type": "string"
+                  },
+                  "borderColor": {
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Color",
+                    "type": "string"
+                  },
+                  "borderSides": {
+                    "items": {
+                      "type": "boolean"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "title": "Sides",
+                    "type": "array"
+                  },
+                  "columns": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "title": "ID",
+                          "type": "string"
+                        },
+                        "title": {
+                          "title": "Title",
+                          "type": "string"
+                        },
+                        "width": {
+                          "maximum": 200,
+                          "minimum": 1,
+                          "title": "Width",
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "maxItems": 20,
+                    "title": "Columns",
+                    "type": "array"
+                  },
+                  "focusBorderColor": {
+                    "description": "The border color while the widget has the keyboard. Empty keeps the border color.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Focused border",
+                    "type": "string"
+                  },
+                  "focusable": {
+                    "description": "Whether the widget takes the keyboard in its turn. The screen's focus order sets the turn.",
+                    "title": "Takes focus",
+                    "type": "boolean"
+                  },
+                  "foreground": {
+                    "description": "Empty inherits from the container.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Text color",
+                    "type": "string"
+                  },
+                  "headerBorder": {
+                    "description": "A line under the header.",
+                    "title": "Header line",
+                    "type": "boolean"
+                  },
+                  "headerColor": {
+                    "description": "Empty keeps the Bubbles default.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Header",
+                    "type": "string"
+                  },
+                  "height": {
+                    "additionalProperties": false,
+                    "description": "Hug shows every row, fixed is a number of lines (the header included), fill takes the space the container leaves.",
+                    "properties": {
+                      "mode": {
+                        "enum": [
+                          "hug",
+                          "fixed",
+                          "fill"
+                        ]
+                      },
+                      "value": {
+                        "maximum": 1000,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "title": "Height",
+                    "type": "object"
+                  },
+                  "hidden": {
+                    "description": "Start with the overlay hidden; a key binding of the screen shows it.",
+                    "title": "Hidden at start",
+                    "type": "boolean"
+                  },
+                  "margin": {
+                    "items": {
+                      "maximum": 100,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "title": "Margin",
+                    "type": "array"
+                  },
+                  "offsetX": {
+                    "maximum": 1000,
+                    "minimum": -1000,
+                    "title": "Offset X",
+                    "type": "integer"
+                  },
+                  "offsetY": {
+                    "maximum": 1000,
+                    "minimum": -1000,
+                    "title": "Offset Y",
+                    "type": "integer"
+                  },
+                  "padding": {
+                    "items": {
+                      "maximum": 100,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "title": "Padding",
+                    "type": "array"
+                  },
+                  "rows": {
+                    "description": "One text per item of columns, by the item's id.",
+                    "items": {
+                      "additionalProperties": {
+                        "maxLength": 1000,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
+                    "maxItems": 500,
+                    "title": "Rows",
+                    "type": "array"
+                  },
+                  "selectedBackground": {
+                    "description": "Empty keeps the Bubbles default.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Selected background",
+                    "type": "string"
+                  },
+                  "selectedColor": {
+                    "description": "The selected row's text. Empty keeps the Bubbles default.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Selected",
+                    "type": "string"
+                  },
+                  "width": {
+                    "additionalProperties": false,
+                    "description": "Hug fits the columns, fixed is a number of cells, fill takes the space the container leaves.",
+                    "properties": {
+                      "mode": {
+                        "enum": [
+                          "hug",
+                          "fixed",
+                          "fill"
+                        ]
+                      },
+                      "value": {
+                        "maximum": 1000,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "title": "Width",
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "paginator"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "children": {
+                "maxItems": 0
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "activeColor": {
+                    "description": "The dot of the page shown. Empty keeps the Bubbles default.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Current page",
+                    "type": "string"
+                  },
+                  "align": {
+                    "enum": [
+                      "left",
+                      "center",
+                      "right"
+                    ],
+                    "title": "Align"
+                  },
+                  "anchor": {
+                    "enum": [
+                      "topLeft",
+                      "top",
+                      "topRight",
+                      "left",
+                      "center",
+                      "right",
+                      "bottomLeft",
+                      "bottom",
+                      "bottomRight"
+                    ],
+                    "title": "Anchor"
+                  },
+                  "background": {
+                    "description": "Empty inherits from the container.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Background",
+                    "type": "string"
+                  },
+                  "blink": {
+                    "title": "Blink",
+                    "type": "boolean"
+                  },
+                  "bold": {
+                    "title": "Bold",
+                    "type": "boolean"
+                  },
+                  "border": {
+                    "enum": [
+                      "none",
+                      "normal",
+                      "rounded",
+                      "thick",
+                      "double",
+                      "block",
+                      "outerHalfBlock",
+                      "innerHalfBlock",
+                      "hidden",
+                      "ascii"
+                    ],
+                    "title": "Border"
+                  },
+                  "borderBackground": {
+                    "description": "Empty takes the background of the block.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Background",
+                    "type": "string"
+                  },
+                  "borderColor": {
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Color",
+                    "type": "string"
+                  },
+                  "borderSides": {
+                    "items": {
+                      "type": "boolean"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "title": "Sides",
+                    "type": "array"
+                  },
+                  "faint": {
+                    "title": "Faint",
+                    "type": "boolean"
+                  },
+                  "focusable": {
+                    "description": "Whether the widget takes the keyboard in its turn. The screen's focus order sets the turn.",
+                    "title": "Takes focus",
+                    "type": "boolean"
+                  },
+                  "foreground": {
+                    "description": "Empty inherits from the container.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Text color",
+                    "type": "string"
+                  },
+                  "height": {
+                    "additionalProperties": false,
+                    "description": "Hug fits the content, fixed is a number of lines, fill takes the space the container leaves.",
+                    "properties": {
+                      "mode": {
+                        "enum": [
+                          "hug",
+                          "fixed",
+                          "fill"
+                        ]
+                      },
+                      "value": {
+                        "maximum": 1000,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "title": "Height",
+                    "type": "object"
+                  },
+                  "hidden": {
+                    "description": "Start with the overlay hidden; a key binding of the screen shows it.",
+                    "title": "Hidden at start",
+                    "type": "boolean"
+                  },
+                  "inactiveColor": {
+                    "description": "Empty keeps the Bubbles default.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Other pages",
+                    "type": "string"
+                  },
+                  "italic": {
+                    "title": "Italic",
+                    "type": "boolean"
+                  },
+                  "margin": {
+                    "items": {
+                      "maximum": 100,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "title": "Margin",
+                    "type": "array"
+                  },
+                  "offsetX": {
+                    "maximum": 1000,
+                    "minimum": -1000,
+                    "title": "Offset X",
+                    "type": "integer"
+                  },
+                  "offsetY": {
+                    "maximum": 1000,
+                    "minimum": -1000,
+                    "title": "Offset Y",
+                    "type": "integer"
+                  },
+                  "padding": {
+                    "items": {
+                      "maximum": 100,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "title": "Padding",
+                    "type": "array"
+                  },
+                  "page": {
+                    "description": "The page it starts on.",
+                    "maximum": 1000,
+                    "minimum": 1,
+                    "title": "Page",
+                    "type": "integer"
+                  },
+                  "pages": {
+                    "maximum": 1000,
+                    "minimum": 1,
+                    "title": "Pages",
+                    "type": "integer"
+                  },
+                  "reverse": {
+                    "title": "Reverse",
+                    "type": "boolean"
+                  },
+                  "strikethrough": {
+                    "title": "Strikethrough",
+                    "type": "boolean"
+                  },
+                  "style": {
+                    "enum": [
+                      "dots",
+                      "arabic"
+                    ],
+                    "title": "Style"
+                  },
+                  "underline": {
+                    "title": "Underline",
+                    "type": "boolean"
+                  },
+                  "valign": {
+                    "enum": [
+                      "top",
+                      "middle",
+                      "bottom"
+                    ],
+                    "title": "Vertical align"
+                  },
+                  "width": {
+                    "additionalProperties": false,
+                    "description": "Hug fits the content, fixed is a number of cells, fill takes the space the container leaves.",
+                    "properties": {
+                      "mode": {
+                        "enum": [
+                          "hug",
+                          "fixed",
+                          "fill"
+                        ]
+                      },
+                      "value": {
+                        "maximum": 1000,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "title": "Width",
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "timer"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "children": {
+                "maxItems": 0
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "align": {
+                    "enum": [
+                      "left",
+                      "center",
+                      "right"
+                    ],
+                    "title": "Align"
+                  },
+                  "anchor": {
+                    "enum": [
+                      "topLeft",
+                      "top",
+                      "topRight",
+                      "left",
+                      "center",
+                      "right",
+                      "bottomLeft",
+                      "bottom",
+                      "bottomRight"
+                    ],
+                    "title": "Anchor"
+                  },
+                  "background": {
+                    "description": "Empty inherits from the container.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Background",
+                    "type": "string"
+                  },
+                  "blink": {
+                    "title": "Blink",
+                    "type": "boolean"
+                  },
+                  "bold": {
+                    "title": "Bold",
+                    "type": "boolean"
+                  },
+                  "border": {
+                    "enum": [
+                      "none",
+                      "normal",
+                      "rounded",
+                      "thick",
+                      "double",
+                      "block",
+                      "outerHalfBlock",
+                      "innerHalfBlock",
+                      "hidden",
+                      "ascii"
+                    ],
+                    "title": "Border"
+                  },
+                  "borderBackground": {
+                    "description": "Empty takes the background of the block.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Background",
+                    "type": "string"
+                  },
+                  "borderColor": {
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Color",
+                    "type": "string"
+                  },
+                  "borderSides": {
+                    "items": {
+                      "type": "boolean"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "title": "Sides",
+                    "type": "array"
+                  },
+                  "faint": {
+                    "title": "Faint",
+                    "type": "boolean"
+                  },
+                  "foreground": {
+                    "description": "Empty inherits from the container.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Text color",
+                    "type": "string"
+                  },
+                  "height": {
+                    "additionalProperties": false,
+                    "description": "Hug fits the content, fixed is a number of lines, fill takes the space the container leaves.",
+                    "properties": {
+                      "mode": {
+                        "enum": [
+                          "hug",
+                          "fixed",
+                          "fill"
+                        ]
+                      },
+                      "value": {
+                        "maximum": 1000,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "title": "Height",
+                    "type": "object"
+                  },
+                  "hidden": {
+                    "description": "Start with the overlay hidden; a key binding of the screen shows it.",
+                    "title": "Hidden at start",
+                    "type": "boolean"
+                  },
+                  "interval": {
+                    "description": "How often it ticks, in milliseconds.",
+                    "maximum": 3600000,
+                    "minimum": 10,
+                    "title": "Interval",
+                    "type": "integer"
+                  },
+                  "italic": {
+                    "title": "Italic",
+                    "type": "boolean"
+                  },
+                  "margin": {
+                    "items": {
+                      "maximum": 100,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "title": "Margin",
+                    "type": "array"
+                  },
+                  "offsetX": {
+                    "maximum": 1000,
+                    "minimum": -1000,
+                    "title": "Offset X",
+                    "type": "integer"
+                  },
+                  "offsetY": {
+                    "maximum": 1000,
+                    "minimum": -1000,
+                    "title": "Offset Y",
+                    "type": "integer"
+                  },
+                  "padding": {
+                    "items": {
+                      "maximum": 100,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "title": "Padding",
+                    "type": "array"
+                  },
+                  "reverse": {
+                    "title": "Reverse",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "It starts counting when the program starts.",
+                    "title": "Running",
+                    "type": "boolean"
+                  },
+                  "strikethrough": {
+                    "title": "Strikethrough",
+                    "type": "boolean"
+                  },
+                  "timeout": {
+                    "description": "Seconds to count down.",
+                    "maximum": 86400,
+                    "minimum": 1,
+                    "title": "Time",
+                    "type": "integer"
+                  },
+                  "underline": {
+                    "title": "Underline",
+                    "type": "boolean"
+                  },
+                  "valign": {
+                    "enum": [
+                      "top",
+                      "middle",
+                      "bottom"
+                    ],
+                    "title": "Vertical align"
+                  },
+                  "width": {
+                    "additionalProperties": false,
+                    "description": "Hug fits the content, fixed is a number of cells, fill takes the space the container leaves.",
+                    "properties": {
+                      "mode": {
+                        "enum": [
+                          "hug",
+                          "fixed",
+                          "fill"
+                        ]
+                      },
+                      "value": {
+                        "maximum": 1000,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "title": "Width",
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "stopwatch"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "children": {
+                "maxItems": 0
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "align": {
+                    "enum": [
+                      "left",
+                      "center",
+                      "right"
+                    ],
+                    "title": "Align"
+                  },
+                  "anchor": {
+                    "enum": [
+                      "topLeft",
+                      "top",
+                      "topRight",
+                      "left",
+                      "center",
+                      "right",
+                      "bottomLeft",
+                      "bottom",
+                      "bottomRight"
+                    ],
+                    "title": "Anchor"
+                  },
+                  "background": {
+                    "description": "Empty inherits from the container.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Background",
+                    "type": "string"
+                  },
+                  "blink": {
+                    "title": "Blink",
+                    "type": "boolean"
+                  },
+                  "bold": {
+                    "title": "Bold",
+                    "type": "boolean"
+                  },
+                  "border": {
+                    "enum": [
+                      "none",
+                      "normal",
+                      "rounded",
+                      "thick",
+                      "double",
+                      "block",
+                      "outerHalfBlock",
+                      "innerHalfBlock",
+                      "hidden",
+                      "ascii"
+                    ],
+                    "title": "Border"
+                  },
+                  "borderBackground": {
+                    "description": "Empty takes the background of the block.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Background",
+                    "type": "string"
+                  },
+                  "borderColor": {
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Color",
+                    "type": "string"
+                  },
+                  "borderSides": {
+                    "items": {
+                      "type": "boolean"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "title": "Sides",
+                    "type": "array"
+                  },
+                  "faint": {
+                    "title": "Faint",
+                    "type": "boolean"
+                  },
+                  "foreground": {
+                    "description": "Empty inherits from the container.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Text color",
+                    "type": "string"
+                  },
+                  "height": {
+                    "additionalProperties": false,
+                    "description": "Hug fits the content, fixed is a number of lines, fill takes the space the container leaves.",
+                    "properties": {
+                      "mode": {
+                        "enum": [
+                          "hug",
+                          "fixed",
+                          "fill"
+                        ]
+                      },
+                      "value": {
+                        "maximum": 1000,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "title": "Height",
+                    "type": "object"
+                  },
+                  "hidden": {
+                    "description": "Start with the overlay hidden; a key binding of the screen shows it.",
+                    "title": "Hidden at start",
+                    "type": "boolean"
+                  },
+                  "interval": {
+                    "description": "How often it ticks, in milliseconds.",
+                    "maximum": 3600000,
+                    "minimum": 10,
+                    "title": "Interval",
+                    "type": "integer"
+                  },
+                  "italic": {
+                    "title": "Italic",
+                    "type": "boolean"
+                  },
+                  "margin": {
+                    "items": {
+                      "maximum": 100,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "title": "Margin",
+                    "type": "array"
+                  },
+                  "offsetX": {
+                    "maximum": 1000,
+                    "minimum": -1000,
+                    "title": "Offset X",
+                    "type": "integer"
+                  },
+                  "offsetY": {
+                    "maximum": 1000,
+                    "minimum": -1000,
+                    "title": "Offset Y",
+                    "type": "integer"
+                  },
+                  "padding": {
+                    "items": {
+                      "maximum": 100,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "title": "Padding",
+                    "type": "array"
+                  },
+                  "reverse": {
+                    "title": "Reverse",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "It starts when the program starts.",
+                    "title": "Running",
+                    "type": "boolean"
+                  },
+                  "strikethrough": {
+                    "title": "Strikethrough",
+                    "type": "boolean"
+                  },
+                  "underline": {
+                    "title": "Underline",
+                    "type": "boolean"
+                  },
+                  "valign": {
+                    "enum": [
+                      "top",
+                      "middle",
+                      "bottom"
+                    ],
+                    "title": "Vertical align"
+                  },
+                  "width": {
+                    "additionalProperties": false,
+                    "description": "Hug fits the content, fixed is a number of cells, fill takes the space the container leaves.",
+                    "properties": {
+                      "mode": {
+                        "enum": [
+                          "hug",
+                          "fixed",
+                          "fill"
+                        ]
+                      },
+                      "value": {
+                        "maximum": 1000,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "title": "Width",
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "filepicker"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "children": {
+                "maxItems": 0
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "allowDirs": {
+                    "title": "Select directories",
+                    "type": "boolean"
+                  },
+                  "allowFiles": {
+                    "title": "Select files",
+                    "type": "boolean"
+                  },
+                  "allowedTypes": {
+                    "description": "Endings it lets you select, such as .go .md; empty allows every file.",
+                    "title": "File types",
+                    "type": "string"
+                  },
+                  "anchor": {
+                    "enum": [
+                      "topLeft",
+                      "top",
+                      "topRight",
+                      "left",
+                      "center",
+                      "right",
+                      "bottomLeft",
+                      "bottom",
+                      "bottomRight"
+                    ],
+                    "title": "Anchor"
+                  },
+                  "background": {
+                    "description": "Empty inherits from the container.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Background",
+                    "type": "string"
+                  },
+                  "border": {
+                    "enum": [
+                      "none",
+                      "normal",
+                      "rounded",
+                      "thick",
+                      "double",
+                      "block",
+                      "outerHalfBlock",
+                      "innerHalfBlock",
+                      "hidden",
+                      "ascii"
+                    ],
+                    "title": "Border"
+                  },
+                  "borderBackground": {
+                    "description": "Empty takes the background of the block.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Background",
+                    "type": "string"
+                  },
+                  "borderColor": {
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Color",
+                    "type": "string"
+                  },
+                  "borderSides": {
+                    "items": {
+                      "type": "boolean"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "title": "Sides",
+                    "type": "array"
+                  },
+                  "directory": {
+                    "description": "Where the exported program starts, relative to the directory it runs in.",
+                    "title": "Directory",
+                    "type": "string"
+                  },
+                  "directoryColor": {
+                    "description": "Empty keeps the Bubbles default.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Directories",
+                    "type": "string"
+                  },
+                  "files": {
+                    "description": "What the canvas and Play show in that directory: one per line, indented under its directory; a directory ends with /, a file may end with its size in bytes.",
+                    "title": "Sample files",
+                    "type": "string"
+                  },
+                  "focusable": {
+                    "description": "Whether the widget takes the keyboard in its turn. The screen's focus order sets the turn.",
+                    "title": "Takes focus",
+                    "type": "boolean"
+                  },
+                  "foreground": {
+                    "description": "Empty inherits from the container.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Text color",
+                    "type": "string"
+                  },
+                  "height": {
+                    "additionalProperties": false,
+                    "description": "Hug shows 10 rows, fixed is a number of rows, fill takes the space the container leaves.",
+                    "properties": {
+                      "mode": {
+                        "enum": [
+                          "hug",
+                          "fixed",
+                          "fill"
+                        ]
+                      },
+                      "value": {
+                        "maximum": 1000,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "title": "Height",
+                    "type": "object"
+                  },
+                  "hidden": {
+                    "description": "Start with the overlay hidden; a key binding of the screen shows it.",
+                    "title": "Hidden at start",
+                    "type": "boolean"
+                  },
+                  "margin": {
+                    "items": {
+                      "maximum": 100,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "title": "Margin",
+                    "type": "array"
+                  },
+                  "offsetX": {
+                    "maximum": 1000,
+                    "minimum": -1000,
+                    "title": "Offset X",
+                    "type": "integer"
+                  },
+                  "offsetY": {
+                    "maximum": 1000,
+                    "minimum": -1000,
+                    "title": "Offset Y",
+                    "type": "integer"
+                  },
+                  "padding": {
+                    "items": {
+                      "maximum": 100,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "title": "Padding",
+                    "type": "array"
+                  },
+                  "selectedColor": {
+                    "description": "Empty keeps the Bubbles default.",
+                    "pattern": "^(|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|[0-9]{1,3})$",
+                    "title": "Selected",
+                    "type": "string"
+                  },
+                  "showHidden": {
+                    "title": "Hidden files",
+                    "type": "boolean"
+                  },
+                  "showPermissions": {
+                    "title": "Permissions",
+                    "type": "boolean"
+                  },
+                  "showSize": {
+                    "title": "Sizes",
+                    "type": "boolean"
+                  },
+                  "width": {
+                    "additionalProperties": false,
+                    "description": "Hug keeps the widget's own width, fixed is a number of cells, fill takes the space the container leaves.",
+                    "properties": {
+                      "mode": {
+                        "enum": [
+                          "hug",
+                          "fixed",
+                          "fill"
+                        ]
+                      },
+                      "value": {
+                        "maximum": 1000,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "title": "Width",
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
                 "const": "instance"
               }
             }
@@ -2713,6 +4163,12 @@
             "progress",
             "viewport",
             "help",
+            "itemlist",
+            "datatable",
+            "paginator",
+            "timer",
+            "stopwatch",
+            "filepicker",
             "instance"
           ]
         },
@@ -2820,7 +4276,7 @@
       "type": "array"
     },
     "version": {
-      "maximum": 2,
+      "maximum": 3,
       "minimum": 1,
       "type": "integer"
     }

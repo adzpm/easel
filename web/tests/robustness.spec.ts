@@ -74,8 +74,15 @@ test('an edit past a limit is refused and the saved project stays openable', asy
   for (let i = 0; i < 66; i++) await page.keyboard.press('ControlOrMeta+G');
   await expect(page.getByRole('status')).toContainText('The wrap was not made');
   await expect(page.getByRole('status')).toContainText('levels deep');
-  const depth = await page.locator('[role=treeitem]').evaluateAll((rows) => Math.max(...rows.map((r) => Number(r.getAttribute('aria-level')))));
-  expect(depth).toBe(64);
+  // The deepest of the tree's rows (it draws those in view: read the depth
+  // from the stored document).
+  const depth = () =>
+    page.evaluate(() => {
+      const deepest = (n: { children?: unknown[] }): number => 1 + Math.max(0, ...(n.children ?? []).map((c) => deepest(c as { children?: unknown[] })));
+      const saved = localStorage.getItem('easel.document.v1');
+      return saved ? deepest(JSON.parse(saved).doc.screens[0].root) : 0;
+    });
+  await expect.poll(depth).toBe(64);
   expect(await screenText(page)).toContain('Hello from easel');
   await page.reload();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
@@ -104,12 +111,12 @@ test('opening an invalid file leaves the project as it was', async ({ page }) =>
 test('paste into another window brings the components the block uses', async ({ browser }) => {
   const a = await (await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] })).newPage();
   await openEditor(a, nestedComponentsDoc());
-  // The first window saves the project it migrated to version 2. Wait for
+  // The first window saves the project it migrated to version 3. Wait for
   // that save: a save landing after the second window opened would make
   // the second window stop saving, and the end of this test wait forever.
   await expect
     .poll(() => a.evaluate(() => (JSON.parse(localStorage.getItem('easel.document.v1') ?? '{}').doc ?? {}).version))
-    .toBe(2);
+    .toBe(3);
   await clickText(a, 'outer part');
   await expect(a.locator('.inspector .kind')).toContainText('Instance');
   await a.keyboard.press('ControlOrMeta+C');
@@ -339,7 +346,7 @@ test('a stage 1 project in this browser opens, migrated, and its text is kept', 
   expect(await page.evaluate(() => localStorage.getItem('easel.document.v1.before-version-1'))).toBe(raw);
   await page.waitForTimeout(400);
   const saved = JSON.parse((await page.evaluate(() => localStorage.getItem('easel.document.v1')))!);
-  expect(saved.doc.version).toBe(2);
+  expect(saved.doc.version).toBe(3);
 });
 
 test('a project this browser cannot keep says so', async ({ page }) => {

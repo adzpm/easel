@@ -137,6 +137,16 @@ input[type='number']::-webkit-outer-spin-button {
   font-family: var(--mono);
 }
 
+/* Code shows the characters typed: JetBrains Mono's ligatures would draw
+   <= as ≤ and != as ≠. */
+.mono,
+code,
+pre,
+textarea,
+input {
+  font-variant-ligatures: none;
+}
+
 .kbd {
   font-family: var(--ui);
   font-size: 10.5px;

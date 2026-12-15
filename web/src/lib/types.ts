@@ -19,16 +19,28 @@ export interface EaselNode {
   children?: EaselNode[];
 }
 
-export type Action = 'none' | 'screen' | 'back' | 'quit' | 'focusNext' | 'focusPrev' | 'overlay';
+export type Action = 'none' | 'screen' | 'back' | 'quit' | 'focusNext' | 'focusPrev' | 'overlay' | 'widget';
 
-/** A key binding: keys that run an action (core/doc.Binding). */
+/** The event of a widget an event binding runs on (core/doc.Event). */
+export interface EventRef {
+  /** The widget: the instances that lead to it, then its own ID, joined by /. */
+  path: string;
+  name: string;
+}
+
+/** A key binding (keys that run an action) or, on a screen, an event binding (core/doc.Binding). */
 export interface Binding {
   id: string;
   name?: string;
-  keys: string[];
+  /** The keys of a key binding; an event binding has none. */
+  keys?: string[];
+  event?: EventRef;
   help?: string;
   action: Action;
+  /** The screen of 'screen', the overlay root of 'overlay', the widget path of 'widget'. */
   target?: string;
+  /** What a 'widget' binding tells its widget to do (one of its kind's verbs). */
+  verb?: string;
 }
 
 export interface Screen {
@@ -72,6 +84,27 @@ export interface PropSpec {
   /** The fields of each item of a list prop. */
   fields?: PropSpec[];
   maxItems?: number;
+  /** The name of one item of a list prop ("Column"). */
+  item?: string;
+  /** A list whose items hold a text for each item (by its id) of this other list prop: table rows and their columns. */
+  follows?: string;
+}
+
+/** An event of a widget kind (core.EventSpec). */
+/** What a binding can tell a widget of a kind to do (core.VerbSpec). */
+export interface VerbSpec {
+  name: string;
+  label: string;
+  help?: string;
+}
+
+export interface EventSpec {
+  name: string;
+  label: string;
+  help?: string;
+  /** The keys that fire it while the widget has the keyboard. */
+  keys?: string[];
+  value?: string;
 }
 
 export interface Kind {
@@ -93,7 +126,7 @@ export interface Kind {
   /** The prop whose value names an unnamed node. */
   nameProp?: string;
   /** Set on stateful kinds (Bubbles widgets). */
-  widget?: { focusable?: boolean; text?: boolean; keys?: string[] };
+  widget?: { focusable?: boolean; text?: boolean; keys?: string[]; events?: EventSpec[]; verbs?: VerbSpec[] };
 }
 
 export interface Rect {
@@ -141,9 +174,14 @@ export interface RenderResult {
   contentHeight: number;
   grid: Grid;
   boxes: Box[];
-  warnings: { id: string; message: string }[] | null;
+  /** prop names the prop a warning is about (shown under its field). */
+  warnings: { id: string; prop?: string; message: string }[] | null;
   /** The focus order of the screen. */
   focus?: FocusEntry[];
+  /** The widgets of the screen that have events. */
+  events?: { path: string; label: string; kind: string }[];
+  /** Content another module renders, still to be sent. */
+  missing?: { key: string; module: string; kind: string; width: number; height: number }[];
 }
 
 /** One place of a screen's focus order (core.FocusEntry). */
@@ -162,7 +200,8 @@ export type PlayEvent =
   | { type: 'resize'; width: number; height: number }
   | { type: 'key'; key: string }
   | { type: 'paste'; text: string }
-  | { type: 'tick'; screen?: string; path?: string };
+  | { type: 'tick'; screen?: string; path?: string }
+  | { type: 'wheel'; dir: 'up' | 'down' };
 
 /** What Play mode shows after each step. */
 export interface Frame {
@@ -174,7 +213,12 @@ export interface Frame {
   quit: boolean;
   /** Why the program would crash here (a Bubbles panic), if it would. */
   crash?: string;
-  spinners: { screen: string; path: string; interval: number }[] | null;
+  /** Commands the core does not know (a Bubbles release added one): Play stops. */
+  unknown?: string[];
+  /** A chain of commands answering each other was cut: Play stops. */
+  truncated?: boolean;
+  /** The widgets that tick (spinners, timers, stopwatches): the host sends their ticks on time. */
+  tickers: { screen: string; path: string; interval: number }[] | null;
 }
 
 export interface ExportFile {

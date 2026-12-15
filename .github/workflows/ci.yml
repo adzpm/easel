@@ -29,12 +29,19 @@ jobs:
           # The WebAssembly build replaces atotto/clipboard (no js build) by
           # the stub in wasm/clipboard; the modfile adds that replace.
           GOOS=js GOARCH=wasm go vet -modfile="$(node web/scripts/wasm-modfile.mjs)" ./cmd/wasm
-      - name: go test (includes the code export invariant)
-        run: go test -race -count=1 ./...
+      # Lints this repository and leaves golangci-lint on the path: the
+      # export invariant runs it on the exports.
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.16.0
+      - name: go test (includes the code export invariant, with go mod tidy and golangci-lint on the exports)
+        env:
+          EASEL_LINT: '1'
+        run: go test -race -count=1 ./...
+      # The core's fast measure against Lip Gloss's, over any bytes.
+      - name: Fuzz the fast measure (60 s)
+        run: go test -run '^$' -fuzz FuzzSize -fuzztime 60s ./core
 
   sweep:
     name: Go (seed sweep of the invariant)
@@ -47,11 +54,18 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # One seed in eight is linted with golangci-lint's default linters.
+      - name: Install golangci-lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.16.0
+          install-only: true
       # New seeds on every run: a failing subtest is named after its seed,
       # and EASEL_SEEDS=1 EASEL_SEED_BASE=<seed> replays it.
       - name: Random documents and sessions held to the invariant
         env:
           EASEL_SEEDS: '300'
+          EASEL_LINT: '1'
         run: |
           export EASEL_SEED_BASE=$(( GITHUB_RUN_NUMBER * 1000 + GITHUB_RUN_ATTEMPT * 300 ))
           echo "seed base $EASEL_SEED_BASE"
@@ -106,6 +120,12 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npm run test:e2e
+      # Designs of 5000 to 19500 blocks: a key typed in a field, the canvas
+      # after it, and duplicating a group must stay within limits several
+      # times what a laptop measures, so a slow runner passes and a large
+      # regression fails.
+      - name: Performance on large designs (headless Chromium)
+        run: npm run perf
       - name: Smoke test against the local preview
         run: |
           npm run preview &

@@ -22,8 +22,18 @@
       { value: 'focusPrev', label: 'Focus previous' },
     ];
     if (screen) out.push({ value: 'overlay', label: 'Toggle overlay' });
+    if (screen && (verbSources.length || bindings.some((b) => b.action === 'widget'))) out.push({ value: 'widget', label: 'Tell a widget' });
     return out;
   });
+
+  // The widgets of the screen a binding can tell something (start a
+  // timer), with what each takes.
+  const verbSources = $derived(editor.verbSources(scope));
+
+  /** What a 'widget' binding tells, as the editor names it. */
+  function verbOf(b: Binding) {
+    return verbSources.find((x) => x.path === b.target && x.verb.name === b.verb);
+  }
 
   let recording = $state<string | null>(null);
 
@@ -34,8 +44,28 @@
     e.preventDefault();
     e.stopPropagation();
     recording = null;
-    if (b.keys.includes(k)) return;
-    editor.updateBinding(scope, b.id, { keys: [...b.keys, k] }, false);
+    if (keysOf(b).includes(k)) return;
+    editor.updateBinding(scope, b.id, { keys: [...keysOf(b), k] }, false);
+  }
+
+  // The widgets of the screen that have events, with their events: what an
+  // event binding can run on.
+  const sources = $derived.by(() => {
+    const r = editor.result;
+    if (!screen || !('ok' in r)) return [];
+    return (r.ok.events ?? []).flatMap((src) =>
+      (editor.kind(src.kind)?.widget?.events ?? []).map((ev) => ({ path: src.path, label: src.label, event: ev })),
+    );
+  });
+
+  /** The event a binding runs on, as the editor names it. */
+  function eventOf(b: Binding) {
+    return b.event ? sources.find((x) => x.path === b.event!.path && x.event.name === b.event!.name) : undefined;
+  }
+
+  /** The keys of a binding: its own, or those of its event (enter chooses an item). */
+  function keysOf(b: Binding): string[] {
+    return b.event ? (eventOf(b)?.event.keys ?? []) : (b.keys ?? []);
   }
 
   function name(b: Binding) {
@@ -51,6 +81,10 @@
         const o = screen?.overlays?.find((x) => x.id === b.target);
         return '⇅ ' + (o ? nodeLabel(editor.doc, o, editor.kind(o.kind)) : '?');
       }
+      case 'widget': {
+        const v = verbOf(b);
+        return v ? `${v.label}: ${v.verb.label.toLowerCase()}` : '?';
+      }
       default:
         return actions.find((a) => a.value === b.action)?.label ?? b.action;
     }
@@ -61,18 +95,22 @@
   const takers = $derived.by(() => {
     const r = editor.result;
     if (!('ok' in r) || editor.play) return [];
-    return (r.ok.focus ?? []).map((f) => ({ label: f.label, kind: editor.kind(f.kind), overlay: f.overlayId }));
+    return (r.ok.focus ?? []).map((f) => ({ path: f.path, label: f.label, kind: editor.kind(f.kind), overlay: f.overlayId }));
   });
 
   /** The widget that keeps one of the binding's keys while it has the keyboard, as a hint. */
   function hint(b: Binding): string {
-    for (const k of b.keys) {
+    if (b.event) return '';
+    for (const k of b.keys ?? []) {
       const typed = k === 'space' || [...k].length === 1;
       for (const t of takers) {
         const w = t.kind?.widget;
         // A key that toggles an overlay closes it whatever its widgets do.
         if (!w || (b.action === 'overlay' && t.overlay === b.target)) continue;
-        if ((w.text && typed) || w.keys?.includes(k)) {
+        // The keys of the widget's events that have bindings (enter
+        // chooses a list's item) are its own too.
+        const events = bindings.filter((x) => x.event?.path === t.path).flatMap((x) => keysOf(x));
+        if ((w.text && typed) || w.keys?.includes(k) || events.includes(k)) {
           return `${keyLabel(k)} goes to ${t.label} while it has the keyboard`;
         }
       }
@@ -92,9 +130,14 @@
         aria-label="Edit the binding {name(b)}"
         onclick={() => (editor.openBinding = open ? null : b.id)}
       >
-        <span class="bn">{b.name || 'Key'}</span>
+        <span class="bn">{b.name || (b.event ? 'Event' : 'Key')}</span>
         <span class="ks">
-          {#each b.keys as k (k)}<span class="chip mono">{keyLabel(k)}</span>{/each}
+          {#if b.event}
+            {@const ev = eventOf(b)}
+            <span class="chip ev" title={ev?.event.help}>{ev ? `${ev.label}: ${ev.event.label.toLowerCase()}` : '?'}</span>
+          {:else}
+            {#each b.keys ?? [] as k (k)}<span class="chip mono">{keyLabel(k)}</span>{/each}
+          {/if}
         </span>
         <span class="act">{summary(b)}</span>
       </button>
@@ -114,15 +157,31 @@
             />
             <button class="ghost x" aria-label="Remove the binding {name(b)}" title="Remove" onclick={() => editor.removeBinding(scope, b.id)}>×</button>
           </div>
+          {#if b.event}
+            <select
+              aria-label="Event of {name(b)}"
+              value={b.event.path + ' ' + b.event.name}
+              onchange={(e) => {
+                const [path, ev] = e.currentTarget.value.split(' ');
+                editor.setBindingEvent(scope, b.id, { path, name: ev });
+              }}
+            >
+              {#each sources as src (src.path + ' ' + src.event.name)}
+                <option value={src.path + ' ' + src.event.name}
+                  >{src.label}: {src.event.label.toLowerCase()}{src.event.keys?.length ? ` (${src.event.keys.map(keyLabel).join(', ')})` : ''}</option
+                >
+              {/each}
+            </select>
+          {:else}
           <div class="keys">
-            {#each b.keys as k (k)}
+            {#each b.keys ?? [] as k (k)}
               <span class="chip mono" data-key={k}
                 >{keyLabel(k)}<button
                   class="unkey"
                   aria-label="Remove the key {k} from {name(b)}"
-                  disabled={b.keys.length === 1}
-                  title={b.keys.length === 1 ? 'A binding needs a key' : 'Remove'}
-                  onclick={() => editor.updateBinding(scope, b.id, { keys: b.keys.filter((x) => x !== k) }, false)}>×</button
+                  disabled={keysOf(b).length === 1}
+                  title={keysOf(b).length === 1 ? 'A binding needs a key' : 'Remove'}
+                  onclick={() => editor.updateBinding(scope, b.id, { keys: keysOf(b).filter((x) => x !== k) }, false)}>×</button
                 ></span
               >
             {/each}
@@ -136,6 +195,7 @@
               onblur={() => recording === b.id && (recording = null)}>{recording === b.id ? 'Press a key…' : '+ key'}</button
             >
           </div>
+          {/if}
           <div class="line">
             <select aria-label="Action of {name(b)}" value={b.action} onchange={(e) => editor.setBindingAction(scope, b.id, e.currentTarget.value as Action)}>
               {#each actions as a (a.value)}
@@ -154,8 +214,22 @@
                   <option value={o.id}>{nodeLabel(editor.doc, o, editor.kind(o.kind))}</option>
                 {/each}
               </select>
+            {:else if b.action === 'widget' && screen}
+              <select
+                aria-label="What {name(b)} tells"
+                value={b.target + ' ' + b.verb}
+                onchange={(e) => {
+                  const [target, verb] = e.currentTarget.value.split(' ');
+                  editor.updateBinding(scope, b.id, { target, verb }, false);
+                }}
+              >
+                {#each verbSources as v (v.path + ' ' + v.verb.name)}
+                  <option value={v.path + ' ' + v.verb.name} title={v.verb.help}>{v.label}: {v.verb.label.toLowerCase()}</option>
+                {/each}
+              </select>
             {/if}
           </div>
+          {#if !b.event || keysOf(b).length}
           <input
             class="help-text"
             aria-label="Help text of {name(b)}"
@@ -164,14 +238,35 @@
             spellcheck="false"
             oninput={(e) => editor.updateBinding(scope, b.id, { help: e.currentTarget.value })}
           />
+          {/if}
         </div>
       {/if}
     </li>
   {/each}
 </ul>
-<button class="ghost add" onclick={() => editor.addBinding(scope)}>+ Key binding</button>
+<div class="adds">
+  <button class="ghost add" onclick={() => editor.addBinding(scope)}>+ Key binding</button>
+  {#if sources.length}
+    <button class="ghost add" title="Run an action when a widget of the screen tells something: an item chosen, a timer run out, a file selected" onclick={() => editor.addEvent(scope)}
+      >+ Event</button
+    >
+  {/if}
+</div>
 
 <style>
+  .adds {
+    display: flex;
+    gap: 6px;
+  }
+
+  .chip.ev {
+    font-size: 11px;
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .bindings {
     list-style: none;
     margin: 0 0 4px;

@@ -12,6 +12,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "perf": "playwright test -c playwright.perf.config.ts",
     "size": "node scripts/check-size.mjs"
   },
   "dependencies": {

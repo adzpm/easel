@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { layer, openEditor, screenText, stage } from './helpers';
+import { layer, openEditor, screenText } from './helpers';
 
 /** Adds a block of a kind to the root of the screen with a click on its tile. */
 async function addKind(page: Page, kind: string) {
@@ -65,13 +65,13 @@ test('add each Bubbles widget and edit a property', async ({ page }) => {
 test('a list property: suggestions of a text input', async ({ page }) => {
   await addKind(page, 'textinput');
   await page.getByRole('button', { name: '+ Suggestion' }).click();
-  await page.getByLabel('Suggestion 1').fill('Ada Lovelace');
+  await page.getByLabel('Suggestion 1', { exact: true }).fill('Ada Lovelace');
   await page.getByRole('button', { name: '+ Suggestion' }).click();
-  await page.getByLabel('Suggestion 2').fill('Alan Turing');
-  await page.getByRole('button', { name: 'Move item 2 up' }).click();
-  await expect(page.getByLabel('Suggestion 1')).toHaveValue('Alan Turing');
-  await page.getByRole('button', { name: 'Remove item 2' }).click();
-  await expect(page.getByLabel('Suggestion 2')).toHaveCount(0);
+  await page.getByLabel('Suggestion 2', { exact: true }).fill('Alan Turing');
+  await page.getByRole('button', { name: 'Move suggestion 2 up' }).click();
+  await expect(page.getByLabel('Suggestion 1', { exact: true })).toHaveValue('Alan Turing');
+  await page.getByRole('button', { name: 'Remove suggestion 2' }).click();
+  await expect(page.getByLabel('Suggestion 2', { exact: true })).toHaveCount(0);
   // Play: typing the start of the suggestion shows the rest.
   await page.getByRole('button', { name: '▶ Play' }).click();
   await page.keyboard.type('Al');
@@ -186,7 +186,7 @@ test('Play: type into a text input, spinners turn, and Stop leaves the design un
   await addKind(page, 'textinput');
   const design = await screenText(page);
   await page.getByRole('button', { name: '▶ Play' }).click();
-  await expect(stage(page)).toBeFocused();
+  await expect(page.locator('.stage .ime')).toBeFocused();
   // q types into the input instead of quitting while the input has the keyboard.
   await page.keyboard.type('quiet q');
   await expect.poll(() => screenText(page)).toContain('> quiet q');

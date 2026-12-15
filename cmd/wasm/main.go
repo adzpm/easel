@@ -6,6 +6,8 @@
 //	easelCore.registry()        -> [Kind]
 //	easelCore.validate(doc)     -> {ok} | {error, problems}
 //	easelCore.render(request)   -> RenderResult | {error}
+//	easelCore.load(doc)         -> {version} | {error, problems}
+//	easelCore.renderLoaded(req) -> RenderResult | {error}
 //	easelCore.generate(doc)     -> Export | {error}
 //	easelCore.checkModule(path) -> "" | why the Go module path is invalid
 //	easelCore.migrate(doc)      -> Document in the current version | {error}
@@ -16,10 +18,17 @@
 // A render request is {"doc": Document, "screen" | "component": id,
 // "width": n, "height": n, "external": {...}, "show": [overlay ids]}.
 //
+// The editor loads the document it edits once per edit: load validates it
+// and keeps it, and renderLoaded renders the kept one (a render request
+// without "doc"), so a large design is not decoded and checked again for
+// every render.
+//
 // Play mode runs a design in the core: playStart takes {"doc", "screen",
-// "width", "height"} and returns the first frame with a session ID;
-// playSend takes {"session", "events": [Event]} and returns the frame after
-// them. The document stays as it is.
+// "width", "height", "external"} and returns the first frame with a session
+// ID; playSend takes {"session", "events": [Event], "external"} and returns
+// the frame after them. A frame's result lists the external content it
+// misses, as render does: send it again with the content (and no events).
+// The document stays as it is.
 package main
 
 import (
@@ -37,14 +46,16 @@ var version = "dev"
 
 func main() {
 	api := map[string]any{
-		"version":   version,
-		"registry":  js.FuncOf(func(js.Value, []js.Value) any { return encode(core.Builtin.Kinds(), nil) }),
-		"validate":  jsonFunc(validate),
-		"render":    jsonFunc(render),
-		"generate":  jsonFunc(generate),
-		"migrate":   jsonFunc(migrate),
-		"playStart": jsonFunc(playStart),
-		"playSend":  jsonFunc(playSend),
+		"version":      version,
+		"registry":     js.FuncOf(func(js.Value, []js.Value) any { return encode(core.Builtin.Kinds(), nil) }),
+		"validate":     jsonFunc(validate),
+		"render":       jsonFunc(render),
+		"load":         jsonFunc(load),
+		"renderLoaded": jsonFunc(renderLoaded),
+		"generate":     jsonFunc(generate),
+		"migrate":      jsonFunc(migrate),
+		"playStart":    jsonFunc(playStart),
+		"playSend":     jsonFunc(playSend),
 		"playStop": js.FuncOf(func(_ js.Value, args []js.Value) any {
 			if len(args) == 1 && args[0].Type() == js.TypeNumber {
 				delete(sessions, args[0].Int())
@@ -136,6 +147,36 @@ func render(b []byte) (any, error) {
 	return core.Render(core.Builtin, d, in.RenderRequest)
 }
 
+// loaded is the document the editor loaded, and its version.
+var (
+	loaded        *doc.Document
+	loadedVersion int
+)
+
+func load(b []byte) (any, error) {
+	d, err := parseDoc(b)
+	if err != nil {
+		return nil, err
+	}
+	if err := core.Builtin.Validate(d); err != nil {
+		return nil, err
+	}
+	loaded = d
+	loadedVersion++
+	return map[string]int{"version": loadedVersion}, nil
+}
+
+func renderLoaded(b []byte) (any, error) {
+	var req core.RenderRequest
+	if err := json.Unmarshal(b, &req); err != nil {
+		return nil, err
+	}
+	if loaded == nil {
+		return nil, errors.New("no document is loaded")
+	}
+	return core.RenderValid(core.Builtin, loaded, req)
+}
+
 func generate(b []byte) (any, error) {
 	d, err := parseDoc(b)
 	if err != nil {
@@ -172,16 +213,23 @@ type frame struct {
 	FocusLabel string `json:"focusLabel"`
 	Quit       bool   `json:"quit"`
 	// Crash says why the program would crash at this point, or "".
-	Crash    string             `json:"crash,omitempty"`
-	Spinners []core.SpinnerInfo `json:"spinners"`
+	Crash string `json:"crash,omitempty"`
+	// Unknown lists the commands the core does not know, and Truncated says
+	// that a chain of commands answering each other was cut: Play stops,
+	// since the canvas may no longer be what the program shows.
+	Unknown   []string `json:"unknown,omitempty"`
+	Truncated bool     `json:"truncated,omitempty"`
+	// Tickers are the widgets that tick (spinners, timers, stopwatches):
+	// the host sends their ticks on time.
+	Tickers []core.TickerInfo `json:"tickers"`
 }
 
-func frameOf(id int, app *core.App) (any, error) {
-	r, err := app.Render()
+func frameOf(id int, app *core.App, external map[string]string) (any, error) {
+	r, err := app.Render(external)
 	if err != nil {
 		return nil, err
 	}
-	return frame{Session: id, Result: r, Screen: app.Screen(), Focus: app.Focus(), FocusLabel: app.FocusLabel(), Quit: app.Quit, Crash: app.Crash, Spinners: app.Spinners()}, nil
+	return frame{Session: id, Result: r, Screen: app.Screen(), Focus: app.Focus(), FocusLabel: app.FocusLabel(), Quit: app.Quit, Crash: app.Crash, Unknown: app.Unknown, Truncated: app.Truncated, Tickers: app.Tickers()}, nil
 }
 
 func playStart(b []byte) (any, error) {
@@ -190,6 +238,8 @@ func playStart(b []byte) (any, error) {
 		Screen string          `json:"screen"`
 		Width  int             `json:"width"`
 		Height int             `json:"height"`
+		// External is content rendered by another module, as for render.
+		External map[string]string `json:"external"`
 	}
 	if err := json.Unmarshal(b, &in); err != nil {
 		return nil, err
@@ -202,20 +252,24 @@ func playStart(b []byte) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	msg, err := app.Msg(core.Event{Type: "resize", Width: in.Width, Height: in.Height})
+	msgs, err := app.Msgs(core.Event{Type: "resize", Width: in.Width, Height: in.Height})
 	if err != nil {
 		return nil, err
 	}
-	app.Run(msg)
+	app.Start()
+	for _, msg := range msgs {
+		app.Run(msg)
+	}
 	lastSession++
 	sessions[lastSession] = app
-	return frameOf(lastSession, app)
+	return frameOf(lastSession, app, in.External)
 }
 
 func playSend(b []byte) (any, error) {
 	var in struct {
-		Session int          `json:"session"`
-		Events  []core.Event `json:"events"`
+		Session  int               `json:"session"`
+		Events   []core.Event      `json:"events"`
+		External map[string]string `json:"external"`
 	}
 	if err := json.Unmarshal(b, &in); err != nil {
 		return nil, err
@@ -225,11 +279,13 @@ func playSend(b []byte) (any, error) {
 		return nil, errors.New("the Play session has ended")
 	}
 	for _, e := range in.Events {
-		msg, err := app.Msg(e)
+		msgs, err := app.Msgs(e)
 		if err != nil {
 			continue // a key the design cannot receive
 		}
-		app.Run(msg)
+		for _, msg := range msgs {
+			app.Run(msg)
+		}
 	}
-	return frameOf(in.Session, app)
+	return frameOf(in.Session, app, in.External)
 }

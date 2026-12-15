@@ -7,12 +7,14 @@ import (
 	"go/parser"
 	"go/token"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/adzpm/easel/core/doc"
+	bgjoin "github.com/adzpm/easel/core/fill"
 )
 
 // File is one file of the exported Go project.
@@ -43,6 +45,9 @@ type Export struct {
 	// widgets maps a screen ID and a widget's path (as FocusPath writes it)
 	// to the widget's Go expression from the app value a, for tests.
 	widgets map[string]widgetRef
+	// decls are the names of the package-level declarations by key, for
+	// tests (the reply type, the routed command).
+	decls map[string]string
 }
 
 // widgetRef is a widget of an export: its kind and its Go expression.
@@ -71,6 +76,27 @@ type generator struct {
 	// keeps while it has the keyboard, for the kinds in keyKinds.
 	keyHelpers map[string]string
 	keyKinds   []*Kind
+	// screenConsts are the screenID constants by screen ID.
+	screenConsts map[string]string
+	// placed holds the components the screens place, directly or through
+	// other components: only those are exported.
+	placed map[string]bool
+	// wired caches wiredBindings by screen.
+	wired map[*doc.Screen]map[*doc.Binding]bool
+	// declNames are the names of the package-level declarations widgets
+	// need, by their key (see decl), and shared holds the code of those
+	// shared by the project, for widgets.go: each is written only when the
+	// other files use one of its keys (declUsed, see resolveDecls).
+	declNames map[string]string
+	shared    []sharedDecl
+	declUsed  map[string]bool
+	// replyConst names the constant of each reply address, and
+	// replyConsts declares them, in order (see replyAddr).
+	replyConst  map[string]string
+	replyConsts []string
+	// layout holds the code of the core/fill functions the export uses,
+	// for layout.go.
+	layout []string
 }
 
 // Generate writes the Go project for a document: one file per screen,
@@ -100,6 +126,31 @@ func Generate(reg *Registry, d *doc.Document) (*Export, error) {
 	return nil, errors.New("easel could not settle the Go names of this design (please report it)")
 }
 
+// placedComponents returns the components the screens of a document place,
+// directly or through other components.
+func placedComponents(d *doc.Document) map[string]bool {
+	out := map[string]bool{}
+	var visit func(n *doc.Node) bool
+	visit = func(n *doc.Node) bool {
+		if n.Kind == "instance" {
+			id := instanceRef(n)
+			if c := d.Component(id); c != nil && !out[id] {
+				out[id] = true
+				doc.Walk(c.Root, visit)
+			}
+			return false
+		}
+		return true
+	}
+	for _, s := range d.Screens {
+		doc.Walk(s.Root, visit)
+		for _, o := range s.Overlays {
+			doc.Walk(o, visit)
+		}
+	}
+	return out
+}
+
 func sameSet(a, b map[string]bool) bool {
 	if len(a) != len(b) {
 		return false
@@ -123,12 +174,12 @@ var appGlobals = []string{"main", "app", "newApp", "screenID", "screenFlags", "a
 
 func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Export, map[string]bool, error) {
 	g := &generator{reg: reg, doc: d, global: map[string]bool{}, forbidden: forbidden, styleOf: map[string]string{},
-		compFunc: map[string]string{}, compBase: map[string]string{}, compModel: map[string]*modelInfo{}, a: analyze(reg, d), widgets: map[string]widgetRef{}, keyHelpers: map[string]string{}}
+		compFunc: map[string]string{}, compBase: map[string]string{}, compModel: map[string]*modelInfo{}, a: analyze(reg, d), widgets: map[string]widgetRef{}, keyHelpers: map[string]string{}, screenConsts: map[string]string{}, declNames: map[string]string{}, placed: placedComponents(d), wired: map[*doc.Screen]map[*doc.Binding]bool{}, declUsed: map[string]bool{}, replyConst: map[string]string{}}
 	for _, name := range appGlobals {
 		g.global[name] = true
 	}
 	mod := moduleName(d)
-	ex := &Export{Module: mod, styleOf: g.styleOf, widgets: g.widgets}
+	ex := &Export{Module: mod, styleOf: g.styleOf, widgets: g.widgets, decls: g.declNames}
 
 	// Component and screen prefixes first, so every file knows them. The
 	// prefixes are unique among themselves; the names made from them are
@@ -155,12 +206,16 @@ func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Expor
 		info.Flag = uniquePrefix(kebab(s.Name, "screen"), flags)
 		info.File = uniquePrefix(strings.ReplaceAll(kebab(s.Name, "main"), "-", "_"), files) + "_screen.go"
 		sn = append(sn, screenNames{base, info})
+		g.screenConsts[s.ID] = info.Const
 	}
 
-	if len(d.Components) > 0 {
+	if len(g.placed) > 0 {
+		// Components no screen places are left out: nothing would use them.
 		e := g.newEmitter("", "")
 		for _, c := range d.Components {
-			e.component(c)
+			if g.placed[c.ID] {
+				e.component(c)
+			}
 		}
 		src, err := e.file(d.Name, "")
 		if err != nil {
@@ -191,11 +246,35 @@ func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Expor
 	if err != nil {
 		return nil, nil, err
 	}
+	var shared []string
+	for _, sd := range g.shared {
+		if slices.ContainsFunc(sd.keys, func(k string) bool { return g.declUsed[k] }) {
+			shared = append(shared, sd.code)
+		}
+	}
+	if len(g.replyConsts) > 0 && g.declUsed["replyTo"] {
+		shared = append(shared, "// The addresses replyTo gives replies: a widget's, through the instances\n// that hold it, made of the address each model wraps its replies with.\n// Each screen's takeReply has a case for the addresses of its widgets; a\n// reply whose address matches no case is dropped.\nconst (\n\t"+strings.Join(g.replyConsts, "\n\t")+"\n)\n")
+	}
+	if len(shared) > 0 {
+		src, err := goFile(d.Name, g.resolveDecls("// The types the widgets of the screens share.\n\n"+strings.Join(shared, "\n")))
+		if err != nil {
+			return nil, nil, err
+		}
+		ex.Files = append(ex.Files, File{Path: "widgets.go", Content: src})
+	}
+	if len(g.layout) > 0 {
+		src, err := goFile(d.Name, "// Joins that fill the gaps between blocks, and the space around shorter\n// ones, with the background of the container.\n\n"+strings.Join(g.layout, "\n\n"))
+		if err != nil {
+			return nil, nil, err
+		}
+		ex.Files = append(ex.Files, File{Path: "layout.go", Content: src})
+	}
+	ex.Files = append(ex.Files, File{Path: "main.go", Content: mainSrc})
+	gomod, gosum := goModFiles(mod, importsOf(ex.Files))
 	ex.Files = append(ex.Files,
-		File{Path: "main.go", Content: mainSrc},
-		File{Path: "go.mod", Content: goMod(mod)},
-		File{Path: "go.sum", Content: goSum},
-		File{Path: "README.md", Content: exportReadme(d.Name, mod, ex.Screens)},
+		File{Path: "go.mod", Content: gomod},
+		File{Path: "go.sum", Content: gosum},
+		File{Path: "README.md", Content: exportReadme(d.Name, mod, ex.Screens, ex.Files)},
 	)
 	sort.SliceStable(ex.Files, func(i, j int) bool { return fileOrder(ex.Files[i].Path) < fileOrder(ex.Files[j].Path) })
 	return ex, g.global, nil
@@ -266,6 +345,7 @@ var reserved = func() map[string]bool {
 		int32 int64 iota len make max min new nil panic print println real recover rune string true uint uint8
 		uint16 uint32 uint64 uintptr
 		lipgloss tea list table tree strings fmt os flag key help progress spinner textarea textinput viewport
+		lglist lgtable time math reflect paginator timer stopwatch filepicker
 		m w h width height rest stretch base view layers`) {
 		m[w] = true
 	}
@@ -439,6 +519,9 @@ type Emitter struct {
 	sizes []string
 	// keys is the key map help widgets show here.
 	keys string
+	// declVars are the package-level variables of the nodes' widgets (the
+	// columns of a table), with their comments.
+	declVars []ordered
 }
 
 // ordered is a declaration with its place in the file.
@@ -952,7 +1035,12 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 		nf := len(fills)
 		for i, s := range fills {
 			var share string
+			r, constant := strconv.Atoi(rest)
 			switch {
+			case constant == nil:
+				// A fixed size: the shares are constants (an expression of
+				// constants is what staticcheck flags).
+				share = strconv.Itoa(r*(i+1)/nf - r*i/nf)
 			case nf == 1:
 				share = rest
 			case i == 0:
@@ -962,7 +1050,7 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 			default:
 				share = fmt.Sprintf("%s*%d/%d-%s*%d/%d", rest, i+1, nf, rest, i, nf)
 			}
-			if nf > 1 && rest != "rest" && !isIdent(rest) {
+			if nf > 1 && constant != nil && rest != "rest" && !isIdent(rest) {
 				share = "(" + share + ")"
 			}
 			ca := ""
@@ -973,13 +1061,19 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 		}
 	}
 
-	// Join in document order.
-	var parts []string
+	// Join in document order. A container with a background fills what the
+	// join adds with it (see core/fill).
+	var parts, names []string
 	for i, s := range slots {
 		if i > 0 && gap > 0 {
 			parts = append(parts, strconv.Quote(gapString(row, gap)))
 		}
 		parts = append(parts, s.name)
+		names = append(names, s.name)
+	}
+	fillStyle := style
+	if contentOnly {
+		fillStyle = e.styles[n]
 	}
 	var join string
 	switch {
@@ -987,6 +1081,10 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 		join = `""`
 	case len(parts) == 1:
 		join = parts[0]
+	case b.bg != "" && row:
+		join = e.gen.fillFunc("JoinRow") + "(" + fillStyle + ", " + vAlign[b.vAlign].code + ", " + strconv.Itoa(gap) + ", " + strings.Join(names, ", ") + ")"
+	case b.bg != "":
+		join = e.gen.fillFunc("JoinColumn") + "(" + fillStyle + ", " + hAlign[b.hAlign].code + ", " + strconv.Itoa(gap) + ", " + strings.Join(names, ", ") + ")"
 	case row:
 		join = "lipgloss.JoinHorizontal(" + vAlign[b.vAlign].code + ", " + strings.Join(parts, ", ") + ")"
 	default:
@@ -997,6 +1095,9 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 	case contentOnly && innerW != "":
 		// The column takes the full width, its blocks aligned in it.
 		ret = "lipgloss.NewStyle().Width(width)"
+		if b.bg != "" {
+			ret += ".Background(" + colorCode(b.bg) + ")"
+		}
 		if b.hAlign != "left" {
 			ret += ".AlignHorizontal(" + hAlign[b.hAlign].code + ")"
 		}
@@ -1240,16 +1341,192 @@ func (e *Emitter) file(design, body string) (string, error) {
 	for _, v := range long {
 		c.WriteString("var " + v + "\n\n")
 	}
+	sort.SliceStable(e.declVars, func(i, j int) bool { return e.declVars[i].key < e.declVars[j].key })
+	for _, v := range e.declVars {
+		c.WriteString(v.code + "\n\n")
+	}
 	if body != "" {
 		c.WriteString(body + "\n")
 	}
 	for _, f := range e.funcs {
 		c.WriteString(f.code + "\n\n")
 	}
-	return goFile(design, c.String())
+	return goFile(design, e.gen.resolveDecls(c.String()))
 }
 
-func exportReadme(design, mod string, screens []ExportScreen) string {
+// declare makes the package-level declarations a widget node needs.
+func (e *Emitter) declare(n *doc.Node, ds []decl) {
+	g := e.gen
+	for _, d := range ds {
+		if _, done := g.declNames[d.key]; done {
+			continue
+		}
+		if d.shared {
+			name := g.globalName(d.name)
+			g.declNames[d.key] = name
+			g.shared = append(g.shared, sharedDecl{keys: []string{d.key}, code: d.code(name)})
+			continue
+		}
+		name := g.globalName(e.styleBase(n, false) + d.name)
+		g.declNames[d.key] = name
+		// The block as the user knows it: by its name, or its kind (the
+		// name the emitter gives an unnamed block may not be in the code).
+		of := e.describe(n)
+		e.declVars = append(e.declVars, ordered{e.key(n, 3), fmt.Sprintf("// %s %s %s.\nvar %s = %s", name, d.doc, of, name, d.code(name))})
+	}
+}
+
+// fillFunc returns the name of a function of core/fill (JoinRow,
+// JoinColumn), declared in layout.go the first time it is used.
+func (g *generator) fillFunc(name string) string {
+	key := "fill." + name
+	if n, ok := g.declNames[key]; ok {
+		return n
+	}
+	n := g.globalName(lowerFirst(name))
+	g.declNames[key] = n
+	g.layout = append(g.layout, fillSource(name, n))
+	return n
+}
+
+func lowerFirst(s string) string { return strings.ToLower(s[:1]) + s[1:] }
+
+// fillSource is the code of a function of core/fill, with its comment,
+// named name.
+func fillSource(fn, name string) string {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "fill.go", bgjoin.Source, parser.ParseComments)
+	if err != nil {
+		panic("easel: core/fill does not parse: " + err.Error())
+	}
+	for _, d := range f.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Name.Name == fn {
+			src := bgjoin.Source[fset.Position(fd.Doc.Pos()).Offset:fset.Position(fd.End()).Offset]
+			src = strings.Replace(src, "// "+fn+" ", "// "+name+" ", 1)
+			return strings.Replace(src, "func "+fn+"(", "func "+name+"(", 1)
+		}
+	}
+	panic("easel: core/fill has no " + fn)
+}
+
+// useReplies declares, once, what routes the replies of widgets back to
+// them (see routed in executor.go): the reply type, the routed command and
+// replyTo, which it returns the token of.
+func (g *generator) useReplies() string {
+	if _, done := g.declNames["replyTo"]; done {
+		return declTok("replyTo")
+	}
+	// The reply types of every kind the document uses.
+	var types []string
+	seen := map[string]bool{}
+	visit := func(n *doc.Node) bool {
+		if k := g.reg.Kind(n.Kind); k != nil && k.Widget != nil {
+			ts, _ := k.Widget.impl.replies()
+			for _, t := range ts {
+				if !seen[t] {
+					seen[t] = true
+					types = append(types, t)
+				}
+			}
+		}
+		return true
+	}
+	for _, s := range g.doc.Screens {
+		doc.Walk(s.Root, visit)
+		for _, o := range s.Overlays {
+			doc.Walk(o, visit)
+		}
+	}
+	for _, c := range g.doc.Components {
+		if g.placed[c.ID] {
+			doc.Walk(c.Root, visit)
+		}
+	}
+	reply, routed, replyTo := g.globalName("reply"), g.globalName("routed"), g.globalName("replyTo")
+	g.declNames["reply"], g.declNames["routed"], g.declNames["replyTo"] = reply, routed, replyTo
+	g.shared = append(g.shared, sharedDecl{keys: []string{"reply", "routed", "replyTo"}, code: fmt.Sprintf(`// %[1]s is a message a widget's command answered with that carries no
+// address of its own (a list's filter matches), sent back to that widget:
+// to is its screen and its field, through the components that hold it.
+type %[1]s struct {
+	to  string
+	msg tea.Msg
+}
+
+// %[2]s is a command whose replies go back to one widget.
+type %[2]s struct {
+	to  string
+	cmd tea.Cmd
+}
+
+// %[3]s wraps a widget's command so that its replies come back to it, however
+// late they arrive: by then the keyboard, or the screen shown, may have moved
+// on. Wrap the commands of the widget's own methods (SetItems, InsertItem)
+// the same way.
+func %[3]s(to string, cmd tea.Cmd) tea.Cmd {
+	if cmd == nil {
+		return nil
+	}
+	return %[2]s{to: to, cmd: cmd}.run
+}
+
+// run runs the command, addresses a reply, and wraps the commands of a batch
+// or a sequence the same way.
+func (r %[2]s) run() tea.Msg {
+	msg := r.cmd()
+	switch msg := msg.(type) {
+	case %[4]s:
+		return %[1]s{to: r.to, msg: msg}
+	case %[1]s:
+		// A reply of a widget in a component: its address goes on from here.
+		msg.to = r.to + "." + msg.to
+		return msg
+	}
+	// A batch or a sequence (whose type Bubble Tea does not export): the
+	// replies of its commands come back too.
+	if v := reflect.ValueOf(msg); v.Kind() == reflect.Slice && v.Type().Elem() == reflect.TypeFor[tea.Cmd]() {
+		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+		for i := range v.Len() {
+			cmd, _ := v.Index(i).Interface().(tea.Cmd)
+			out.Index(i).Set(reflect.ValueOf(%[3]s(r.to, cmd)))
+		}
+		return out.Interface()
+	}
+	return msg
+}
+`, reply, routed, replyTo, strings.Join(types, ", "))})
+	return declTok("replyTo")
+}
+
+// sharedDecl is a declaration of widgets.go and the keys it declares.
+type sharedDecl struct {
+	keys []string
+	code string
+}
+
+// resolveDecls puts the names of the declarations into code (see declTok),
+// and notes them as used.
+func (g *generator) resolveDecls(code string) string {
+	if !strings.Contains(code, "\x03") {
+		return code
+	}
+	parts := strings.Split(code, "\x03")
+	for i := 1; i < len(parts); i += 2 {
+		g.declUsed[parts[i]] = true
+		parts[i] = g.declNames[parts[i]]
+	}
+	return strings.Join(parts, "")
+}
+
+func hasFile(files []File, path string) bool {
+	for _, f := range files {
+		if f.Path == path {
+			return true
+		}
+	}
+	return false
+}
+
+func exportReadme(design, mod string, screens []ExportScreen, files []File) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\nGenerated by [easel](https://github.com/adzpm/easel). Plain Bubble Tea, Bubbles and Lip Gloss code with no easel dependency.\n\n", design)
 	b.WriteString("```sh\ngo run .\n")
@@ -1259,8 +1536,14 @@ func exportReadme(design, mod string, screens []ExportScreen) string {
 	b.WriteString("```\n\n")
 	b.WriteString("- `main.go` holds the app: the key bindings that work on every screen (`appKeys`), the screen shown, and the moves between screens.\n")
 	b.WriteString("- Each screen is a model in its own file (`<name>_screen.go`): its key bindings, its widgets as fields, `Update` and `View`.\n")
-	b.WriteString("- Your own code goes in the handler methods easel wrote for the bindings without a built-in action (each says so), and anywhere in `Update`; read and set the widgets through the model's fields.\n")
+	b.WriteString("- Your own code goes in the handler methods easel wrote for the key and event bindings without a built-in action (each says so; an event's handler receives the item, row or path), and anywhere in `Update`; read and set the widgets through the model's fields.\n")
 	b.WriteString("- `components.go` holds your components: a function each, or a model type when it holds widgets.\n")
+	if hasFile(files, "widgets.go") {
+		b.WriteString("- `widgets.go` holds the types the widgets share, such as `listItem`, the item of the lists.\n")
+	}
+	if hasFile(files, "layout.go") {
+		b.WriteString("- `layout.go` holds `joinRow` and `joinColumn`, which join blocks like Lip Gloss and fill the gaps with the container's background.\n")
+	}
 	fmt.Fprintf(&b, "\nModule: `%s`. Needs Go 1.26 or newer.\n", mod)
 	return b.String()
 }

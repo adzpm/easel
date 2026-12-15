@@ -2,6 +2,8 @@ package core
 
 import (
 	"fmt"
+	"sort"
+	"strings"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -29,6 +31,10 @@ type analysis struct {
 	stateful  map[string]bool    // component ID -> it has widgets
 	sized     map[string]bool    // component ID -> its layout sizes widgets
 	nodeSized map[*doc.Node]bool // node -> its subtree holds widgets the layout sizes
+	// bgs holds the background each widget sits on (see widgetProps).
+	bgs map[*doc.Node]string
+	// conflicts caches sampleConflicts.
+	conflicts map[*doc.Node][]string
 }
 
 func analyze(reg *Registry, d *doc.Document) *analysis {
@@ -121,6 +127,21 @@ func (a *analysis) widgetNodes(roots ...*doc.Node) []*doc.Node {
 		})
 	}
 	return out
+}
+
+// readsClock reports whether a tree holds widgets whose view reads the
+// clock (a stopwatch), directly or in components.
+func (a *analysis) readsClock(roots ...*doc.Node) bool {
+	for _, n := range a.widgetNodes(roots...) {
+		if n.Kind == "instance" {
+			if a.readsClock(a.doc.Component(instanceRef(n)).Root) {
+				return true
+			}
+		} else if a.reg.Kind(n.Kind).Widget.impl.readsClock() {
+			return true
+		}
+	}
+	return false
 }
 
 // focusStop is one place in a screen's focus order.
@@ -219,6 +240,19 @@ func newBinding(b *doc.Binding) binding {
 	return binding{b: b, k: key.NewBinding(opts...)}
 }
 
+// newEventBinding makes the key.Binding of an event binding: the keys of
+// its event, if a key fires it.
+func newEventBinding(b *doc.Binding, ev *eventImpl) binding {
+	c := *b
+	c.Keys = ev.spec.Keys
+	if len(c.Keys) == 0 {
+		return binding{b: b, k: key.NewBinding(key.WithDisabled())}
+	}
+	nb := newBinding(&c)
+	nb.b = b
+	return nb
+}
+
 func newBindings(bs []*doc.Binding) []binding {
 	out := make([]binding, len(bs))
 	for i, b := range bs {
@@ -281,9 +315,43 @@ func (a *analysis) newModel(roots ...*doc.Node) *modelState {
 			continue
 		}
 		k := a.reg.Kind(n.Kind)
-		m.widgets[n.ID] = k.Widget.impl.newLive(props{node: n, kind: k})
+		m.widgets[n.ID] = k.Widget.impl.newLive(a.widgetProps(n))
 	}
 	return m
+}
+
+// widgetProps are the props a widget is set up from, with the background
+// it sits on: its own, or what its containers give it, as the canvas draws
+// it. A component's blocks inherit nothing from where it is placed.
+func (a *analysis) widgetProps(n *doc.Node) Props {
+	if a.bgs == nil {
+		a.bgs = map[*doc.Node]string{}
+		var walk func(n *doc.Node, inh inherit)
+		walk = func(n *doc.Node, inh inherit) {
+			k := a.reg.Kind(n.Kind)
+			if k == nil || n.Kind == "instance" {
+				return
+			}
+			b := resolveBox(n, k, inh)
+			if k.Widget != nil {
+				a.bgs[n] = b.bg
+			}
+			for _, ch := range n.Children {
+				walk(ch, b.child())
+			}
+		}
+		for _, s := range a.doc.Screens {
+			walk(s.Root, inherit{})
+			for _, o := range s.Overlays {
+				walk(o, inherit{})
+			}
+		}
+		for _, c := range a.doc.Components {
+			walk(c.Root, inherit{})
+		}
+	}
+	k := a.reg.Kind(n.Kind)
+	return Props{node: n, kind: k, bg: a.bgs[n]}
 }
 
 // copy is the model's struct value copied, as Go copies a model passed by
@@ -300,33 +368,87 @@ func (m *modelState) copy() *modelState {
 }
 
 // updateAll passes a message to every widget that takes messages, as the
-// generated updateAll does (and, in components, Update).
-func (m *modelState) updateAll(a *analysis, msg tea.Msg) {
+// generated updateAll does (and, in components, Update), and batches their
+// commands in the same order.
+func (m *modelState) updateAll(a *analysis, msg tea.Msg, screen string, insts []string) tea.Cmd {
+	var cmds []tea.Cmd
 	for _, n := range m.order {
 		if p, ok := m.parts[n.ID]; ok {
-			p.updateAll(a, msg)
+			cmds = append(cmds, p.updateAll(a, msg, screen, append(append([]string(nil), insts...), n.ID)))
 			continue
 		}
-		if a.reg.Kind(n.Kind).Widget.impl.updates() {
-			m.widgets[n.ID].update(msg)
+		if k := a.reg.Kind(n.Kind); k.Widget.impl.updates() {
+			cmds = append(cmds, route(k, screen, doc.FocusPath(insts, n.ID), m.widgets[n.ID].update(msg)))
 		}
 	}
+	return tea.Batch(cmds...)
+}
+
+// route wraps a widget's command so that its replies come back to it (see
+// routed), for kinds that have replies.
+func route(k *Kind, screen, path string, cmd tea.Cmd) tea.Cmd {
+	_, is := k.Widget.impl.replies()
+	return routeTo(screen, path, is, cmd)
 }
 
 // widget finds the running widget of a focus stop.
 func (m *modelState) widget(st focusStop) live {
-	for _, in := range st.insts {
-		m = m.parts[in.ID]
-	}
-	return m.widgets[st.node.ID]
+	return m.widgetOn(st.insts, st.node)
 }
 
-// Messages a key press asks the app for: the generated program sends them
-// as commands (showScreen, goBack, tea.Quit) and the app handles them.
+// widgetOn finds a running widget through the instances that lead to it.
+func (m *modelState) widgetOn(insts []*doc.Node, n *doc.Node) live {
+	for _, in := range insts {
+		m = m.parts[in.ID]
+	}
+	return m.widgets[n.ID]
+}
+
+// Messages a binding asks the app for: the generated program sends them as
+// commands (showScreen, goBack) and the app handles them.
 type (
 	showScreenMsg struct{ screen string }
 	backMsg       struct{}
 )
+
+// eventBinding is an event binding of a screen, with the widget it is
+// about.
+type eventBinding struct {
+	b     binding
+	ev    *eventImpl
+	node  *doc.Node
+	kind  *Kind
+	insts []*doc.Node
+	// stop is the widget's place in the focus order, or -1.
+	stop int
+}
+
+// eventBindings resolves the event bindings of a screen.
+func (a *analysis) eventBindings(s *doc.Screen, stops []focusStop) []eventBinding {
+	var out []eventBinding
+	for _, b := range s.Keys {
+		if b.Event == nil {
+			continue
+		}
+		n, insts := resolveWidget(a.reg, a.doc, s, b.Event.Path)
+		if n == nil {
+			continue // Validate refuses it
+		}
+		k := a.reg.Kind(n.Kind)
+		ev := k.Widget.event(b.Event.Name)
+		if ev == nil {
+			continue
+		}
+		eb := eventBinding{b: newEventBinding(b, ev), ev: ev, node: n, kind: k, insts: insts, stop: -1}
+		for i, st := range stops {
+			if st.path == b.Event.Path {
+				eb.stop = i
+			}
+		}
+		out = append(out, eb)
+	}
+	return out
+}
 
 // screenState mirrors a generated screen model.
 type screenState struct {
@@ -342,8 +464,16 @@ type screenState struct {
 	// returns is, for each overlay that takes the keyboard when shown, the
 	// place the keyboard goes back to when it hides (-1: the next one).
 	returns map[string]int
-	keys    []binding
-	sized   bool
+	keys    []binding // the key bindings
+	events  []eventBinding
+	// help is what a help widget of the screen shows: the bindings with
+	// keys (key bindings, events fired by a key) that have a help text.
+	help  []binding
+	sized bool
+	// clock is set when a widget of the screen reads the clock when drawn.
+	clock bool
+	// replies is set when a widget of the screen has replies (routed).
+	replies bool
 	// handlesKeys is set when the screen has bindings or widgets that take
 	// the keyboard: the app then passes it key presses and pastes.
 	handlesKeys bool
@@ -351,23 +481,73 @@ type screenState struct {
 
 // newScreen mirrors the generated constructor.
 func (a *analysis) newScreen(s *doc.Screen) *screenState {
-	st := &screenState{a: a, screen: s, width: 80, height: 24, focus: -1, hidden: map[string]bool{}, returns: map[string]int{}, keys: newBindings(s.Keys)}
+	st := &screenState{a: a, screen: s, width: 80, height: 24, focus: -1, hidden: map[string]bool{}, returns: map[string]int{}}
+	for _, b := range s.Keys {
+		if b.Event == nil {
+			st.keys = append(st.keys, newBinding(b))
+		}
+	}
 	for _, o := range s.Overlays {
 		st.returns[o.ID] = -1
 	}
 	st.model = a.newModel(append([]*doc.Node{s.Root}, s.Overlays...)...)
 	st.stops = a.focusOrder(s)
+	st.events = a.eventBindings(s, st.stops)
+	for _, b := range s.Keys {
+		if b.Event == nil {
+			st.help = append(st.help, newBinding(b))
+			continue
+		}
+		for _, e := range st.events {
+			// An event whose widget never has the keyboard never fires: the
+			// help leaves it out, as the export does (see wiredBindings).
+			if e.b.b == b && e.ev.trigger == onKey && e.stop >= 0 {
+				st.help = append(st.help, e.b)
+			}
+		}
+	}
 	st.sized = a.screenSized(s)
+	st.replies = st.hasReplies()
+	st.clock = a.readsClock(append([]*doc.Node{s.Root}, s.Overlays...)...)
 	for _, o := range s.Overlays {
 		if (props{node: o, kind: a.reg.Kind(o.Kind)}).Bool("hidden") {
 			st.hidden[o.ID] = true
 		}
 	}
-	st.handlesKeys = len(s.Keys) > 0 || len(st.stops) > 0
+	st.handlesKeys = len(st.keys) > 0 || len(st.stops) > 0
 	if len(st.stops) > 0 {
 		st.setFocus(0, 1)
 	}
 	return st
+}
+
+// init mirrors the generated Init: the commands of the widgets, in order.
+func (s *screenState) init() tea.Cmd {
+	return s.model.init(s.a)
+}
+
+// init batches the Init commands of a model's widgets, as the generated
+// Init does (a component's in its own Init).
+func (m *modelState) init(a *analysis) tea.Cmd {
+	var cmds []tea.Cmd
+	seen := map[string]bool{}
+	for _, n := range m.order {
+		if p, ok := m.parts[n.ID]; ok {
+			cmds = append(cmds, p.init(a))
+			continue
+		}
+		k := a.reg.Kind(n.Kind)
+		p := props{node: n, kind: k}
+		// The generated Init lists each command once: a widget whose Init
+		// is a package function (textinput.Blink) shares it.
+		code := k.Widget.impl.initCmd(p)
+		if code == "" || (!strings.Contains(code, fieldTok) && seen[code]) {
+			continue
+		}
+		seen[code] = true
+		cmds = append(cmds, k.Widget.impl.runInit(p, m.widgets[n.ID]))
+	}
+	return tea.Batch(cmds...)
 }
 
 // copy copies the screen model's value, for drawing: View works on a copy.
@@ -385,27 +565,112 @@ func (s *screenState) copy() *screenState {
 	return &c
 }
 
-// send mirrors the generated screen Update. It returns the message a key
-// binding asks the app for (showScreenMsg, backMsg, tea.QuitMsg), or nil.
-func (s *screenState) send(msg tea.Msg) tea.Msg {
+// takesReplies reports whether a widget of the screen has replies (see
+// routed): the screen then takes the replies addressed to it.
+func (s *screenState) takesReplies() bool { return s.replies }
+
+// hasReplies computes takesReplies.
+func (s *screenState) hasReplies() bool {
+	takes := false
+	var walk func(m *modelState)
+	walk = func(m *modelState) {
+		for _, n := range m.order {
+			if p, ok := m.parts[n.ID]; ok {
+				walk(p)
+			} else if _, is := s.a.reg.Kind(n.Kind).Widget.impl.replies(); is != nil {
+				takes = true
+			}
+		}
+	}
+	walk(s.model)
+	return takes
+}
+
+// send mirrors the generated screen Update, and returns its command.
+func (s *screenState) send(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		s.width, s.height = msg.Width, msg.Height
+		return nil
 	case tea.KeyPressMsg:
 		if s.handlesKeys {
 			return s.keyPress(msg)
 		}
-		s.model.updateAll(s.a, msg)
 	case tea.PasteMsg:
 		if len(s.stops) > 0 {
-			s.updateFocused(msg)
-		} else {
-			s.model.updateAll(s.a, msg)
+			return s.updateFocused(msg)
 		}
-	default:
-		s.model.updateAll(s.a, msg)
+	}
+	if r, ok := msg.(replyMsg); ok && s.takesReplies() {
+		// A reply goes back to the widget whose command gave it, wherever
+		// the keyboard is.
+		if r.screen != s.screen.ID {
+			return nil
+		}
+		n, w := s.model.widgetAt(r.path)
+		if w == nil {
+			return nil
+		}
+		return route(s.a.reg.Kind(n.Kind), r.screen, r.path, w.update(r.msg))
+	}
+	if evs := s.eventsOf(msg); evs != nil {
+		// The message of an event (a timer's timeout) runs its binding; the
+		// widgets do not take it.
+		for _, e := range evs {
+			if e.ev.fires(s.model.widgetOn(e.insts, e.node), msg) {
+				return s.run(e.b.b)
+			}
+		}
+		return nil
+	}
+	return s.model.updateAll(s.a, msg, s.screen.ID, nil)
+}
+
+// takesWheel reports whether a widget of the focus order takes the mouse
+// wheel: the screen then has a wheel method.
+func (s *screenState) takesWheel() bool {
+	for _, st := range s.stops {
+		if st.kind.Widget.impl.wheel() != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// wheel mirrors the generated wheel: the mouse wheel scrolls the widget
+// that has the keyboard, if it scrolls.
+func (s *screenState) wheel(msg tea.MouseWheelMsg) tea.Cmd {
+	if s.focus < 0 {
+		return nil
+	}
+	st := s.stops[s.focus]
+	wh := st.kind.Widget.impl.wheel()
+	if wh == nil {
+		return nil
+	}
+	w := s.model.widget(st)
+	if wh.native {
+		return w.update(msg)
+	}
+	switch msg.Button {
+	case tea.MouseWheelUp:
+		wh.turn(w, true)
+	case tea.MouseWheelDown:
+		wh.turn(w, false)
 	}
 	return nil
+}
+
+// eventsOf returns the event bindings fired by messages of msg's type (a
+// timer's timeout), or nil when the screen has none.
+func (s *screenState) eventsOf(msg tea.Msg) []eventBinding {
+	var out []eventBinding
+	for _, e := range s.events {
+		if e.ev.trigger == onMsg && e.ev.isMsg(msg) {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // resize mirrors the generated resize: it lays the screen out and keeps the
@@ -416,67 +681,99 @@ func (s *screenState) resize() {
 	c.screen(s)
 }
 
-// keyPress mirrors the generated keyPress: the screen's bindings, unless
-// the widget that has the keyboard takes the key, then the widget.
-func (s *screenState) keyPress(k tea.KeyPressMsg) tea.Msg {
+// run runs a binding's action, as the generated keyPress (or the handler
+// of an event) does.
+func (s *screenState) run(b *doc.Binding) tea.Cmd {
+	switch b.Action {
+	case doc.ActionFocusNext:
+		return s.focusNext()
+	case doc.ActionFocusPrev:
+		return s.focusPrev()
+	case doc.ActionOverlay:
+		return s.toggle(b.Target)
+	case doc.ActionScreen:
+		return msgCmd(showScreenMsg{b.Target})
+	case doc.ActionBack:
+		return msgCmd(backMsg{})
+	case doc.ActionQuit:
+		return tea.Quit
+	case doc.ActionWidget:
+		n, insts := resolveWidget(s.a.reg, s.a.doc, s.screen, b.Target)
+		k := s.a.reg.Kind(n.Kind)
+		cmd := k.Widget.verb(b.Verb).run(s.model.widgetOn(insts, n), props{node: n, kind: k}, b)
+		return route(k, s.screen.ID, b.Target, cmd)
+	}
+	return nil
+}
+
+// keyPress mirrors the generated keyPress: the key that closes the overlay
+// holding the keyboard, then the events of the widget that has the keyboard
+// (enter chooses an item), then the screen's bindings unless that widget
+// takes the key, then the widget.
+func (s *screenState) keyPress(k tea.KeyPressMsg) tea.Cmd {
 	// The key that toggles the overlay holding the keyboard closes it,
 	// whatever the focused widget does with that key.
 	if o := s.holder(); o != "" {
 		for _, b := range s.keys {
 			if b.b.Action == doc.ActionOverlay && b.b.Target == o && key.Matches(k, b.k) {
-				s.toggle(o)
-				return nil
+				return s.toggle(o)
 			}
+		}
+	}
+	for _, e := range s.events {
+		if e.ev.trigger == onKey && e.stop >= 0 && e.stop == s.focus && key.Matches(k, e.b.k) && e.ev.fires(s.model.widget(s.stops[e.stop]), k) {
+			return s.run(e.b.b)
 		}
 	}
 	if !s.takesKey(k) {
 		for _, b := range s.keys {
-			if !key.Matches(k, b.k) {
-				continue
+			if key.Matches(k, b.k) {
+				return s.run(b.b)
 			}
-			switch b.b.Action {
-			case doc.ActionFocusNext:
-				s.focusNext()
-			case doc.ActionFocusPrev:
-				s.focusPrev()
-			case doc.ActionOverlay:
-				s.toggle(b.b.Target)
-			case doc.ActionScreen:
-				return showScreenMsg{b.b.Target}
-			case doc.ActionBack:
-				return backMsg{}
-			case doc.ActionQuit:
-				return tea.QuitMsg{}
-			}
-			return nil
 		}
 	}
-	s.updateFocused(k)
-	return nil
+	return s.updateFocused(k)
 }
 
 // takesKey mirrors the generated takesKey: whether the widget that has the
-// keyboard keeps a key, as typed text or as a key of its own key map.
+// keyboard keeps a key, as typed text, as a key of its own key map or as
+// the key of one of its events.
 func (s *screenState) takesKey(k tea.KeyPressMsg) bool {
 	if s.focus < 0 {
 		return false
 	}
 	st := s.stops[s.focus]
 	w := s.model.widget(st)
-	if st.kind.Widget.Text && k.Text != "" {
+	if t := st.kind.Widget.impl.textWhen(); t != nil && k.Text != "" && t.fn(w) {
 		return true
 	}
-	if c := st.kind.Widget.impl.ownKeys(); c != nil {
-		return c.takes(w, k)
+	if c := st.kind.Widget.impl.ownKeys(); c != nil && c.takes(w, k) {
+		return true
+	}
+	for _, e := range s.events {
+		if e.ev.trigger == onKey && e.stop == s.focus && key.Matches(k, e.b.k) {
+			return true
+		}
 	}
 	return false
 }
 
-func (s *screenState) updateFocused(msg tea.Msg) {
+// updateFocused mirrors the generated updateFocused: the message goes to
+// the widget that has the keyboard, and its events that follow an update
+// (a file picker's selection) run their bindings.
+func (s *screenState) updateFocused(msg tea.Msg) tea.Cmd {
 	if s.focus < 0 {
-		return
+		return nil
 	}
-	s.model.widget(s.stops[s.focus]).update(msg)
+	st := s.stops[s.focus]
+	w := s.model.widget(st)
+	cmd := route(st.kind, s.screen.ID, st.path, w.update(msg))
+	for _, e := range s.events {
+		if e.ev.trigger == onAfter && e.stop == s.focus && e.ev.fires(w, msg) {
+			return tea.Batch(cmd, s.run(e.b.b))
+		}
+	}
+	return cmd
 }
 
 // shown reports whether the stop at place i is on screen: a widget in a
@@ -488,10 +785,10 @@ func (s *screenState) shown(i int) bool {
 
 // setFocus mirrors the generated setFocus: the keyboard goes to the stop at
 // place i, or the next shown one in the direction of step, counting round.
-func (s *screenState) setFocus(i, step int) {
+func (s *screenState) setFocus(i, step int) tea.Cmd {
 	n := len(s.stops)
 	if n == 0 {
-		return
+		return nil
 	}
 	for _, st := range s.stops {
 		s.model.widget(st).blur()
@@ -506,18 +803,19 @@ func (s *screenState) setFocus(i, step int) {
 		i += step
 	}
 	if s.focus >= 0 {
-		s.model.widget(s.stops[s.focus]).focus()
+		return s.model.widget(s.stops[s.focus]).focus()
 	}
+	return nil
 }
 
-func (s *screenState) focusNext() { s.setFocus(s.focus+1, 1) }
+func (s *screenState) focusNext() tea.Cmd { return s.setFocus(s.focus+1, 1) }
 
-func (s *screenState) focusPrev() { s.setFocus(s.focus-1, -1) }
+func (s *screenState) focusPrev() tea.Cmd { return s.setFocus(s.focus-1, -1) }
 
 // toggle mirrors the generated toggle of an overlay: shown, it takes the
 // keyboard if it holds a widget that takes it; hidden, it passes the
 // keyboard on.
-func (s *screenState) toggle(id string) {
+func (s *screenState) toggle(id string) tea.Cmd {
 	s.hidden[id] = !s.hidden[id]
 	first := -1
 	holds := false
@@ -530,19 +828,20 @@ func (s *screenState) toggle(id string) {
 		}
 	}
 	if first < 0 {
-		return
+		return nil
 	}
 	switch {
 	case !s.hidden[id]:
 		s.returns[id] = s.focus
-		s.setFocus(first, 1)
+		return s.setFocus(first, 1)
 	case holds && s.returns[id] < 0:
-		s.setFocus(s.focus+1, 1)
+		return s.setFocus(s.focus+1, 1)
 	case holds:
 		// Back to where the keyboard was when the overlay showed, or the
 		// next stop on screen after it.
-		s.setFocus(s.returns[id], 1)
+		return s.setFocus(s.returns[id], 1)
 	}
+	return nil
 }
 
 // holder returns the overlay that holds the keyboard, or "".
@@ -562,16 +861,38 @@ type App struct {
 	current string
 	history []string
 	keys    []binding
+	files   sampleFS
 	// Quit is set when the program quit.
 	Quit bool
 	// Crash is set when a widget panicked: the program crashes there too
-	// (a Bubbles bug, such as a text input accepting a stale suggestion).
-	// The app takes no more messages.
+	// (a Bubbles bug the export does not work around). The app takes no
+	// more messages.
 	Crash string
+	// Unknown lists the commands the executor did not know (none, unless
+	// Bubbles grew one): they were left out.
+	Unknown []string
+	// Truncated is set when a chain of commands answering each other ran
+	// past maxFollowUps messages: the rest were left out.
+	Truncated bool
+	// shownChanged is set when a message reached the screen shown (or the
+	// screen shown changed) since the last frame.
+	shownChanged bool
+	frame        *RenderResult
+	frameKey     string
 }
 
-// NewApp starts a design on a screen, as `go run . -screen` does.
-func NewApp(reg *Registry, d *doc.Document, start string) (*App, error) {
+// AppOption sets up an App.
+type AppOption func(*App)
+
+// WithFiles makes file pickers read the directory root on disk instead of
+// the design's sample files: the tests create those files there.
+func WithFiles(root string) AppOption {
+	return func(app *App) { app.files = diskFS{root: root} }
+}
+
+// NewApp starts a design on a screen, as `go run . -screen` does. Run Init
+// next, as Bubble Tea does.
+func NewApp(reg *Registry, d *doc.Document, start string, opts ...AppOption) (*App, error) {
 	if err := reg.Validate(d); err != nil {
 		return nil, err
 	}
@@ -579,7 +900,11 @@ func NewApp(reg *Registry, d *doc.Document, start string) (*App, error) {
 		return nil, fmt.Errorf("no screen %q", start)
 	}
 	a := analyze(reg, d)
-	app := &App{a: a, byID: map[string]*screenState{}, current: start, keys: newBindings(d.Keys)}
+	app := &App{a: a, byID: map[string]*screenState{}, current: start, keys: newBindings(d.Keys), shownChanged: true}
+	app.files = a.samples()
+	for _, o := range opts {
+		o(app)
+	}
 	for _, s := range d.Screens {
 		st := a.newScreen(s)
 		app.screens = append(app.screens, st)
@@ -588,29 +913,51 @@ func NewApp(reg *Registry, d *doc.Document, start string) (*App, error) {
 	return app, nil
 }
 
+// Init mirrors the generated app's Init: the commands of every screen, in
+// order.
+func (app *App) Init() tea.Cmd {
+	var cmds []tea.Cmd
+	for _, s := range app.screens {
+		cmds = append(cmds, s.init())
+	}
+	return tea.Batch(cmds...)
+}
+
+// Start runs Init and the messages it leads to, as Bubble Tea does when a
+// program starts.
+func (app *App) Start() {
+	app.follow(app.Init())
+}
+
 // Screen returns the ID of the screen shown.
 func (app *App) Screen() string { return app.current }
 
-// Send passes a message to the app, as the generated app's Update does. It
-// returns the message the program would get next from the command Update
-// returned, when that command shows a screen, goes back or quits (nil
-// otherwise): Play delivers it at once, the tests check the command gives
-// it and then send it.
-func (app *App) Send(msg tea.Msg) (next tea.Msg) {
+// Send passes a message to the app, as the generated app's Update does, and
+// returns the command Update returns.
+func (app *App) Send(msg tea.Msg) (cmd tea.Cmd) {
 	if app.Quit || app.Crash != "" {
 		return nil
 	}
 	defer func() {
 		if r := recover(); r != nil {
 			app.Crash = fmt.Sprint(r)
-			next = nil
+			cmd = nil
 		}
 	}()
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
-		next = app.keyPress(msg)
+		cmd = app.keyPress(msg)
 	case tea.PasteMsg:
-		next = app.updateScreen(msg)
+		cmd = app.updateScreen(msg)
+	case tea.MouseWheelMsg:
+		if app.wheels() {
+			// The wheel goes to the screen shown, if it scrolls.
+			if cur := app.byID[app.current]; cur.takesWheel() {
+				cmd = cur.wheel(msg)
+			}
+		} else {
+			cmd = app.broadcast(msg)
+		}
 	case showScreenMsg:
 		app.show(msg.screen)
 	case backMsg:
@@ -618,37 +965,83 @@ func (app *App) Send(msg tea.Msg) (next tea.Msg) {
 	case tea.QuitMsg:
 		app.Quit = true
 		return nil
+	case readRequest:
+		// A file picker read a directory: the program's readDir command
+		// answers with its entries, which every screen gets.
+		cmd = app.broadcast(app.files.answer(msg))
 	default:
-		for _, s := range app.screens {
-			s.send(msg)
-		}
+		cmd = app.broadcast(msg)
 	}
+	// Every message reaches the screen shown, which the app then sizes, as
+	// the generated one does. Other screens are never laid out or drawn.
+	app.shownChanged = true
 	if cur := app.byID[app.current]; cur.sized {
 		cur.resize()
 	}
-	return next
+	return cmd
 }
 
-// Run sends a message and then the messages it leads to, as the program
-// would: a screen change, back, quit.
+// Mouse reports whether the app has the mouse: while the screen shown
+// takes the mouse wheel, as the generated View turns it on.
+func (app *App) Mouse() bool { return app.byID[app.current].takesWheel() }
+
+// wheels reports whether a screen of the app takes the mouse wheel: the
+// app then passes the wheel to the screen shown.
+func (app *App) wheels() bool {
+	for _, s := range app.screens {
+		if s.takesWheel() {
+			return true
+		}
+	}
+	return false
+}
+
+// broadcast passes a message to every screen, as the generated app's
+// Update passes it every message but keys and pastes.
+func (app *App) broadcast(msg tea.Msg) tea.Cmd {
+	cmds := make([]tea.Cmd, len(app.screens))
+	for i, s := range app.screens {
+		cmds[i] = s.send(msg)
+	}
+	return tea.Batch(cmds...)
+}
+
+// Run sends a message, then the messages its commands lead to (see
+// executor.go), until there are none, the program quits or crashes.
 func (app *App) Run(msg tea.Msg) {
-	for msg != nil {
-		msg = app.Send(msg)
+	app.follow(app.Send(msg))
+}
+
+// follow delivers the messages a command leads to, in order.
+func (app *App) follow(cmd tea.Cmd) {
+	queue := app.expand(cmd, nil)
+	for n := 0; len(queue) > 0 && !app.Quit && app.Crash == ""; n++ {
+		if n == maxFollowUps {
+			app.Truncated = true
+			return
+		}
+		msg := queue[0]
+		queue = app.expand(app.Send(msg), queue[1:])
 	}
 }
 
-// updateScreen passes a key press or a paste to the screen shown.
-func (app *App) updateScreen(msg tea.Msg) tea.Msg {
+// expand runs the commands of cmd that answer at once (see executor.go).
+func (app *App) expand(cmd tea.Cmd, queue []tea.Msg) []tea.Msg {
+	return expand(cmd, queue, func(name string) { app.Unknown = append(app.Unknown, name) })
+}
+
+// updateScreen passes a key press, a paste or a reply to the screen shown.
+func (app *App) updateScreen(msg tea.Msg) tea.Cmd {
 	if cur := app.byID[app.current]; cur.handlesKeys {
 		return cur.send(msg)
 	}
 	return nil
 }
 
-func (app *App) keyPress(k tea.KeyPressMsg) tea.Msg {
+func (app *App) keyPress(k tea.KeyPressMsg) tea.Cmd {
 	cur := app.byID[app.current]
 	if k.String() == quitKey && !bindsKey(app.a.doc.Keys, quitKey) && !bindsKey(cur.screen.Keys, quitKey) {
-		return tea.QuitMsg{}
+		return tea.Quit
 	}
 	if !cur.takesKey(k) {
 		for _, b := range app.keys {
@@ -657,15 +1050,15 @@ func (app *App) keyPress(k tea.KeyPressMsg) tea.Msg {
 			}
 			switch b.b.Action {
 			case doc.ActionQuit:
-				return tea.QuitMsg{}
+				return tea.Quit
 			case doc.ActionBack:
-				return backMsg{}
+				return msgCmd(backMsg{})
 			case doc.ActionScreen:
-				return showScreenMsg{b.b.Target}
+				return msgCmd(showScreenMsg{b.b.Target})
 			case doc.ActionFocusNext:
-				cur.focusNext()
+				return cur.focusNext()
 			case doc.ActionFocusPrev:
-				cur.focusPrev()
+				return cur.focusPrev()
 			}
 			return nil
 		}
@@ -706,18 +1099,64 @@ func (app *App) FocusLabel() string {
 	return app.a.focusLabel(s.stops[s.focus])
 }
 
-// Render draws the screen shown, as the generated app's View does.
-func (app *App) Render() (*RenderResult, error) {
+// Render draws the screen shown, as the generated app's View does. Content
+// rendered by another module comes from external (see RenderRequest); what
+// is missing is listed in the result. A frame is drawn again only when a
+// message reached the screen shown since the last one, or when the screen
+// shows the time (a stopwatch).
+func (app *App) Render(external map[string]string) (*RenderResult, error) {
+	key := externalKey(external)
+	cur := app.byID[app.current]
+	if app.frame != nil && !app.shownChanged && key == app.frameKey && !cur.clock {
+		return app.frame, nil
+	}
 	s := app.byID[app.current].copy()
-	c := app.a.context(nil)
+	c := app.a.context(external)
 	view, boxes := c.screen(s)
-	return c.result(view, boxes, s.width, s.height), nil
+	app.frame, app.frameKey, app.shownChanged = c.result(view, boxes, s.width, s.height), key, false
+	return app.frame, nil
+}
+
+// externalKey identifies a set of external content.
+func externalKey(m map[string]string) string {
+	if len(m) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		fmt.Fprintf(&b, "%q=%d:%x;", k, len(m[k]), fnv32(m[k]))
+	}
+	return b.String()
+}
+
+func fnv32(s string) uint32 {
+	h := uint32(2166136261)
+	for i := 0; i < len(s); i++ {
+		h = (h ^ uint32(s[i])) * 16777619
+	}
+	return h
 }
 
 // resolveFocus finds the node a focus path leads to on a screen: each ID
 // but the last is an instance, the last a widget of a focusable kind. It
 // returns nil when the path leads nowhere.
 func (a *analysis) resolveFocus(s *doc.Screen, path string) *doc.Node {
+	n, _ := resolveWidget(a.reg, a.doc, s, path)
+	if n == nil || !a.reg.Kind(n.Kind).Widget.Focusable {
+		return nil
+	}
+	return n
+}
+
+// resolveWidget finds the widget a path leads to on a screen (see
+// doc.FocusPath), with the instances on the way; nil when it leads
+// nowhere.
+func resolveWidget(reg *Registry, d *doc.Document, s *doc.Screen, path string) (*doc.Node, []*doc.Node) {
 	ids := splitPath(path)
 	roots := append([]*doc.Node{s.Root}, s.Overlays...)
 	find := func(roots []*doc.Node, id string) *doc.Node {
@@ -732,28 +1171,30 @@ func (a *analysis) resolveFocus(s *doc.Screen, path string) *doc.Node {
 		}
 		return found
 	}
+	var insts []*doc.Node
 	for i, id := range ids {
 		n := find(roots, id)
 		if n == nil {
-			return nil
+			return nil, nil
 		}
 		if i == len(ids)-1 {
-			k := a.reg.Kind(n.Kind)
-			if k == nil || k.Widget == nil || !k.Widget.Focusable {
-				return nil
+			k := reg.Kind(n.Kind)
+			if k == nil || k.Widget == nil {
+				return nil, nil
 			}
-			return n
+			return n, insts
 		}
 		if n.Kind != "instance" {
-			return nil
+			return nil, nil
 		}
-		c := a.doc.Component(instanceRef(n))
+		c := d.Component(instanceRef(n))
 		if c == nil {
-			return nil
+			return nil, nil
 		}
+		insts = append(insts, n)
 		roots = []*doc.Node{c.Root}
 	}
-	return nil
+	return nil, nil
 }
 
 // Normalize drops what a document holds that leads nowhere: the focus

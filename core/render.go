@@ -1,14 +1,17 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
 	"github.com/adzpm/easel/core/doc"
+	bgjoin "github.com/adzpm/easel/core/fill"
 )
 
 // RenderRequest asks for one screen (or one component) at a terminal size.
@@ -57,7 +60,9 @@ type Box struct {
 
 // Warning points at a node that renders in a way the user may not expect.
 type Warning struct {
-	ID      string `json:"id"`
+	ID string `json:"id"`
+	// Prop is the prop the warning is about, shown under its field, or "".
+	Prop    string `json:"prop,omitempty"`
 	Message string `json:"message"`
 }
 
@@ -95,6 +100,16 @@ type RenderResult struct {
 	// Focus lists the screen's focus order: the focus path and the label of
 	// each widget that takes the keyboard.
 	Focus []FocusEntry `json:"focus,omitempty"`
+	// Events lists the widgets of the screen that have events (a list, a
+	// timer...), for event bindings.
+	Events []EventSource `json:"events,omitempty"`
+}
+
+// EventSource is a widget of a screen whose kind has events.
+type EventSource struct {
+	Path  string `json:"path"`
+	Label string `json:"label"`
+	Kind  string `json:"kind"`
 }
 
 // FocusEntry is one place of a screen's focus order.
@@ -135,7 +150,7 @@ func (a *analysis) context(external map[string]string) *RenderContext {
 }
 
 func (c *RenderContext) result(view string, boxes []Box, width, height int) *RenderResult {
-	w, h := lipgloss.Size(view)
+	w, h := size(view)
 	return &RenderResult{
 		View:          view,
 		Width:         width,
@@ -154,27 +169,36 @@ const MaxTerminal = 1000
 
 // Render lays out and renders one screen or component.
 func Render(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResult, error) {
-	if req.Width < 1 || req.Height < 1 || req.Width > MaxTerminal || req.Height > MaxTerminal {
-		return nil, fmt.Errorf("terminal size %dx%d is out of range", req.Width, req.Height)
-	}
 	if err := reg.Validate(d); err != nil {
 		return nil, err
+	}
+	return RenderValid(reg, d, req)
+}
+
+// RenderValid is Render for a document Validate accepted: the editor
+// validates a document once when it loads it into the core, then renders
+// it at will.
+func RenderValid(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResult, error) {
+	if req.Width < 1 || req.Height < 1 || req.Width > MaxTerminal || req.Height > MaxTerminal {
+		return nil, fmt.Errorf("terminal size %dx%d is out of range", req.Width, req.Height)
 	}
 	a := analyze(reg, d)
 	c := a.context(req.External)
 	var view string
 	var boxes []Box
 	var focus []FocusEntry
+	var events []EventSource
 	switch {
 	case req.Screen != "":
 		s := d.Screen(req.Screen)
 		if s == nil {
 			return nil, fmt.Errorf("no screen %q", req.Screen)
 		}
-		// The screen as the program shows it after its first window size:
-		// a screen in its initial state. Play mode draws running ones
-		// (App.Render).
+		// The screen as the program shows it after it started (its Init
+		// and what that leads to) and its first window size: a screen in
+		// its initial state. Play mode draws running ones (App.Render).
 		st := a.newScreen(s)
+		st.start(a.samples())
 		st.send(tea.WindowSizeMsg{Width: req.Width, Height: req.Height})
 		if st.sized {
 			st.resize()
@@ -193,6 +217,21 @@ func Render(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResult, e
 			}
 			focus = append(focus, e)
 		}
+		events = a.eventSources(s)
+		// An overlay that starts hidden and that no binding shows is never
+		// seen, unless your code shows it.
+		for _, o := range s.Overlays {
+			if !st.hidden[o.ID] {
+				continue
+			}
+			shown := false
+			for _, b := range s.Keys {
+				shown = shown || (b.Action == doc.ActionOverlay && b.Target == o.ID)
+			}
+			if !shown {
+				c.warn(o.ID, "It starts hidden and no binding shows it: only your own code can.")
+			}
+		}
 	case req.Component != "":
 		comp := d.Component(req.Component)
 		if comp == nil {
@@ -206,7 +245,53 @@ func Render(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResult, e
 	}
 	res := c.result(view, boxes, req.Width, req.Height)
 	res.Focus = focus
+	res.Events = events
 	return res, nil
+}
+
+// start runs a screen's Init and the messages it leads to, for this screen
+// alone (Init's messages concern its own widgets: a stopwatch starting, a
+// file picker's first directory).
+func (s *screenState) start(files sampleFS) {
+	queue := expand(s.init(), nil, nil)
+	for n := 0; len(queue) > 0 && n < maxFollowUps; n++ {
+		msg := queue[0]
+		if r, ok := msg.(readRequest); ok {
+			msg = files.answer(r)
+		}
+		queue = expand(s.send(msg), queue[1:], nil)
+	}
+}
+
+// eventSources lists the widgets of a screen whose kind has events or
+// verbs, through the components placed on it, in document order: what an
+// event binding runs on, or an action binding tells something.
+func (a *analysis) eventSources(s *doc.Screen) []EventSource {
+	var out []EventSource
+	var walk func(n *doc.Node, insts []*doc.Node)
+	walk = func(n *doc.Node, insts []*doc.Node) {
+		if n.Kind == "instance" {
+			if c := a.doc.Component(instanceRef(n)); c != nil {
+				walk(c.Root, append(append([]*doc.Node(nil), insts...), n))
+			}
+			return
+		}
+		if k := a.reg.Kind(n.Kind); k.Widget != nil && len(k.Widget.Events)+len(k.Widget.Verbs) > 0 {
+			ids := make([]string, len(insts))
+			for i, in := range insts {
+				ids[i] = in.ID
+			}
+			out = append(out, EventSource{Path: doc.FocusPath(ids, n.ID), Label: a.focusLabel(focusStop{node: n, kind: k, insts: insts}), Kind: n.Kind})
+		}
+		for _, ch := range n.Children {
+			walk(ch, insts)
+		}
+	}
+	walk(s.Root, nil)
+	for _, o := range s.Overlays {
+		walk(o, nil)
+	}
+	return out
 }
 
 // focusLabel names a focus stop in the editor: the instances that lead to
@@ -251,7 +336,7 @@ func (c *RenderContext) screen(st *screenState) (string, []Box) {
 	s := st.screen
 	width, height := st.width, st.height
 	c.model = st.model
-	c.keys = withHelp(st.keys, newBindings(c.doc.Keys))
+	c.keys = withHelp(st.help, newBindings(c.doc.Keys))
 	c.focused = nil
 	if st.focus >= 0 {
 		c.focused = st.model.widget(st.stops[st.focus])
@@ -307,6 +392,42 @@ type rendered struct {
 	boxes []Box // relative to the top-left corner of s
 }
 
+// MarshalJSON writes a box as an array, which a canvas of thousands of
+// blocks decodes much faster than objects: [id, parent, kind, depth,
+// x, y, w, h, outer x, y, w, h, inner x, y, w, h, dir, flags], with flags
+// 1 for an overlay's root and 2 for the widget that has the keyboard.
+func (b Box) MarshalJSON() ([]byte, error) {
+	flags := 0
+	if b.Overlay {
+		flags |= 1
+	}
+	if b.Focus {
+		flags |= 2
+	}
+	return json.Marshal([]any{b.ID, b.Parent, b.Kind, b.Depth,
+		b.X, b.Y, b.W, b.H, b.Outer.X, b.Outer.Y, b.Outer.W, b.Outer.H, b.Inner.X, b.Inner.Y, b.Inner.W, b.Inner.H, b.Dir, flags})
+}
+
+// UnmarshalJSON reads what MarshalJSON writes.
+func (b *Box) UnmarshalJSON(data []byte) error {
+	var v [18]json.RawMessage
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	ptrs := []any{&b.ID, &b.Parent, &b.Kind, &b.Depth, &b.X, &b.Y, &b.W, &b.H, &b.Outer.X, &b.Outer.Y, &b.Outer.W, &b.Outer.H, &b.Inner.X, &b.Inner.Y, &b.Inner.W, &b.Inner.H, &b.Dir}
+	for i, p := range ptrs {
+		if err := json.Unmarshal(v[i], p); err != nil {
+			return err
+		}
+	}
+	var flags int
+	if err := json.Unmarshal(v[17], &flags); err != nil {
+		return err
+	}
+	b.Overlay, b.Focus = flags&1 != 0, flags&2 != 0
+	return nil
+}
+
 func (b Box) shift(dx, dy int) Box {
 	b.X += dx
 	b.Y += dy
@@ -352,6 +473,16 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 	}
 	k := c.reg.Kind(n.Kind)
 	b := resolveBox(n, k, inh)
+	if k.Warn != nil {
+		for _, w := range k.Warn(props{node: n, kind: k}) {
+			c.warnProp(n.ID, w.Prop, w.Message)
+		}
+	}
+	if n.Kind == "filepicker" && c.a != nil {
+		for _, m := range c.a.sampleConflicts()[n] {
+			c.warnProp(n.ID, "files", m)
+		}
+	}
 
 	// Box size (0 = hug) and inner size (known only when the box size is).
 	boxW, boxH := 0, 0
@@ -402,7 +533,7 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 		content = k.Widget.impl.render(l, lv, wd, hd, c.sizing)
 		_, kids = c.content(n, b, innerW, knownW, depth)
 		dx, dy := k.Layout.Offset(lv)
-		cw, ch := lipgloss.Size(content)
+		cw, ch := size(content)
 		kids = clipBoxes(kids, -dx, -dy, cw, ch)
 	case k.Container:
 		content, kids = c.layout(n, b, innerW, innerH, knownW, knownH, depth, false)
@@ -432,9 +563,9 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 		// The generated code skips an empty style too.
 		out = st.Render(content)
 	}
-	ow, oh := lipgloss.Size(out)
+	ow, oh := size(out)
 
-	cw, ch := lipgloss.Size(content)
+	cw, ch := size(content)
 	if knownW && cw > innerW && innerW >= 0 && k.Container {
 		c.warn(n.ID, fmt.Sprintf("Its content is %d cells wide but only %d fit, so Lip Gloss wraps it.", cw, innerW))
 	}
@@ -492,7 +623,15 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 }
 
 func (c *RenderContext) warn(id, msg string) {
-	c.warnings = append(c.warnings, Warning{ID: id, Message: msg})
+	c.warnProp(id, "", msg)
+}
+
+// warnProp adds a warning once, however many times the node is laid out.
+func (c *RenderContext) warnProp(id, prop, msg string) {
+	w := Warning{ID: id, Prop: prop, Message: msg}
+	if !slices.Contains(c.warnings, w) {
+		c.warnings = append(c.warnings, w)
+	}
 }
 
 // instance renders a component in place. Components are self-contained:
@@ -641,19 +780,33 @@ func (c *RenderContext) layout(n *doc.Node, b *box, innerW, innerH int, knownW, 
 		}
 	}
 
-	// Join, in document order, with the gaps.
-	parts := make([]string, 0, 2*len(slots))
-	for i, s := range slots {
-		if i > 0 && gap > 0 {
-			parts = append(parts, gapString(row, gap))
-		}
-		parts = append(parts, s.r.s)
-	}
+	// Join, in document order, with the gaps. A container with a
+	// background fills what the join adds with it.
 	var content string
-	if row {
-		content = lipgloss.JoinHorizontal(vAlign[b.vAlign].pos, parts...)
+	if b.bg != "" && len(slots) > 1 {
+		blocks := make([]string, len(slots))
+		for i, s := range slots {
+			blocks[i] = s.r.s
+		}
+		bg := lipgloss.NewStyle().Background(lipgloss.Color(b.bg))
+		if row {
+			content = bgjoin.JoinRow(bg, vAlign[b.vAlign].pos, gap, blocks...)
+		} else {
+			content = bgjoin.JoinColumn(bg, hAlign[b.hAlign].pos, gap, blocks...)
+		}
 	} else {
-		content = lipgloss.JoinVertical(hAlign[b.hAlign].pos, parts...)
+		parts := make([]string, 0, 2*len(slots))
+		for i, s := range slots {
+			if i > 0 && gap > 0 {
+				parts = append(parts, gapString(row, gap))
+			}
+			parts = append(parts, s.r.s)
+		}
+		if row {
+			content = lipgloss.JoinHorizontal(vAlign[b.vAlign].pos, parts...)
+		} else {
+			content = lipgloss.JoinVertical(hAlign[b.hAlign].pos, parts...)
+		}
 	}
 
 	// Child positions inside the joined block.
@@ -713,6 +866,9 @@ func (c *RenderContext) content(n *doc.Node, b *box, width int, known bool, dept
 // width, with the alignment of its blocks.
 func contentStyle(b *box, width int) lipgloss.Style {
 	st := lipgloss.NewStyle().Width(width)
+	if b.bg != "" {
+		st = st.Background(lipgloss.Color(b.bg))
+	}
 	if b.hAlign != "left" {
 		st = st.AlignHorizontal(hAlign[b.hAlign].pos)
 	}

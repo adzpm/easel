@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Editor } from '../lib/editor.svelte';
-  import type { PropSpec, PropValue } from '../lib/types';
+  import type { ListItem, PropSpec, PropValue } from '../lib/types';
   import { instancesOf, nodeLabel } from '../lib/doc';
   import { MOD } from '../lib/files';
   import Field from './Field.svelte';
@@ -29,11 +29,14 @@
 
   const place = $derived(editor.selected);
   const kind = $derived(place ? editor.kind(place.node.kind) : undefined);
-  const warnings = $derived.by(() => {
+  const allWarnings = $derived.by(() => {
     const r = editor.result;
     if (!place || !('ok' in r)) return [];
-    return (r.ok.warnings ?? []).filter((w) => w.id === place.node.id).map((w) => w.message);
+    return (r.ok.warnings ?? []).filter((w) => w.id === place.node.id);
   });
+  // Warnings about a prop show under its field; the others at the top.
+  const warnings = $derived(allWarnings.filter((w) => !w.prop).map((w) => w.message));
+  const propWarnings = (name: string) => allWarnings.filter((w) => w.prop === name).map((w) => w.message);
   const box = $derived.by(() => {
     const r = editor.result;
     if (!place || !('ok' in r)) return undefined;
@@ -56,10 +59,10 @@
     return (place?.node.props?.[spec.name] as PropValue | undefined) ?? spec.default;
   }
 
-  function change(spec: PropSpec, v: PropValue) {
+  function change(spec: PropSpec, v: PropValue, typing?: string) {
     if (!place) return;
     const isDefault = JSON.stringify(v) === JSON.stringify(spec.default);
-    editor.setProp(place.node.id, spec.name, isDefault ? undefined : v);
+    editor.setProp(place.node.id, spec.name, isDefault ? undefined : v, typing);
   }
 
   // The first field of the Content group takes focus on request
@@ -85,10 +88,13 @@
     const t = editor.target;
     return t.type === 'component' ? editor.doc.components?.find((c) => c.id === t.id) : undefined;
   });
+  // The focus order of the design, shown while playing too (the widget
+  // that has the keyboard is marked).
   const focusOrder = $derived.by(() => {
-    const r = editor.result;
-    return 'ok' in r && !editor.play ? (r.ok.focus ?? []) : [];
+    const r = editor.design;
+    return 'ok' in r ? (r.ok.focus ?? []) : [];
   });
+  const playing = $derived(editor.play && editor.target.type === 'screen' && editor.play.frame.screen === editor.target.id ? editor.play.frame.focus : null);
 </script>
 
 <aside class="inspector" aria-label="Properties">
@@ -102,7 +108,7 @@
           value={place.node.name ?? ''}
           placeholder={nodeLabel(editor.doc, { ...place.node, name: undefined }, kind)}
           spellcheck="false"
-          oninput={(e) => editor.rename(place.node.id, e.currentTarget.value)}
+          oninput={(e) => editor.rename(place.node.id, e.currentTarget.value, true)}
         />
       </div>
       <p class="kind">
@@ -151,10 +157,14 @@
                 <Field
                   {spec}
                   value={valueOf(spec)}
-                  onchange={(v) => change(spec, v)}
+                  onchange={(v, typing) => change(spec, v, typing)}
                   components={comps}
                   autofocus={focusContent && g.name === 'Content' && i === 0}
+                  columns={spec.follows ? (valueOf(kind.props.find((p) => p.name === spec.follows)!) as ListItem[]) : undefined}
                 />
+                {#each propWarnings(spec.name) as w, j (j)}
+                  <p class="field-warning" role="note">{w}</p>
+                {/each}
               </div>
             </div>
           {/each}
@@ -193,22 +203,22 @@
             <h3 class="section-title">Focus order</h3>
             <ol class="focus-order">
               {#each focusOrder as f, i (f.path)}
-                <li data-focus={f.path} class:hidden={f.hidden}>
+                <li data-focus={f.path} class:hidden={f.hidden} class:current={playing === f.path} aria-current={playing === f.path ? 'true' : undefined}>
                   <span class="n mono">{i + 1}</span>
                   <span class="flabel" title={f.overlay ? `In the overlay ${f.overlay}${f.hidden ? ', hidden at start: it takes the keyboard once shown' : ''}` : undefined}
                     >{f.label}{#if f.overlay}<span class="in">&nbsp;· {f.overlay}{f.hidden ? ' (hidden)' : ''}</span>{/if}</span
                   >
-                  <button class="ghost" aria-label="Move {f.label} up the focus order" disabled={i === 0} onclick={() => editor.moveFocus(f.path, -1)}>↑</button>
+                  <button class="ghost" aria-label="Move {f.label} up the focus order" disabled={i === 0 || !!editor.play} onclick={() => editor.moveFocus(f.path, -1)}>↑</button>
                   <button
                     class="ghost"
                     aria-label="Move {f.label} down the focus order"
-                    disabled={i === focusOrder.length - 1}
+                    disabled={i === focusOrder.length - 1 || !!editor.play}
                     onclick={() => editor.moveFocus(f.path, 1)}>↓</button
                   >
                 </li>
               {/each}
             </ol>
-            <p class="note">The first one shown has the keyboard at start.</p>
+            <p class="note">{editor.play ? 'Playing: the marked one has the keyboard.' : 'The first one shown has the keyboard at start.'}</p>
           </section>
         {/if}
       {:else if component}
@@ -354,6 +364,13 @@
     color: var(--danger);
   }
 
+  .field-warning {
+    margin: 3px 0 0;
+    color: var(--warn);
+    font-size: 11px;
+    line-height: 1.35;
+  }
+
   .warning {
     margin: 8px 0 0;
     padding: 6px 8px;
@@ -387,7 +404,7 @@
   }
 
   .row.wide {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 4px;
   }
 
@@ -477,6 +494,14 @@
     align-items: center;
     gap: 6px;
     font-size: 12px;
+  }
+
+  .focus-order li.current .flabel {
+    color: var(--accent);
+  }
+
+  .focus-order li.current .n {
+    color: var(--accent);
   }
 
   .focus-order li.hidden .flabel {

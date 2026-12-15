@@ -24,7 +24,7 @@ test('drag a block from the palette onto the canvas', async ({ page }) => {
   await drag(page, await center(page.locator('[data-kind=table]')), await cell(page, 20, help.row - 1));
   await expect.poll(async () => (await layerLabels(page)).length).toBe(before + 1);
   await expect.poll(() => screenText(page)).toContain('Linus');
-  await expect(page.locator('.inspector .kind')).toContainText('Table');
+  await expect(page.locator('.inspector .kind')).toContainText('Static table');
 });
 
 test('nest a block in a new container', async ({ page }) => {
@@ -143,8 +143,8 @@ test('switch the preview size', async ({ page }) => {
   await page.getByLabel('Rows').press('Enter');
   await expect(stage(page)).toHaveAttribute('data-cols', '50');
   // The intro wraps in the narrow terminal and the help line stays at the bottom.
+  await expect.poll(async () => (await screenText(page)).split('\n').length).toBe(12);
   const lines = (await screenText(page)).split('\n');
-  expect(lines.length).toBe(12);
   expect(lines[10]).toContain('q quit');
 });
 

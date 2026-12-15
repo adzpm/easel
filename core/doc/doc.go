@@ -21,7 +21,11 @@ const Format = "easel"
 //   - 1: stage 1, layout only; exported apps quit on q and ctrl+c.
 //   - 2: key bindings (app-wide and per screen), the focus order of each
 //     screen and the Bubbles widgets. Quitting became a binding.
-const Version = 2
+//   - 3: event bindings (a list item chosen, a timer running out...), the
+//     rest of Bubbles, and containers that fill their background across
+//     gaps and around shorter children. Version 2 documents keep their
+//     content; they draw without the holes their backgrounds had.
+const Version = 3
 
 // Document is an easel project.
 type Document struct {
@@ -51,22 +55,36 @@ type Screen struct {
 	Focus []string `json:"focus,omitempty"`
 }
 
-// Binding is a key binding: keys that run an action.
+// Binding is a key binding (keys that run an action) or, on a screen, an
+// event binding: an event of one of its widgets that runs an action.
 type Binding struct {
 	ID string `json:"id"`
-	// Name names the binding in the Go code (a field of the key map) and is
-	// what the help shows when Help is empty.
+	// Name names the binding in the Go code (a field of the key map, the
+	// handler method) and is what the help shows when Help is empty.
 	Name string `json:"name,omitempty"`
 	// Keys are keystrokes as Bubble Tea writes them: "q", "ctrl+c", "enter",
-	// "shift+tab", "space".
-	Keys []string `json:"keys"`
+	// "shift+tab", "space". An event binding has none.
+	Keys []string `json:"keys,omitempty"`
+	// Event is set on an event binding: the widget and its event.
+	Event *Event `json:"event,omitempty"`
 	// Help is the description the help widget shows next to the first key.
 	// A binding without one is left out of the help.
 	Help   string `json:"help,omitempty"`
 	Action string `json:"action"`
-	// Target is the screen ID of ActionScreen and the overlay root ID of
-	// ActionOverlay.
+	// Target is the screen ID of ActionScreen, the overlay root ID of
+	// ActionOverlay and the widget path of ActionWidget (as Event.Path).
 	Target string `json:"target,omitempty"`
+	// Verb is what ActionWidget tells the widget to do, one its kind
+	// declares ("toggle", "restart").
+	Verb string `json:"verb,omitempty"`
+}
+
+// Event names an event of a widget: the path of the widget (as FocusPath
+// writes it: the instances that lead to it, then its ID) and the name of
+// the event, one its kind declares ("chosen", "timeout", "selected").
+type Event struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
 }
 
 // Binding actions.
@@ -78,10 +96,11 @@ const (
 	ActionFocusNext = "focusNext" // give the keyboard to the next widget
 	ActionFocusPrev = "focusPrev" // give the keyboard to the previous widget
 	ActionOverlay   = "overlay"   // show or hide the Target overlay
+	ActionWidget    = "widget"    // tell the Target widget to do Verb (start a timer)
 )
 
 // Actions lists every binding action.
-var Actions = []string{ActionNone, ActionScreen, ActionBack, ActionQuit, ActionFocusNext, ActionFocusPrev, ActionOverlay}
+var Actions = []string{ActionNone, ActionScreen, ActionBack, ActionQuit, ActionFocusNext, ActionFocusPrev, ActionOverlay, ActionWidget}
 
 // FocusPath is the focus path of a widget: the IDs of the instances that
 // lead to it, then its own, joined by "/". A widget placed directly on the
@@ -145,6 +164,12 @@ func (d *Document) Migrate() error {
 		}
 		d.Keys = append([]*Binding{{ID: id, Name: "Quit", Keys: []string{"q", "ctrl+c"}, Help: "quit", Action: ActionQuit}}, d.Keys...)
 		d.Version = 2
+	}
+	if d.Version == 2 {
+		// Nothing to rewrite: version 3 only adds. Containers with a
+		// background now fill it across their gaps and around shorter
+		// children, which version 2 left as holes.
+		d.Version = 3
 	}
 	return nil
 }
@@ -236,12 +261,12 @@ func (d *Document) Check() error {
 			return err
 		}
 		if n.Kind == "" {
-			return fmt.Errorf("node %q has no kind", n.ID)
+			return fmt.Errorf("a block %shas no kind", nameOrNothing(n.Name))
 		}
 		if n.Kind == "instance" {
 			ref, _ := n.Props["component"].(string)
 			if _, ok := comps[ref]; !ok {
-				return fmt.Errorf("instance %q refers to unknown component %q", n.ID, ref)
+				return fmt.Errorf("a copy %sis of a component the document does not have", nameOrNothing(n.Name))
 			}
 		}
 		for _, c := range n.Children {
@@ -297,13 +322,34 @@ func (d *Document) checkBindings(use func(id, what string) error) error {
 			return err
 		}
 		what := "the key binding " + strconv.Quote(b.Name)
-		if len(b.Keys) == 0 {
+		if b.Event != nil {
+			what = "the event binding " + strconv.Quote(b.Name)
+			if s == nil {
+				return fmt.Errorf("%s works on every screen, but events belong to the widgets of a screen", what)
+			}
+			if len(b.Keys) > 0 {
+				return fmt.Errorf("%s has keys: an event binding runs on its event", what)
+			}
+			if b.Event.Path == "" || b.Event.Name == "" {
+				return fmt.Errorf("%s names no widget or no event", what)
+			}
+		} else if len(b.Keys) == 0 {
 			return fmt.Errorf("%s has no keys", what)
+		}
+		if b.Verb != "" && b.Action != ActionWidget {
+			return fmt.Errorf("%s has a verb its action does not take", what)
 		}
 		switch b.Action {
 		case ActionNone, ActionBack, ActionQuit, ActionFocusNext, ActionFocusPrev:
 			if b.Target != "" {
 				return fmt.Errorf("%s has a target its action does not take", what)
+			}
+		case ActionWidget:
+			if s == nil {
+				return fmt.Errorf("%s works on every screen, but widgets belong to a screen", what)
+			}
+			if b.Target == "" || b.Verb == "" {
+				return fmt.Errorf("%s names no widget or nothing for it to do", what)
 			}
 		case ActionScreen:
 			if !screens[b.Target] {
@@ -318,7 +364,7 @@ func (d *Document) checkBindings(use func(id, what string) error) error {
 				found = found || o.ID == b.Target
 			}
 			if !found {
-				return fmt.Errorf("%s shows or hides an overlay that is not on the screen %q (%q)", what, s.Name, b.Target)
+				return fmt.Errorf("%s shows or hides an overlay that is not on the screen %q", what, s.Name)
 			}
 		default:
 			return fmt.Errorf("%s has an unknown action %q", what, b.Action)
@@ -490,4 +536,13 @@ func Walk(n *Node, fn func(*Node) bool) {
 	for _, c := range n.Children {
 		Walk(c, fn)
 	}
+}
+
+// nameOrNothing is a quoted name and a space, or "" for a block without a
+// name: messages name blocks as the user knows them, never by ID.
+func nameOrNothing(name string) string {
+	if name == "" {
+		return ""
+	}
+	return fmt.Sprintf("%q ", name)
 }

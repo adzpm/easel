@@ -46,9 +46,34 @@ func propValue(k *Kind, p PropSpec) any {
 	case TypeEdges:
 		return []any{true, false, true, true}
 	case TypeList:
-		return []any{map[string]any{"text": "first"}, map[string]any{"text": "second"}}
+		if p.Follows != "" {
+			// Rows: a cell for each column of propValue's columns.
+			return []any{
+				map[string]any{"c1": "Ada", "c2": "1815"},
+				map[string]any{"c1": "Grace", "c2": "1906"},
+				map[string]any{"c1": "Alan", "c2": "1912"},
+			}
+		}
+		var items []any
+		for i, word := range []string{"first", "second", "third"} {
+			item := map[string]any{}
+			for _, f := range p.Fields {
+				switch {
+				case f.Name == "id":
+					item["id"] = fmt.Sprintf("c%d", i+1)
+				case f.Type == TypeInt:
+					item[f.Name] = float64(8 + i)
+				default:
+					item[f.Name] = word + " " + f.Name
+				}
+			}
+			items = append(items, item)
+		}
+		return items
 	case TypeText:
 		switch p.Name {
+		case "files":
+			return "docs/\n  guide.md 2048\n  .hidden 3\nsrc/\n  main.go 1300\n  util.go 15\nREADME.md 4100\n.env 12"
 		case "items":
 			return "One\n  Nested\nTwo"
 		case "rows":
@@ -61,6 +86,12 @@ func propValue(k *Kind, p PropSpec) any {
 			return "› "
 		case "separator":
 			return " · "
+		case "directory":
+			return "work/files"
+		case "allowedTypes":
+			return ".go .md"
+		case "title", "itemName", "itemsName":
+			return "Sample " + p.Name
 		}
 		return "Sample " + p.Name
 	case TypeComponent:

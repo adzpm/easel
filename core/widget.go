@@ -7,6 +7,8 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/adzpm/easel/core/doc"
 )
 
 // Widget makes a kind stateful. Each node of the kind is a Bubbles model:
@@ -22,16 +24,130 @@ type Widget struct {
 	// Focusable widgets can take the keyboard: the screen's focus order
 	// lists them.
 	Focusable bool `json:"focusable,omitempty"`
-	// Text widgets take typed characters when they have the keyboard, before
-	// the key bindings do.
+	// Text widgets can take typed characters when they have the keyboard,
+	// before the key bindings do: always (a text input) or in some states
+	// only (a list while its filter is being typed).
 	Text bool `json:"text,omitempty"`
 	// Keys are the keys the widget handles itself while it has the
 	// keyboard, from its default key map: they go to it, not to the key
 	// bindings (the editor warns about bindings that use them).
 	Keys []string `json:"keys,omitempty"`
+	// Events are what the widget can tell the screen: an event binding runs
+	// an action on one of them.
+	Events []EventSpec `json:"events,omitempty"`
+	// Verbs are what a binding can tell the widget to do (start a timer).
+	Verbs []VerbSpec `json:"verbs,omitempty"`
 
 	impl widgetImpl
 }
+
+// verb returns the verb of the kind with the given name, or nil.
+func (w *Widget) verb(name string) *verbImpl {
+	for _, v := range w.impl.verbs() {
+		if v.spec.Name == name {
+			return v
+		}
+	}
+	return nil
+}
+
+// VerbSpec describes a verb of a widget kind for the editor: an action
+// binding (doc.ActionWidget) tells the widget to do it.
+type VerbSpec struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+	Help  string `json:"help,omitempty"`
+}
+
+// verbImpl is how a verb runs, in the generated code and in the runtime.
+// Both are given the binding, so that a verb that takes a value (an
+// animation's target) can read it from there.
+type verbImpl struct {
+	spec VerbSpec
+	// code returns the statements that do it and the command they return,
+	// with fieldTok for the widget.
+	code func(p Props, b *doc.Binding) (stmts []string, cmd string)
+	// run does the same at run time.
+	run func(w live, p Props, b *doc.Binding) tea.Cmd
+}
+
+// callVerb is a verb that calls a method of the model returning a
+// command: Start, Stop, Toggle, Reset. (Not generic: the wasm binary keeps
+// one copy.)
+func callVerb(name, label, help, method string, fn func(w live) tea.Cmd) *verbImpl {
+	return &verbImpl{
+		spec: VerbSpec{Name: name, Label: label, Help: help},
+		code: func(Props, *doc.Binding) ([]string, string) { return nil, fieldTok + "." + method + "()" },
+		run:  func(w live, _ Props, _ *doc.Binding) tea.Cmd { return fn(w) },
+	}
+}
+
+// event returns the event of the kind with the given name, or nil.
+func (w *Widget) event(name string) *eventImpl {
+	for _, e := range w.impl.events() {
+		if e.spec.Name == name {
+			return e
+		}
+	}
+	return nil
+}
+
+// EventSpec describes an event of a widget kind for the editor.
+type EventSpec struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+	Help  string `json:"help,omitempty"`
+	// Keys fire the event while the widget has the keyboard (enter chooses
+	// the item of a list); the widget then keeps them.
+	Keys []string `json:"keys,omitempty"`
+	// Value names what the handler of the event receives ("the item"), or "".
+	Value string `json:"value,omitempty"`
+}
+
+// Event triggers.
+const (
+	onKey   = iota // a key of the event, while the widget has the keyboard
+	onMsg          // a message the widget's commands send (timer.TimeoutMsg)
+	onAfter        // the widget's update of a message (a file picker's selection)
+)
+
+// eventImpl is how an event fires, in the runtime and in the generated
+// code.
+type eventImpl struct {
+	spec    EventSpec
+	trigger int
+	// param and typ are the handler's parameter and its Go type, or "".
+	param, typ string
+	// guard is the Go of the if statement that checks the event fired and
+	// binds its value to the name given ("_" when unused); fieldTok stands
+	// for the widget and msg is the message.
+	guard func(param string) string
+	// fires is the same check at run time.
+	fires func(w live, msg tea.Msg) bool
+	// msgType is the Go type of the message of an onMsg event, and isMsg
+	// tells it at run time.
+	msgType string
+	isMsg   func(msg tea.Msg) bool
+}
+
+// decl is a package-level declaration the code of a widget needs: a type
+// shared by every widget of the kind (the item of a list), or a variable
+// of one node (the columns of a table). Code refers to it with declTok.
+type decl struct {
+	key  string // the token's key
+	name string // the name it asks for (shared) or its suffix (per node)
+	// shared declarations are made once for the project, in widgets.go;
+	// the others once for their node, in its file.
+	shared bool
+	// code writes the declaration of the given name; a shared one is a full
+	// declaration with its comment, a node's is the value of a variable.
+	code func(name string) string
+	// doc is the comment of a node's variable.
+	doc string
+}
+
+// declTok stands for the name of a package-level declaration in code.
+func declTok(key string) string { return "\x03" + key + "\x03" }
 
 // widgetImpl is what a widget kind implements, for the runtime and for the
 // generator side by side.
@@ -43,13 +159,37 @@ type widgetImpl interface {
 	// initCmd is the command the model's Init returns for the widget, with
 	// fieldTok for the field, or "".
 	initCmd(p Props) string
+	// runInit is the same command at run time, or nil.
+	runInit(p Props, w live) tea.Cmd
 	// updates reports whether the widget takes messages other than keys
 	// (spinner ticks, cursor blinks).
 	updates() bool
+	// textWhen is when the widget takes typed text while it has the
+	// keyboard: Go code with fieldTok ("" for always) and the same check at
+	// run time; nil when it never does.
+	textWhen() *textCond
+	// replies tells the messages that answer the widget's own key handling
+	// and must reach it alone (a list's filter matches carry no ID): their
+	// Go types, and the check at run time.
+	replies() ([]string, func(tea.Msg) bool)
+	// events are the widget's events, and verbs what a binding can tell it
+	// to do.
+	events() []*eventImpl
+	verbs() []*verbImpl
+	// decls are the package-level declarations its code needs.
+	decls(p Props) []decl
+	// readsClock reports whether its view reads the clock.
+	readsClock() bool
+	// wheel is how the mouse wheel scrolls the widget while it has the
+	// keyboard, or nil when it does not.
+	wheel() *wheelImpl
 	// focusCode returns the statements that give the keyboard to the widget
 	// and take it away, and the expression that tells whether it has it;
 	// "" for widgets without focus state.
+	// focusCmd reports whether the focus statement returns a command (a
+	// text input's cursor blink), which setFocus returns.
 	focusCode() (focus, blur, focused string)
+	focusCmd() bool
 	// sized reports whether the layout gives the widget a size it keeps
 	// (on an axis the box does not hug).
 	sized(b *box) bool
@@ -87,6 +227,12 @@ type keyClaim struct {
 	defaults []string
 }
 
+// textCond is when a widget takes typed text.
+type textCond struct {
+	code string
+	fn   func(w live) bool
+}
+
 // tickSpec describes the ticks of a widget that moves on its own. In the
 // exported program the widget's own commands send them; Play mode sends
 // them on a timer, and the tests at chosen steps, so that every frame can
@@ -98,7 +244,8 @@ type tickSpec struct {
 	// widget's expression.
 	msg  func(w live) tea.Msg
 	code func(expr string) string
-	// all is the tick every widget of the kind takes, and allCode its Go.
+	// all is the tick every widget of the kind takes, and allCode its Go;
+	// nil when the kind has none (a stopwatch only takes its own).
 	all     tea.Msg
 	allCode string
 }
@@ -131,7 +278,13 @@ func fill(code, field, content string) string {
 type op[T any] struct {
 	code  string
 	apply func(*T)
+	// pre ops are statements that come before the constructor (a list's
+	// delegate): their apply does nothing, the constructor's does it.
+	pre bool
 }
+
+// preTok marks the code of an op that comes before the constructor.
+const preTok = "\x04"
 
 func opf[T any](apply func(*T), format string, args ...any) op[T] {
 	return op[T]{code: fmt.Sprintf(format, args...), apply: apply}
@@ -139,8 +292,8 @@ func opf[T any](apply func(*T), format string, args ...any) op[T] {
 
 // live is the running state of one widget.
 type live interface {
-	update(msg tea.Msg)
-	focus()
+	update(msg tea.Msg) tea.Cmd
+	focus() tea.Cmd
 	blur()
 	focused() bool
 	// copy returns an independent copy, as assigning the model's struct
@@ -153,13 +306,21 @@ type live interface {
 // widgetOf implements widgetImpl for a Bubbles model of type T.
 type widgetOf[T any] struct {
 	setupOps func(p Props) []op[T]
-	init     func(p Props) string
-	update   func(t *T, msg tea.Msg) // nil: the widget takes no messages but keys
+	// init is the command the model's Init returns for the widget: its Go
+	// and the same command at run time.
+	init   func(p Props) *cmdOp[T]
+	update func(t *T, msg tea.Msg) tea.Cmd // nil: the widget takes no messages
+	// keysOnly widgets take key presses and pastes alone (a table): the
+	// model does not pass them every other message.
+	keysOnly bool
 	// Focus handling; nil for widgets without focus state.
-	focusFn   func(t *T)
-	blurFn    func(t *T)
-	focusedFn func(t *T) bool
-	focusSrc  [3]string // focus, blur and focused code
+	// focusFn gives the widget the keyboard and returns the command its
+	// Focus returns, if it returns one (focusReturns).
+	focusFn      func(t *T) tea.Cmd
+	focusReturns bool
+	blurFn       func(t *T)
+	focusedFn    func(t *T) bool
+	focusSrc     [3]string // focus, blur and focused code
 	// sizeOn reports on which axes the layout sizes the widget.
 	sizeOn func(b *box) (w, h bool)
 	// sizeOps are the statements that give the widget its inner size.
@@ -173,11 +334,41 @@ type widgetOf[T any] struct {
 	// always is set on widgets the layout sizes whatever their box does (a
 	// viewport that hugs takes its content's size).
 	always bool
+	// clock is set on widgets whose view reads the clock (a running
+	// stopwatch): a frame with one is drawn again whatever happened.
+	clock bool
+	// scroll is how the mouse wheel scrolls the widget, or nil.
+	scroll *wheelOf[T]
 	// keys is the widget's key map: its Go type, how to read it, and the
 	// fields that yield to the key bindings.
 	keys *ownKeys[T]
+	// text is when the widget takes typed text; nil: never.
+	text *cond[T]
+	// replyTypes and isReply describe the messages that answer the widget's
+	// own key handling (see widgetImpl.replies).
+	replyTypes []string
+	isReply    func(tea.Msg) bool
+	// evs are the widget's events, verbList its verbs and declsOf its
+	// declarations.
+	evs      []*eventImpl
+	verbList []*verbImpl
+	declsOf  func(p Props) []decl
 
 	claim *keyClaim
+}
+
+// cmdOp is a command: its Go, with fieldTok for the widget, and the same
+// command at run time.
+type cmdOp[T any] struct {
+	code string
+	run  func(*T) tea.Cmd
+}
+
+// cond is a condition on a widget: its Go, with fieldTok for the widget
+// ("" for always true), and the same check at run time.
+type cond[T any] struct {
+	code string
+	fn   func(*T) bool
 }
 
 // ownKeys describes a widget's key map.
@@ -218,7 +409,11 @@ func claimKeys[T any](k *ownKeys[T]) *keyClaim {
 			continue
 		}
 		c.fields = append(c.fields, f.Name)
-		for _, s := range defMap.Field(i).Interface().(key.Binding).Keys() {
+		b := defMap.Field(i).Interface().(key.Binding)
+		if !b.Enabled() {
+			continue // off in the widget as set up (a list's filter keys, until it filters)
+		}
+		for _, s := range b.Keys() {
 			if !seen[s] {
 				seen[s] = true
 				c.defaults = append(c.defaults, s)
@@ -271,6 +466,10 @@ func (w *widgetOf[T]) afterUpdate(p Props) []string {
 func (w *widgetOf[T]) setup(p Props) []string {
 	var out []string
 	for _, o := range w.setupOps(p) {
+		if o.pre {
+			out = append(out, preTok+o.code)
+			continue
+		}
 		out = append(out, o.code)
 	}
 	return out
@@ -280,14 +479,86 @@ func (w *widgetOf[T]) initCmd(p Props) string {
 	if w.init == nil {
 		return ""
 	}
-	return w.init(p)
+	if c := w.init(p); c != nil {
+		return c.code
+	}
+	return ""
 }
 
-func (w *widgetOf[T]) updates() bool { return w.update != nil }
+func (w *widgetOf[T]) runInit(p Props, l live) tea.Cmd {
+	if w.init == nil {
+		return nil
+	}
+	if c := w.init(p); c != nil {
+		return c.run(&l.(*liveOf[T]).v)
+	}
+	return nil
+}
+
+func (w *widgetOf[T]) textWhen() *textCond {
+	if w.text == nil {
+		return nil
+	}
+	fn := w.text.fn
+	return &textCond{code: w.text.code, fn: func(l live) bool { return fn(&l.(*liveOf[T]).v) }}
+}
+
+func (w *widgetOf[T]) replies() ([]string, func(tea.Msg) bool) { return w.replyTypes, w.isReply }
+
+func (w *widgetOf[T]) events() []*eventImpl { return w.evs }
+
+func (w *widgetOf[T]) verbs() []*verbImpl { return w.verbList }
+
+func (w *widgetOf[T]) readsClock() bool { return w.clock }
+
+func (w *widgetOf[T]) wheel() *wheelImpl {
+	if w.scroll == nil {
+		return nil
+	}
+	if w.scroll.native {
+		return &wheelImpl{native: true}
+	}
+	up, down := w.scroll.up, w.scroll.down
+	return &wheelImpl{
+		up: up.code, down: down.code,
+		turn: func(l live, isUp bool) {
+			if isUp {
+				up.apply(&l.(*liveOf[T]).v)
+			} else {
+				down.apply(&l.(*liveOf[T]).v)
+			}
+		},
+	}
+}
+
+// wheelOf is how the mouse wheel scrolls a widget: its own Update takes the
+// wheel (a viewport), or a statement for each way (a list's cursor).
+type wheelOf[T any] struct {
+	native   bool
+	up, down op[T]
+}
+
+// wheelImpl is wheelOf for the runtime and the generator.
+type wheelImpl struct {
+	native   bool
+	up, down string
+	turn     func(w live, up bool)
+}
+
+func (w *widgetOf[T]) decls(p Props) []decl {
+	if w.declsOf == nil {
+		return nil
+	}
+	return w.declsOf(p)
+}
+
+func (w *widgetOf[T]) updates() bool { return w.update != nil && !w.keysOnly }
 
 func (w *widgetOf[T]) focusCode() (string, string, string) {
 	return w.focusSrc[0], w.focusSrc[1], w.focusSrc[2]
 }
+
+func (w *widgetOf[T]) focusCmd() bool { return w.focusReturns }
 
 func (w *widgetOf[T]) sized(b *box) bool {
 	if w.always {
@@ -332,19 +603,22 @@ type liveOf[T any] struct {
 
 func (l *liveOf[T]) laid() *laidOut { return &l.content }
 
-func (l *liveOf[T]) update(msg tea.Msg) {
+func (l *liveOf[T]) update(msg tea.Msg) tea.Cmd {
+	var cmd tea.Cmd
 	if l.w.update != nil {
-		l.w.update(&l.v, msg)
+		cmd = l.w.update(&l.v, msg)
 	}
 	for _, o := range l.after {
 		o.apply(&l.v)
 	}
+	return cmd
 }
 
-func (l *liveOf[T]) focus() {
+func (l *liveOf[T]) focus() tea.Cmd {
 	if l.w.focusFn != nil {
-		l.w.focusFn(&l.v)
+		return l.w.focusFn(&l.v)
 	}
+	return nil
 }
 
 func (l *liveOf[T]) blur() {
