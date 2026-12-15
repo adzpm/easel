@@ -128,6 +128,15 @@ jobs:
         run: |
           (cd .. && EASEL_MARKDOWN_CORPUS="$RUNNER_TEMP/markdown.json" go test -count=1 -run '^TestWriteMarkdownCorpus$' ./core)
           node scripts/glamour-native.mjs "$RUNNER_TEMP/markdown.json"
+      # The canvas and Play move springs in easel.wasm, the exported program
+      # natively, where the numbers can differ in their last bits: the real
+      # core, under Node, must draw every frame of a session of many springs
+      # as the native core does, and core/motion must give the same cells
+      # and rests on a finer grid.
+      - name: Springs draw in the browser what they draw natively
+        run: |
+          (cd .. && EASEL_SPRING_CORPUS="$RUNNER_TEMP/springs.json" go test -count=1 -run '^TestWriteSpringCorpus$' ./core)
+          node scripts/springs-native.mjs "$RUNNER_TEMP/springs.json"
       - name: Type check
         run: npm run check
       - name: Lint

@@ -90,6 +90,11 @@ func (m *Motion) Appear(from float64) {
 	m.pos, m.vel, m.target = from, 0, m.home
 }
 
+// State is where it is and how fast it moves, for the tests.
+func (m Motion) State() (pos, vel float64) {
+	return m.pos, m.vel
+}
+
 // Target is where it comes to rest.
 func (m Motion) Target() float64 {
 	return m.target
