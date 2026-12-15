@@ -32,7 +32,11 @@ const Format = "easel"
 //     field this easel does not know is refused, not read without it: an
 //     easel that adds a field writes a newer version, so an older easel
 //     says to update instead of dropping what it cannot see.
-const Version = 4
+//   - 5: motion (Harmonica): a block's spring (Node.Motion), the "animate"
+//     action, the "came to rest" event (Event.At) and verbs that carry a
+//     value (Binding.Value: animate to 24 cells, set a progress bar to 80%).
+//     Version 4 documents keep their content as they are.
+const Version = 5
 
 // strictFrom is the first version whose documents may hold no field this
 // easel does not know.
@@ -86,9 +90,24 @@ type Binding struct {
 	// ActionOverlay and the widget path of ActionWidget (as Event.Path).
 	Target string `json:"target,omitempty"`
 	// Verb is what ActionWidget tells the widget to do, one its kind
-	// declares ("toggle", "restart").
+	// declares ("toggle", "restart"), and what ActionAnimate does with the
+	// block's spring (AnimateTo, AnimateBack, AnimateToggle).
 	Verb string `json:"verb,omitempty"`
+	// Value is the number a verb takes: the cells ActionAnimate moves the
+	// block to (AnimateTo, AnimateToggle), the percent a progress bar is set
+	// to or moves by.
+	Value *int `json:"value,omitempty"`
 }
+
+// What ActionAnimate does with the spring of its Target block.
+const (
+	AnimateTo     = "to"     // move to Value
+	AnimateBack   = "back"   // move back to the designed value
+	AnimateToggle = "toggle" // move to Value, or back when it is going there
+)
+
+// AnimateVerbs lists the verbs of ActionAnimate.
+var AnimateVerbs = []string{AnimateTo, AnimateBack, AnimateToggle}
 
 // Event names an event of a widget: the path of the widget (as FocusPath
 // writes it: the instances that lead to it, then its ID) and the name of
@@ -96,7 +115,21 @@ type Binding struct {
 type Event struct {
 	Path string `json:"path"`
 	Name string `json:"name"`
+	// At narrows the "came to rest" event of a block with motion (Name
+	// EventRest; Path its path): RestHome, at its designed value; RestAway,
+	// anywhere else; "" wherever it comes to rest.
+	At string `json:"at,omitempty"`
 }
+
+// EventRest is the event of a block with motion that fires when its spring
+// comes to rest.
+const EventRest = "rest"
+
+// Where a "came to rest" event fires (Event.At).
+const (
+	RestHome = "home" // at the block's designed value
+	RestAway = "away" // anywhere else
+)
 
 // Binding actions.
 const (
@@ -108,10 +141,11 @@ const (
 	ActionFocusPrev = "focusPrev" // give the keyboard to the previous widget
 	ActionOverlay   = "overlay"   // show or hide the Target overlay
 	ActionWidget    = "widget"    // tell the Target widget to do Verb (start a timer)
+	ActionAnimate   = "animate"   // move the spring of the Target block (Verb, Value)
 )
 
 // Actions lists every binding action.
-var Actions = []string{ActionNone, ActionScreen, ActionBack, ActionQuit, ActionFocusNext, ActionFocusPrev, ActionOverlay, ActionWidget}
+var Actions = []string{ActionNone, ActionScreen, ActionBack, ActionQuit, ActionFocusNext, ActionFocusPrev, ActionOverlay, ActionWidget, ActionAnimate}
 
 // FocusPath is the focus path of a widget: the IDs of the instances that
 // lead to it, then its own, joined by "/". A widget placed directly on the
@@ -136,7 +170,38 @@ type Node struct {
 	Name     string         `json:"name,omitempty"`
 	Props    map[string]any `json:"props,omitempty"`
 	Children []*Node        `json:"children,omitempty"`
+	// Motion, when set, gives the block a spring that moves one of its
+	// numbers (see Motion).
+	Motion *Motion `json:"motion,omitempty"`
 }
+
+// Motion is a spring (github.com/charmbracelet/harmonica) that moves one
+// number of a block, in cells: its offset from where the layout puts it, or
+// its width or height. The block is designed at rest; the "animate" action
+// moves it, and the "came to rest" event follows it.
+type Motion struct {
+	// Prop is what moves: MoveX or MoveY (the offset), MoveWidth or
+	// MoveHeight (the block's fixed size, which is its designed value).
+	Prop string `json:"prop"`
+	// Value is the designed offset of MoveX and MoveY, in cells.
+	Value int `json:"value,omitempty"`
+	// From, when set, is where the block appears from each time its screen
+	// or overlay is shown: it moves from there to its designed value.
+	From *int `json:"from,omitempty"`
+	// Frequency and Damping are the spring's angular frequency (how fast)
+	// and damping ratio (how bouncy: below 1 it overshoots), as
+	// harmonica.NewSpring takes them.
+	Frequency float64 `json:"frequency"`
+	Damping   float64 `json:"damping"`
+}
+
+// What a Motion moves.
+const (
+	MoveX      = "x"
+	MoveY      = "y"
+	MoveWidth  = "width"
+	MoveHeight = "height"
+)
 
 // Parse decodes a document, migrates it to the current version and checks
 // it.
@@ -211,6 +276,10 @@ func (d *Document) Migrate() error {
 			}
 		})
 		d.Version = 4
+	}
+	if d.Version == 4 {
+		// Version 5 adds motion and only adds.
+		d.Version = 5
 	}
 	return nil
 }
@@ -402,8 +471,14 @@ func (d *Document) checkBindings(use func(id, what string) error) error {
 		} else if len(b.Keys) == 0 {
 			return fmt.Errorf("%s has no keys", what)
 		}
-		if b.Verb != "" && b.Action != ActionWidget {
+		if b.Verb != "" && b.Action != ActionWidget && b.Action != ActionAnimate {
 			return fmt.Errorf("%s has a verb its action does not take", what)
+		}
+		if b.Value != nil && b.Action != ActionWidget && b.Action != ActionAnimate {
+			return fmt.Errorf("%s has a value its action does not take", what)
+		}
+		if b.Event != nil && b.Event.At != "" && (b.Event.Name != EventRest || (b.Event.At != RestHome && b.Event.At != RestAway)) {
+			return fmt.Errorf("%s has a place of rest its event does not take", what)
 		}
 		switch b.Action {
 		case ActionNone, ActionBack, ActionQuit, ActionFocusNext, ActionFocusPrev:
@@ -416,6 +491,25 @@ func (d *Document) checkBindings(use func(id, what string) error) error {
 			}
 			if b.Target == "" || b.Verb == "" {
 				return fmt.Errorf("%s names no widget or nothing for it to do", what)
+			}
+		case ActionAnimate:
+			if s == nil {
+				return fmt.Errorf("%s works on every screen, but the blocks it moves belong to a screen", what)
+			}
+			if b.Target == "" {
+				return fmt.Errorf("%s names no block to move", what)
+			}
+			switch b.Verb {
+			case AnimateTo, AnimateToggle:
+				if b.Value == nil {
+					return fmt.Errorf("%s says no value to move the block to", what)
+				}
+			case AnimateBack:
+				if b.Value != nil {
+					return fmt.Errorf("%s moves the block back to its designed value and takes no value", what)
+				}
+			default:
+				return fmt.Errorf("%s has an unknown way to move %q", what, b.Verb)
 			}
 		case ActionScreen:
 			if !screens[b.Target] {

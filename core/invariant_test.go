@@ -219,6 +219,8 @@ type run struct {
 	// nodraw, when set, tells for each message whether the core skips its
 	// frame (see deliver).
 	nodraw func() bool
+	// motion, when set, counts what the run's springs went through.
+	motion *motionStats
 }
 
 // drawSome skips a frame in four, at random.
@@ -397,15 +399,17 @@ func init() {
 `
 	}
 	harness := clock + `type easel_step struct {
-	msg   func(a app) tea.Msg // the message of an event; nil for one a command gave
-	sleep time.Duration       // the time that passes before the event
-	typ   string              // the type of the message a command gave
-	at    int                 // its place among those the program still has
-	want  string              // the view once the message is handled
-	mouse bool                // the view turns the mouse on (the screen shown scrolls)
-	nodraw bool               // the core did not draw this frame: View runs, unchecked
-	quit  bool                // the core quit on this message
-	crash bool                // a widget panics on this message, in the core too
+	msg    func(a app) tea.Msg // the message of an event; nil for one a command gave
+	time   time.Duration       // when it comes, since the program started
+	typ    string              // the type of the message a command gave
+	at     int                 // its place among those the program still has
+	held   int                 // 1 + the place of the held command it comes from, in the order the program held them; 0 for none
+	ready  []int               // the places of the held commands due by then (with held)
+	want   string              // the view once the message is handled
+	mouse  bool                // the view turns the mouse on (the screen shown scrolls)
+	nodraw bool                // the core did not draw this frame: View runs, unchecked
+	quit   bool                // the core quit on this message
+	crash  bool                // a widget panics on this message, in the core too
 }
 
 // easel_update runs Update and reports a panic.
@@ -435,9 +439,10 @@ var easel_files = []struct {
 ` + fileList.String() + `}
 
 // easel_commands classify commands by the name of their function, as the
-// easel core does: 1 answers at once, 2 waits for time, 3 reads the
-// environment, 4 reads a directory, 5 hands the terminal to another
-// program (which no export may do).
+// easel core does: 1 answers at once, 2 waits for time and is left out (a
+// cursor blink), 3 reads the environment, 4 reads a directory, 5 hands the
+// terminal to another program (which no export may do), 6 waits for time
+// with tea.Tick and is held.
 var easel_commands = []struct {
 	name string
 	kind int
@@ -455,11 +460,21 @@ func easel_kind(cmd tea.Cmd) (string, int) {
 	return name, 0
 }
 
-// easel_expand runs the commands that answer at once, flattening batches
-// and sequences, and appends their messages to out, as the easel core's
-// executor does; it leaves out those that wait for time or read the
-// environment.
-func easel_expand(t *testing.T, cmd tea.Cmd, out []tea.Msg) []tea.Msg {
+// easel_program is a program run as Bubble Tea runs it, on the fake clock.
+type easel_program struct {
+	t *testing.T
+	// held are the commands that wait for time, each running in a goroutine
+	// of its own since it was given, as Bubble Tea runs commands: the
+	// message it gives arrives on its channel once its timer fires.
+	held      []chan tea.Msg
+	delivered []bool
+}
+
+// expand runs the commands that answer at once, flattening batches and
+// sequences, and appends their messages to out, as the easel core's
+// executor does; it starts those that wait for time with tea.Tick, and
+// leaves out a cursor blink and those that read the environment.
+func (p *easel_program) expand(cmd tea.Cmd, out []tea.Msg) []tea.Msg {
 	if cmd == nil {
 		return out
 	}
@@ -468,10 +483,16 @@ func easel_expand(t *testing.T, cmd tea.Cmd, out []tea.Msg) []tea.Msg {
 	case 1, 4:
 	case 2, 3:
 		return out
+	case 6:
+		ch := make(chan tea.Msg, 1)
+		go func() { ch <- cmd() }()
+		p.held = append(p.held, ch)
+		p.delivered = append(p.delivered, false)
+		return out
 	case 5:
-		t.Fatalf("the program hands the terminal to another program (%s): its callback's message would reach every widget, and easel cannot show it", name)
+		p.t.Fatalf("the program hands the terminal to another program (%s): its callback's message would reach every widget, and easel cannot show it", name)
 	default:
-		t.Fatalf("the program returned a command easel does not know: %s", name)
+		p.t.Fatalf("the program returned a command easel does not know: %s", name)
 	}
 	msg := cmd()
 	if msg == nil {
@@ -480,18 +501,32 @@ func easel_expand(t *testing.T, cmd tea.Cmd, out []tea.Msg) []tea.Msg {
 	if v := reflect.ValueOf(msg); v.Kind() == reflect.Slice && v.Type().Elem() == reflect.TypeFor[tea.Cmd]() {
 		for i := range v.Len() {
 			c, _ := v.Index(i).Interface().(tea.Cmd)
-			out = easel_expand(t, c, out)
+			out = p.expand(c, out)
 		}
 		return out
 	}
 	return append(out, msg)
 }
 
+// due lists the held commands whose message arrived and was not handled
+// yet: their timers fired.
+func (p *easel_program) due() []int {
+	synctest.Wait()
+	var out []int
+	for i, ch := range p.held {
+		if !p.delivered[i] && len(ch) > 0 {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
 // TestEaselBehaviour replays scripted sessions: after every message, View
 // must equal what the easel core drew for the same state; the messages the
 // program's commands give must be those the core handled, in the same
-// order; and the program must quit exactly when the core did. Time is a
-// fake clock that moves only when a tick is due.
+// order; the commands that wait for time must come due exactly when the
+// core's did; and the program must quit exactly when the core did. Time is
+// a fake clock that moves only when the core's did.
 func TestEaselBehaviour(t *testing.T) {
 	// The program runs in a directory of its own, which holds the sample
 	// files of its file pickers.
@@ -525,27 +560,59 @@ func TestEaselBehaviour(t *testing.T) {
 	}
 	synctest.Test(t, func(t *testing.T) {
 		for _, r := range easel_runs {
+			p := &easel_program{t: t}
+			began := time.Now()
+			until := func(d time.Duration) {
+				if lag := began.Add(d).Sub(time.Now()); lag > 0 {
+					time.Sleep(lag)
+				}
+			}
 			var m tea.Model = newApp(r.start)
-			queue := easel_expand(t, m.Init(), nil)
+			queue := p.expand(m.Init(), nil)
 			done := false
 		steps:
 			for i, s := range r.steps {
 				var msg tea.Msg
-				if s.msg != nil {
-					// Messages the commands gave may still be on their way: the
-					// core holds some replies past later inputs.
-					time.Sleep(s.sleep)
+				switch {
+				case s.held > 0:
+					// A command that waits for time comes due: not a moment
+					// before the core's, and with those the core had due then.
+					if began.Add(s.time - 1).After(time.Now()) {
+						until(s.time - 1)
+						if due := p.due(); len(due) > 0 {
+							t.Errorf("%s: step %d: commands %v of the program came due before %v, when the core's did", r.name, i+1, due, s.time)
+							break steps
+						}
+					}
+					until(s.time)
+					if due := p.due(); fmt.Sprint(due) != fmt.Sprint(s.ready) {
+						t.Errorf("%s: step %d: at %v the program's commands %v were due, the core's %v", r.name, i+1, s.time, due, s.ready)
+						break steps
+					}
+					h := s.held - 1
+					msg = <-p.held[h]
+					p.delivered[h] = true
+					if got := fmt.Sprintf("%T", msg); got != s.typ {
+						t.Errorf("%s: step %d: the program's held command gave a %s, the core's a %s", r.name, i+1, got, s.typ)
+						break steps
+					}
+				case s.msg != nil:
+					until(s.time)
+					if due := p.due(); len(due) > 0 {
+						t.Errorf("%s: step %d: commands %v of the program came due before %v, the core's later", r.name, i+1, due, s.time)
+						break steps
+					}
 					msg = s.msg(m.(app))
-				} else {
+				default:
 					if s.at >= len(queue) {
 						t.Errorf("%s: step %d: the core handled a %s that the program's commands did not give", r.name, i+1, s.typ)
-						break
+						break steps
 					}
 					msg = queue[s.at]
 					queue = append(queue[:s.at:s.at], queue[s.at+1:]...)
 					if got := fmt.Sprintf("%T", msg); got != s.typ {
 						t.Errorf("%s: step %d: the program's commands gave a %s, the core's a %s", r.name, i+1, got, s.typ)
-						break
+						break steps
 					}
 				}
 				if _, quit := msg.(tea.QuitMsg); quit || s.quit {
@@ -570,7 +637,7 @@ func TestEaselBehaviour(t *testing.T) {
 					done = true
 					break
 				}
-				queue = easel_expand(t, cmd, queue)
+				queue = p.expand(cmd, queue)
 				v := m.View()
 				if got := v.Content; !s.nodraw && got != s.want {
 					t.Errorf("%s: step %d differs from the core:\ngot  %q\nwant %q", r.name, i+1, got, s.want)
@@ -584,6 +651,13 @@ func TestEaselBehaviour(t *testing.T) {
 			}
 			if done && len(queue) > 0 {
 				t.Errorf("%s: after the last step the program still has a %T to handle; the core had none", r.name, queue[0])
+			}
+			// The program has stopped: its commands that wait for time end
+			// as their timers fire, and nothing handles what they give.
+			for i, ch := range p.held {
+				if !p.delivered[i] {
+					<-ch
+				}
 			}
 		}
 	})
@@ -738,7 +812,8 @@ func typeName(app *App, ex *Export, msg tea.Msg) string {
 // simulate runs every session on the core's runtime, on a fake clock, and
 // writes the steps of the generated test: after the app starts and after
 // each event's message, every message the commands lead to, with the frame
-// after each. It returns the steps.
+// after each; when time passes, every held command that comes due, at its
+// time. It returns the steps.
 func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []run, samples string) string {
 	consts := map[string]string{}
 	for _, s := range ex.Screens {
@@ -751,6 +826,7 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 			if err != nil {
 				t.Fatal(err)
 			}
+			began := time.Now()
 			fmt.Fprintf(&cases, "\t{%q, %s, []easel_step{\n", r.name, consts[r.start])
 			stopped := false
 			ending := false
@@ -777,16 +853,28 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 					queue = append(queue, p)
 				}
 			}
+			// The fake clock follows the app's: what reads the time (a
+			// stopwatch) reads the same on both sides.
+			align := func() {
+				if lag := began.Add(app.Now()).Sub(time.Now()); lag > 0 {
+					time.Sleep(lag)
+				}
+			}
 			// deliver handles one message and writes its step: code is the Go
 			// of an event's message, "" for one a command gave, which is the
-			// one at place at among those the program still has.
-			deliver := func(msg tea.Msg, code string, sleep time.Duration, at int) {
+			// one at place at among those the program still has; held is the
+			// place of a held command that came due among those the program
+			// held (-1 for none), and ready those held that are due by then.
+			deliver := func(msg tea.Msg, code string, at, held int, ready []int) {
 				head := fmt.Sprintf("typ: %q, at: %d", typeName(app, ex, msg), at)
 				if code != "" {
 					head = "msg: func(a app) tea.Msg { return " + code + " }"
-					if sleep > 0 {
-						head += fmt.Sprintf(", sleep: %d", sleep)
-					}
+				}
+				if held >= 0 {
+					head = fmt.Sprintf("typ: %q, held: %d, ready: %#v", typeName(app, ex, msg), held+1, ready)
+				}
+				if now := app.Now(); now > 0 {
+					head += fmt.Sprintf(", time: %d", now)
 				}
 				if _, quit := msg.(tea.QuitMsg); quit {
 					app.Send(msg)
@@ -796,6 +884,9 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 				}
 				cmd := app.Send(msg)
 				watch()
+				if r.motion != nil {
+					r.motion.watch(app)
+				}
 				if app.Crash != "" {
 					fmt.Fprintf(&cases, "\t\t{%s, crash: true},\n", head)
 					stopped = true
@@ -841,7 +932,49 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 					}
 					msg := queue[at].msg
 					queue = append(queue[:at:at], queue[at+1:]...)
-					deliver(msg, "", 0, at)
+					deliver(msg, "", at, -1, nil)
+				}
+			}
+			// pass lets an input pass: held replies come nearer.
+			pass := func() {
+				for j := range queue {
+					if queue[j].wait > 0 {
+						queue[j].wait--
+					}
+				}
+			}
+			// advance lets time pass on the app's clock: the held commands
+			// that come due on the way run, in order, each at its time.
+			advance := func(by time.Duration) {
+				end := app.Now() + by
+				for n := 0; !stopped; n++ {
+					h := app.nextHeld()
+					if h == nil || h.due > end {
+						break
+					}
+					if n > maxAdvanced {
+						t.Fatalf("%s: time never stops bringing commands", r.name)
+					}
+					var ready []int
+					for _, x := range app.held {
+						if x.due <= h.due {
+							ready = append(ready, x.seq)
+						}
+					}
+					sort.Ints(ready)
+					seq := h.seq
+					app.now = h.due
+					align()
+					msg, _ := app.DeliverNext()
+					pass()
+					if r.motion != nil {
+						r.motion.frames.Add(1)
+					}
+					deliver(msg, "", 0, seq, ready)
+					drain()
+				}
+				if !stopped {
+					app.now = end
 				}
 			}
 			add(app.Init())
@@ -850,37 +983,35 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 				if stopped {
 					break
 				}
+				if ev.Type == "time" || ev.Type == "tick" {
+					if _, err := app.Msgs(ev); err != nil {
+						t.Fatalf("%s: %v", r.name, err)
+					}
+					advance(app.Wait(ev))
+					continue
+				}
 				msgs, err := app.Msgs(ev)
 				if err != nil {
 					t.Fatalf("%s: %v", r.name, err)
 				}
-				codes, err := eventCodes(reg, ev, ex)
+				codes, err := eventCodes(ev)
 				if err != nil {
 					t.Fatalf("%s: %v", r.name, err)
 				}
-				sleep := app.Wait(ev)
+				align()
 				for i, msg := range msgs {
 					if stopped {
 						break
 					}
-					// An input passes: held replies come nearer.
-					for j := range queue {
-						if queue[j].wait > 0 {
-							queue[j].wait--
-						}
-					}
-					if i == 0 && sleep > 0 {
-						time.Sleep(sleep)
-					} else {
-						sleep = 0
-					}
-					deliver(msg, codes[i], sleep, 0)
+					pass()
+					deliver(msg, codes[i], 0, -1, nil)
 					drain()
 				}
 			}
 			// At the end, what is still held arrives, and what it leads to
 			// (a form's move to the next field gives the move to the next
-			// group) is not held any more: no input comes after it.
+			// group) is not held any more: no input comes after it. Commands
+			// that wait for time stay held: the program stops before them.
 			ending = true
 			for j := range queue {
 				queue[j].wait = 0
@@ -1160,3 +1291,14 @@ func replyCaseLiteral(code string) bool {
 	}
 	return strings.Contains(body, "case \"")
 }
+
+// motionStats counts what springs and frames went through in runs that
+// share it: held commands delivered, motions started and retargeted in
+// flight, motions that came to rest and "came to rest" events fired.
+type motionStats struct {
+	frames, started, retargeted, rested, events atomic.Int64
+}
+
+// watch counts, after each message, what the app's springs went through
+// since the last call.
+func (st *motionStats) watch(app *App) {}

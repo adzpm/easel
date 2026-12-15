@@ -555,13 +555,7 @@ func registerTimer(r *Registry) {
 			return &cmdOp[T]{code: "\x00.Stop()", run: func(t *T) tea.Cmd { return t.Stop() }}
 		},
 		update: func(t *T, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
-		ticks: &tickSpec{
-			interval: func(p Props) int { return p.Int("interval") },
-			msg:      func(l live) tea.Msg { return timer.TickMsg{ID: valueOf[T](l).ID()} },
-			code:     func(expr string) string { return "timer.TickMsg{ID: " + expr + ".ID()}" },
-			all:      timer.TickMsg{},
-			allCode:  "timer.TickMsg{}",
-		},
+		wait:   func(t *T) time.Duration { return t.Interval },
 		view: plainView[T](func(t *T) string { return t.View() }),
 		evs: []*eventImpl{{
 			spec:    EventSpec{Name: "timeout", Label: "Time is up", Help: "The timer ran out."},
@@ -621,11 +615,7 @@ func registerStopwatch(r *Registry) {
 			callVerb("toggle", "Start or stop", "Stops it if it runs, starts it if not.", "Toggle", func(w live) tea.Cmd { return valueOf[T](w).Toggle() }),
 			callVerb("reset", "Reset", "Back to zero; it keeps running or stopped.", "Reset", func(w live) tea.Cmd { return valueOf[T](w).Reset() }),
 		},
-		ticks: &tickSpec{
-			interval: func(p Props) int { return p.Int("interval") },
-			msg:      func(l live) tea.Msg { return stopwatch.TickMsg{ID: valueOf[T](l).ID()} },
-			code:     func(expr string) string { return "stopwatch.TickMsg{ID: " + expr + ".ID()}" },
-		},
+		wait: func(t *T) time.Duration { return t.Interval },
 		view: plainView[T](func(t *T) string { return t.View() }),
 	}
 	r.Register(&Kind{

@@ -166,6 +166,10 @@ type Leaf struct {
 
 	// keys is the key map help widgets show here.
 	keys keyScope
+	// designed is set when the canvas draws the design at rest, not a
+	// running program: a progress bar shows its percent, not where its
+	// spring is.
+	designed bool
 }
 
 // keyScope is a key map: the Go expression of the generated one and the

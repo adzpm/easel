@@ -549,7 +549,7 @@ func eventWidgets(a *analysis, s *doc.Screen) []eventWidget {
 var eventPool = strings.Fields("a b z A é 日 1 space backspace left right up down enter enter tab home end delete pgdown pgup ctrl+a ctrl+e ctrl+k ctrl+w alt+b / / esc j k l h g G ?")
 
 // events returns a random session on a screen: keys, bindings, text,
-// pastes, resizes and spinner ticks.
+// pastes, resizes and time passing.
 func (g *randomDoc) events(d *doc.Document, s *doc.Screen, n int) []Event {
 	r := g.r
 	var bound []string
@@ -565,7 +565,6 @@ func (g *randomDoc) events(d *doc.Document, s *doc.Screen, n int) []Event {
 	if err != nil {
 		panic(err)
 	}
-	spinners := app.Tickers()
 	// A screen whose focus order holds a list gets filter bursts, so that
 	// lists are really filtered and their replies (held at random by the
 	// run's hold schedule) reach the invariant.
@@ -625,11 +624,12 @@ func (g *randomDoc) events(d *doc.Document, s *doc.Screen, n int) []Event {
 		case x < 17:
 			size := sizes[r.IntN(len(sizes))]
 			out = append(out, Event{Type: "resize", Width: size[0], Height: size[1]})
-		case x < 18 || len(spinners) == 0:
+		case x < 18:
+			// Time up to the next thing that waits for it: a tick, a frame.
 			out = append(out, Event{Type: "tick"})
 		default:
-			sp := spinners[r.IntN(len(spinners))]
-			out = append(out, Event{Type: "tick", Screen: sp.Screen, Path: sp.Path})
+			// Time passing: a frame or two of a spring, or more.
+			out = append(out, Event{Type: "time", Ms: []int{5, 17, 34, 100, 250, 600}[r.IntN(6)]})
 		}
 	}
 	return out

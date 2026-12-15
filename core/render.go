@@ -158,6 +158,9 @@ type RenderContext struct {
 	// sizing is set while the layout gives the widgets their size (the
 	// generated resize); drawing (View) leaves their sizes as they are.
 	sizing bool
+	// designed is set when the canvas draws the design at rest (Render),
+	// not a running program (App.Render).
+	designed bool
 }
 
 func (a *analysis) context(external map[string]string) *RenderContext {
@@ -232,6 +235,7 @@ func RenderValid(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResu
 	// a Markdown block).
 	a.external = req.External
 	c := a.context(req.External)
+	c.designed = true
 	var view string
 	var boxes []Box
 	var focus []FocusEntry
@@ -593,7 +597,7 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 	if k.Widget != nil && c.model != nil {
 		lv = c.model.widgets[n.ID]
 	}
-	l := &Leaf{Node: n, P: b.p, text: b.text, fg: b.fg, bg: b.bg, InnerW: innerW, InnerH: innerH, KnownW: knownW, KnownH: knownH, keys: keyScope{runtime: c.keys}}
+	l := &Leaf{Node: n, P: b.p, text: b.text, fg: b.fg, bg: b.bg, InnerW: innerW, InnerH: innerH, KnownW: knownW, KnownH: knownH, keys: keyScope{runtime: c.keys}, designed: c.designed}
 	wd := dim{ok: knownW, n: innerW}
 	hd := dim{ok: knownH, n: innerH}
 	switch {

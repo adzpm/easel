@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -456,12 +457,31 @@ func (a *analysis) claimsQuit(s *doc.Screen) bool {
 }
 
 // route wraps a widget's command so that its replies come back to it (see
-// routed), for kinds that have replies.
+// routed), for kinds that have replies, and so that the tea.Tick commands it
+// leads to are held for as long as the widget makes them wait.
 func route(k *Kind, screen, path string, w live, cmd tea.Cmd) tea.Cmd {
-	if !k.Widget.impl.replies() {
+	r := &routed{screen: screen, path: path, address: k.Widget.impl.replies()}
+	if r.address {
+		r.from = k.Widget.impl.instance(w)
+	}
+	if wait := k.Widget.impl.waits(); wait != nil {
+		r.wait = func() time.Duration { return wait(w) }
+	}
+	if !r.address && r.wait == nil {
 		return cmd
 	}
-	return routeTo(screen, path, k.Widget.impl.instance(w), cmd)
+	return r.wrap(cmd)
+}
+
+// timed wraps a widget's command so that its tea.Tick commands are held for
+// as long as the widget makes them wait, without addressing its replies:
+// what Init and Focus return, which the generated code does not wrap.
+func timed(k *Kind, w live, cmd tea.Cmd) tea.Cmd {
+	wait := k.Widget.impl.waits()
+	if wait == nil {
+		return cmd
+	}
+	return (&routed{wait: func() time.Duration { return wait(w) }}).wrap(cmd)
 }
 
 // widget finds the running widget of a focus stop.
@@ -655,7 +675,8 @@ func (m *modelState) init(a *analysis) tea.Cmd {
 			continue
 		}
 		seen[code] = true
-		cmds = append(cmds, k.Widget.impl.runInit(p, m.widgets[n.ID]))
+		w := m.widgets[n.ID]
+		cmds = append(cmds, timed(k, w, k.Widget.impl.runInit(p, w)))
 	}
 	return tea.Batch(cmds...)
 }
@@ -953,7 +974,9 @@ func (s *screenState) setFocus(i, step int) tea.Cmd {
 		}
 	}
 	if s.focus >= 0 {
-		return s.model.widget(s.stops[s.focus]).focus()
+		st := s.stops[s.focus]
+		w := s.model.widget(st)
+		return timed(st.kind, w, w.focus())
 	}
 	return nil
 }
@@ -1032,6 +1055,15 @@ type App struct {
 	shownChanged bool
 	frame        *RenderResult
 	frameKey     string
+	// The clock (see clock.go): now is the time since the app started, and
+	// held are the commands waiting for their time, in the order they were
+	// held.
+	now   time.Duration
+	held  []*heldCmd
+	holds int
+	// background, set in the browser, runs a held command without waiting
+	// for its timer (see runHeld).
+	background bool
 }
 
 // AppOption sets up an App.
@@ -1198,9 +1230,20 @@ func (app *App) follow(cmd tea.Cmd) {
 	}
 }
 
-// expand runs the commands of cmd that answer at once (see executor.go).
+// expand runs the commands of cmd that answer at once (see executor.go),
+// and holds those that wait for time (see hold).
 func (app *App) expand(cmd tea.Cmd, queue []tea.Msg) []tea.Msg {
-	return expand(cmd, queue, func(name string) { app.Unknown = append(app.Unknown, name) })
+	n := len(queue)
+	queue = expand(cmd, queue, func(name string) { app.Unknown = append(app.Unknown, name) })
+	out := queue[:n]
+	for _, msg := range queue[n:] {
+		if h, ok := msg.(heldMsg); ok {
+			app.hold(h)
+			continue
+		}
+		out = append(out, msg)
+	}
+	return out
 }
 
 // updateScreen passes a key press, a paste or a reply to the screen shown.

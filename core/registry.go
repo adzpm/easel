@@ -463,6 +463,10 @@ func (r *Registry) checkKeys(d *doc.Document) []string {
 					errs = append(errs, fmt.Sprintf("%s: %s is about a widget that is not on the screen", where, what))
 				case r.Kind(n.Kind).Widget.verb(b.Verb) == nil:
 					errs = append(errs, fmt.Sprintf("%s: %s: %s cannot %s", where, what, nodeLabel(r.Kind(n.Kind), n), b.Verb))
+				default:
+					if err := checkVerbValue(r.Kind(n.Kind).Widget.verb(b.Verb).spec, b.Value); err != nil {
+						errs = append(errs, fmt.Sprintf("%s: %s: %v", where, what, err))
+					}
 				}
 			}
 			if b.Event != nil {
@@ -513,6 +517,19 @@ func (r *Registry) checkKeys(d *doc.Document) []string {
 }
 
 func strconvQuote(s string) string { return fmt.Sprintf("%q", s) }
+
+// checkVerbValue checks the value of a binding against what its verb takes.
+func checkVerbValue(v VerbSpec, value *int) error {
+	switch {
+	case v.Value == nil && value != nil:
+		return fmt.Errorf("%s takes no value", strings.ToLower(v.Label))
+	case v.Value != nil && value == nil:
+		return fmt.Errorf("%s needs a value", strings.ToLower(v.Label))
+	case v.Value != nil && (*value < v.Value.Min || *value > v.Value.Max):
+		return fmt.Errorf("%s takes %d to %d%s, not %d", strings.ToLower(v.Label), v.Value.Min, v.Value.Max, v.Value.Unit, *value)
+	}
+	return nil
+}
 
 // checkContent checks the children of container widgets (a viewport): they
 // are the widget's initial content, drawn once, so they cannot hold

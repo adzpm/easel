@@ -26,7 +26,9 @@
 // Play mode runs a design in the core: playStart takes {"doc", "screen",
 // "width", "height", "external"} and returns the first frame with a session
 // ID; playSend takes {"session", "events": [Event], "external"} and returns
-// the frame after them. A frame's result lists the external content it
+// the frame after them. Time passes only when the host says so, with an
+// event {"type": "time", "ms": n}; a frame says when something next waits
+// for it ("next"). A frame's result lists the external content it
 // misses, as render does: send it again with the content (and no events).
 // The document stays as it is.
 package main
@@ -36,6 +38,7 @@ import (
 	"errors"
 	"fmt"
 	"syscall/js"
+	"time"
 
 	"github.com/adzpm/easel/core"
 	"github.com/adzpm/easel/core/doc"
@@ -219,9 +222,11 @@ type frame struct {
 	// since the canvas may no longer be what the program shows.
 	Unknown   []string `json:"unknown,omitempty"`
 	Truncated bool     `json:"truncated,omitempty"`
-	// Tickers are the widgets that tick (spinners, timers, stopwatches):
-	// the host sends their ticks on time.
-	Tickers []core.TickerInfo `json:"tickers"`
+	// Next is when the next command the program holds is due (a spinner's
+	// next frame, a spring's), in milliseconds from now on the app's clock,
+	// or -1 when none is: the host lets time pass ({"type": "time"}) only
+	// while something waits for it, so an idle screen costs nothing.
+	Next float64 `json:"next"`
 }
 
 func frameOf(id int, app *core.App, external map[string]string) (any, error) {
@@ -229,7 +234,11 @@ func frameOf(id int, app *core.App, external map[string]string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return frame{Session: id, Result: r, Screen: app.Screen(), Focus: app.Focus(), FocusLabel: app.FocusLabel(), Quit: app.Quit, Crash: app.Crash, Unknown: app.Unknown, Truncated: app.Truncated, Tickers: app.Tickers()}, nil
+	next := -1.0
+	if due, ok := app.NextDue(); ok {
+		next = max(0, float64(due-app.Now())/float64(time.Millisecond))
+	}
+	return frame{Session: id, Result: r, Screen: app.Screen(), Focus: app.Focus(), FocusLabel: app.FocusLabel(), Quit: app.Quit, Crash: app.Crash, Unknown: app.Unknown, Truncated: app.Truncated, Next: next}, nil
 }
 
 func playStart(b []byte) (any, error) {
@@ -248,7 +257,7 @@ func playStart(b []byte) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	app, err := core.NewApp(core.Builtin, d, in.Screen)
+	app, err := core.NewApp(core.Builtin, d, in.Screen, core.InBackground())
 	if err != nil {
 		return nil, err
 	}
@@ -279,13 +288,9 @@ func playSend(b []byte) (any, error) {
 		return nil, errors.New("the Play session has ended")
 	}
 	for _, e := range in.Events {
-		msgs, err := app.Msgs(e)
-		if err != nil {
-			continue // a key the design cannot receive
-		}
-		for _, msg := range msgs {
-			app.Run(msg)
-		}
+		// An event the design cannot receive (a key no terminal sends) does
+		// nothing.
+		_ = app.Apply(e)
 	}
 	return frameOf(in.Session, app, in.External)
 }
