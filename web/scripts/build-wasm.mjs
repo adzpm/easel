@@ -6,6 +6,7 @@ import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync 
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import { writeWasmModfile } from './wasm-modfile.mjs';
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const root = resolve(web, '..');
@@ -14,9 +15,12 @@ const tmp = join(web, 'node_modules', '.easel');
 mkdirSync(out, { recursive: true });
 mkdirSync(tmp, { recursive: true });
 
+// The version is the commit's short hash (the post-deploy smoke test checks
+// it against the pushed commit), with -dirty for uncommitted changes.
 let version = 'dev';
 try {
-  version = execFileSync('git', ['describe', '--always', '--dirty'], { cwd: root }).toString().trim();
+  version = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root }).toString().trim();
+  if (execFileSync('git', ['status', '--porcelain'], { cwd: root }).toString().trim() !== '') version += '-dirty';
 } catch {
   // not a git checkout
 }
@@ -24,7 +28,7 @@ try {
 const raw = join(tmp, 'easel.wasm');
 execFileSync(
   'go',
-  ['build', '-trimpath', `-ldflags=-s -w -X main.version=${version}`, '-o', raw, './cmd/wasm'],
+  ['build', '-modfile=' + writeWasmModfile(), '-trimpath', `-ldflags=-s -w -X main.version=${version}`, '-o', raw, './cmd/wasm'],
   { cwd: root, stdio: 'inherit', env: { ...process.env, GOOS: 'js', GOARCH: 'wasm' } },
 );
 const bytes = readFileSync(raw);

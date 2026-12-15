@@ -75,6 +75,17 @@ func (g *randomDoc) value(k *Kind, spec PropSpec) any {
 		return g.rows()
 	case "root":
 		return g.text(2, 1)
+	case "percent":
+		return float64(r.IntN(101))
+	case "charLimit":
+		return float64(r.IntN(3) * r.IntN(12))
+	case "prompt", "separator":
+		return []string{"", "> ", "┃ ", "› ", "Name: ", "日本 ", " • "}[r.IntN(7)]
+	case "value":
+		if k.Prop("value").Type == TypeText {
+			return g.text(3, 3)
+		}
+		return g.text(2, 1)
 	case "offsetX", "offsetY":
 		return float64(r.IntN(9) - 4)
 	case "gap":
@@ -95,6 +106,15 @@ func (g *randomDoc) value(k *Kind, spec PropSpec) any {
 		return []any{float64(r.IntN(3)), float64(r.IntN(3)), float64(r.IntN(2)), float64(r.IntN(3))}
 	case TypeEdges:
 		return []any{r.IntN(4) > 0, r.IntN(4) > 0, r.IntN(4) > 0, r.IntN(4) > 0}
+	case TypeList:
+		var items []any
+		for range r.IntN(4) {
+			items = append(items, map[string]any{"text": g.text(2, 1)})
+		}
+		if items == nil {
+			items = []any{}
+		}
+		return items
 	case TypeSize:
 		switch r.IntN(3) {
 		case 0:
@@ -108,46 +128,89 @@ func (g *randomDoc) value(k *Kind, spec PropSpec) any {
 }
 
 func (g *randomDoc) node(depth int, overlay bool) *doc.Node {
-	kinds := []string{"container", "container", "text", "text", "spacer", "divider", "list", "tree", "table"}
-	if len(g.comps) > 0 {
+	return g.nodeIn(depth, overlay, false)
+}
+
+// plainComps are the components that hold no widgets: a viewport's
+// content can place them.
+func (g *randomDoc) plainComps() []*doc.Component {
+	var out []*doc.Component
+	for _, c := range g.comps {
+		if !holdsWidget(g.reg, g.comps, c.Root) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func holdsWidget(reg *Registry, comps []*doc.Component, n *doc.Node) bool {
+	found := false
+	doc.Walk(n, func(x *doc.Node) bool {
+		if x.Kind == "instance" {
+			for _, c := range comps {
+				if c.ID == x.Props["component"] && holdsWidget(reg, comps, c.Root) {
+					found = true
+				}
+			}
+			return false
+		}
+		found = found || reg.Kind(x.Kind).Widget != nil
+		return !found
+	})
+	return found
+}
+
+// nodeIn makes a random node; content is set inside a container widget
+// (a viewport), whose blocks cannot hold widgets.
+func (g *randomDoc) nodeIn(depth int, overlay, content bool) *doc.Node {
+	kinds := []string{"container", "container", "text", "text", "spacer", "divider", "list", "tree", "table",
+		"textinput", "textinput", "textarea", "spinner", "progress", "viewport", "help"}
+	comps := g.comps
+	if content {
+		kinds = []string{"container", "text", "text", "spacer", "divider", "list", "tree", "table"}
+		comps = g.plainComps()
+	}
+	if len(comps) > 0 {
 		kinds = append(kinds, "instance")
 	}
 	name := kinds[g.r.IntN(len(kinds))]
 	if depth == 0 {
 		name = "container"
 	}
-	if depth > 3 && name == "container" {
+	if depth > 3 && kindOf(name).Container {
 		name = "text"
 	}
-	k := g.reg.Kind(name)
+	kd := g.reg.Kind(name)
 	n := &doc.Node{ID: g.id(), Kind: name, Props: map[string]any{}}
 	if g.r.IntN(3) == 0 {
 		n.Name = g.name()
 	}
 	if name == "instance" {
-		n.Props["component"] = g.comps[g.r.IntN(len(g.comps))].ID
+		n.Props["component"] = comps[g.r.IntN(len(comps))].ID
 		return n
 	}
-	for _, spec := range k.Props {
+	for _, spec := range kd.Props {
 		if spec.Scope == "overlay" && !overlay {
 			continue
 		}
 		if g.r.IntN(5) < 2 {
-			n.Props[spec.Name] = g.value(k, spec)
+			n.Props[spec.Name] = g.value(kd, spec)
 		}
 	}
-	if g.borders && k.has("border") {
+	if g.borders && kd.has("border") {
 		n.Props["border"] = "normal"
 		n.Props["borderSides"] = []any{true, true, true, true}
 		delete(n.Props, "padding")
 	}
-	if k.Container {
+	if kd.Container {
 		for range g.r.IntN(5) {
-			n.Children = append(n.Children, g.node(depth+1, false))
+			n.Children = append(n.Children, g.nodeIn(depth+1, false, content || kd.Layout != nil))
 		}
 	}
 	return n
 }
+
+func kindOf(name string) *Kind { return Builtin.Kind(name) }
 
 // trickyNames are names that collide with what the generator writes:
 // package-level names, locals, imports, keywords, initialisms.
@@ -157,6 +220,9 @@ var trickyNames = []string{
 	"View", "Init", "Update", "Card", "Card view", "render card", "Home", "Home Style", "home style",
 	"new Home Model", "Home Model", "Screen 1", "Screen 1 Style", "Part 0", "render Part 0", "part0 Style",
 	"ASCII table", "url", "Id", "42 things", "_", "日本", "column", "Column View",
+	"focus", "focus next", "set focus", "typing", "layout", "update all", "update focused", "key press", "show", "back",
+	"current", "history", "show Terms", "t", "s", "key", "help", "spinner", "textinput", "input", "cmd", "msg", "k", "a",
+	"Busy", "Busy Spinner", "new Busy Spinner", "Short Help", "app Keys", "screen ID", "screen Flags",
 }
 
 func (g *randomDoc) name() string {
@@ -193,5 +259,127 @@ func (g *randomDoc) doc(screens int) *doc.Document {
 		}
 		d.Screens = append(d.Screens, s)
 	}
+	g.bindings(d)
 	return d
+}
+
+// keyPool are keystrokes for random bindings.
+var keyPool = strings.Fields("q ctrl+c tab shift+tab esc enter ctrl+n ctrl+p f1 x ? up down pgdown ctrl+s space alt+x a ctrl+t f5 ctrl+o")
+
+// bindingNames are names for random bindings: they become key map fields
+// and handler methods.
+var bindingNames = []string{"Quit", "Next", "Back", "", "Update", "View", "Init", "setFocus", "focus next", "typing", "keyPress",
+	"Short help", "Full help", "show", "back", "update all", "layout", "width", "height", "focus", "current", "history",
+	"Help", "func", "日本", "42", "Submit", "Submit", "m", "app", "keys", "Keys", "Key Map", "Screen"}
+
+// bindings gives the document random key bindings and focus orders.
+func (g *randomDoc) bindings(d *doc.Document) {
+	r := g.r
+	pool := append([]string(nil), keyPool...)
+	r.Shuffle(len(pool), func(i, j int) { pool[i], pool[j] = pool[j], pool[i] })
+	take := func(from *[]string) []string {
+		n := 1 + r.IntN(2)
+		if n > len(*from) {
+			n = len(*from)
+		}
+		out := append([]string(nil), (*from)[:n]...)
+		*from = (*from)[n:]
+		return out
+	}
+	newBinding := func(keys []string, actions []string, s *doc.Screen) *doc.Binding {
+		b := &doc.Binding{ID: g.id(), Name: bindingNames[r.IntN(len(bindingNames))], Keys: keys, Action: actions[r.IntN(len(actions))]}
+		if r.IntN(3) > 0 {
+			b.Help = g.text(2, 1)
+		}
+		switch b.Action {
+		case doc.ActionScreen:
+			b.Target = d.Screens[r.IntN(len(d.Screens))].ID
+		case doc.ActionOverlay:
+			b.Target = s.Overlays[r.IntN(len(s.Overlays))].ID
+		}
+		return b
+	}
+	appPool := pool[:8]
+	appActions := []string{doc.ActionNone, doc.ActionScreen, doc.ActionBack, doc.ActionQuit, doc.ActionFocusNext, doc.ActionFocusPrev}
+	for len(appPool) > 0 && r.IntN(4) > 0 {
+		d.Keys = append(d.Keys, newBinding(take(&appPool), appActions, nil))
+	}
+	rest := pool[8:]
+	a := analyze(g.reg, d)
+	for _, s := range d.Screens {
+		free := append([]string(nil), rest...)
+		actions := append([]string(nil), appActions...)
+		if len(s.Overlays) > 0 {
+			actions = append(actions, doc.ActionOverlay, doc.ActionOverlay)
+		}
+		for len(free) > 0 && r.IntN(3) > 0 {
+			s.Keys = append(s.Keys, newBinding(take(&free), actions, s))
+		}
+		stops := a.focusOrder(s)
+		r.Shuffle(len(stops), func(i, j int) { stops[i], stops[j] = stops[j], stops[i] })
+		for _, st := range stops[:r.IntN(len(stops)+1)] {
+			s.Focus = append(s.Focus, st.path)
+		}
+		if r.IntN(4) == 0 {
+			s.Focus = append(s.Focus, "nowhere", g.id()+"/"+g.id())
+		}
+	}
+}
+
+// eventPool are keys a random session presses besides the bindings.
+var eventPool = strings.Fields("a b z A é 日 1 space backspace left right up down enter tab home end delete pgdown pgup ctrl+a ctrl+e ctrl+k ctrl+w alt+b")
+
+// events returns a random session on a screen: keys, bindings, text,
+// pastes, resizes and spinner ticks.
+func (g *randomDoc) events(d *doc.Document, s *doc.Screen, n int) []Event {
+	r := g.r
+	var bound []string
+	for _, b := range d.Keys {
+		bound = append(bound, b.Keys...)
+	}
+	for _, sc := range d.Screens {
+		for _, b := range sc.Keys {
+			bound = append(bound, b.Keys...)
+		}
+	}
+	app, err := NewApp(g.reg, d, s.ID)
+	if err != nil {
+		panic(err)
+	}
+	spinners := app.Spinners()
+	sizes := [][2]int{{80, 24}, {44, 14}, {120, 40}, {7, 3}, {1, 1}, {30, 9}}
+	out := []Event{{Type: "resize", Width: 80, Height: 24}}
+	for range n {
+		switch x := r.IntN(20); {
+		case x < 7 && len(bound) > 0:
+			out = append(out, Event{Type: "key", Key: bound[r.IntN(len(bound))]})
+		case x < 14:
+			out = append(out, Event{Type: "key", Key: eventPool[r.IntN(len(eventPool))]})
+		case x < 15:
+			out = append(out, Event{Type: "paste", Text: g.text(2, 2)})
+			// Paste then Tab: a text input with suggestions must not
+			// complete a stale one (a Bubbles bug the export works around).
+			if r.IntN(2) == 0 {
+				out = append(out, Event{Type: "key", Key: "tab"})
+			}
+		case x < 17:
+			size := sizes[r.IntN(len(sizes))]
+			out = append(out, Event{Type: "resize", Width: size[0], Height: size[1]})
+		case x < 18 || len(spinners) == 0:
+			out = append(out, Event{Type: "tick"})
+		default:
+			sp := spinners[r.IntN(len(spinners))]
+			out = append(out, Event{Type: "tick", Screen: sp.Screen, Path: sp.Path})
+		}
+	}
+	return out
+}
+
+// randomRuns returns a random session for each screen.
+func (g *randomDoc) randomRuns(d *doc.Document, n int) []run {
+	var out []run
+	for _, s := range d.Screens {
+		out = append(out, run{name: s.Name + " random", start: s.ID, events: g.events(d, s, n)})
+	}
+	return out
 }

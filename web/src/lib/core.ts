@@ -1,6 +1,6 @@
 // Loads the Go core (WebAssembly) and wraps its JSON API.
 
-import type { EaselDocument, Export, Kind, RenderResult } from './types';
+import type { EaselDocument, Export, Frame, Kind, PlayEvent, RenderResult } from './types';
 
 interface CoreAPI {
   version: string;
@@ -9,7 +9,13 @@ interface CoreAPI {
   render(req: string): string;
   generate(doc: string): string;
   checkModule(path: string): string;
+  migrate(doc: string): string;
+  playStart(req: string): string;
+  playSend(req: string): string;
+  playStop(session: number): void;
 }
+
+declare const __CORE_HASH__: string;
 
 declare global {
   interface Window {
@@ -53,8 +59,9 @@ export class Core {
 
   /** Loads core/easel.wasm.gz, decompressing it in the browser. */
   static async load(base = import.meta.env.BASE_URL): Promise<Core> {
-    if (!window.Go) await loadScript(base + 'core/wasm_exec.js');
-    const res = await fetch(base + 'core/easel.wasm.gz');
+    const v = '?v=' + __CORE_HASH__;
+    if (!window.Go) await loadScript(base + 'core/wasm_exec.js' + v);
+    const res = await fetch(base + 'core/easel.wasm.gz' + v);
     if (!res.ok) throw new Error(`cannot load the easel core (${res.status})`);
     let bytes = await res.arrayBuffer();
     // Some servers send .gz files with Content-Encoding: gzip, and the
@@ -81,8 +88,26 @@ export class Core {
     return out as T;
   }
 
-  render(doc: EaselDocument, target: { screen?: string; component?: string }, width: number, height: number): RenderResult {
-    return this.call<RenderResult>((s) => this.api.render(s), { doc, ...target, width, height });
+  render(doc: EaselDocument, target: { screen?: string; component?: string }, width: number, height: number, show?: string[]): RenderResult {
+    return this.call<RenderResult>((s) => this.api.render(s), { doc, ...target, width, height, show });
+  }
+
+  /** The document in the current version: earlier versions are migrated. Throws when the core rejects it. */
+  migrate(doc: unknown): EaselDocument {
+    return this.call<EaselDocument>((s) => this.api.migrate(s), doc);
+  }
+
+  /** Starts running a screen of the design (Play mode). */
+  playStart(doc: EaselDocument, screen: string, width: number, height: number): Frame {
+    return this.call<Frame>((s) => this.api.playStart(s), { doc, screen, width, height });
+  }
+
+  playSend(session: number, events: PlayEvent[]): Frame {
+    return this.call<Frame>((s) => this.api.playSend(s), { session, events });
+  }
+
+  playStop(session: number): void {
+    this.api.playStop(session);
   }
 
   generate(doc: EaselDocument): Export {

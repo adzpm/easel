@@ -1,10 +1,10 @@
 // Operations on an easel document. They mutate the document in place; the
 // editor takes a snapshot for undo before each edit.
 
-import type { Component, EaselDocument, EaselNode, Kind, PropValue, Screen, Target } from './types';
+import type { Action, Binding, Component, EaselDocument, EaselNode, Kind, PropValue, Screen, Target } from './types';
 
 export const FORMAT = 'easel';
-export const VERSION = 1;
+export const VERSION = 2;
 
 // Note: never write `(x.list ??= []).push(v)` here. On Svelte state the
 // assigned array is wrapped in a proxy and the original is not watched.
@@ -31,11 +31,13 @@ export function allIds(doc: EaselDocument): Set<string> {
     ids.add(s.id);
     walk(s.root);
     s.overlays?.forEach(walk);
+    s.keys?.forEach((b) => ids.add(b.id));
   }
   for (const c of doc.components ?? []) {
     ids.add(c.id);
     walk(c.root);
   }
+  doc.keys?.forEach((b) => ids.add(b.id));
   return ids;
 }
 
@@ -47,17 +49,75 @@ export function newId(doc: EaselDocument, prefix = 'n'): string {
 }
 
 /** Deep copy of a node with fresh IDs. */
-export function cloneNode(doc: EaselDocument, node: EaselNode, taken = allIds(doc)): EaselNode {
+export function cloneNode(doc: EaselDocument, node: EaselNode, taken = allIds(doc), ids?: Map<string, string>): EaselNode {
   const copy = clone(node) as EaselNode;
   const renew = (n: EaselNode) => {
     let id = randomId('n');
     while (taken.has(id)) id = randomId('n');
     taken.add(id);
+    ids?.set(n.id, id);
     n.id = id;
     n.children?.forEach(renew);
   };
   renew(copy);
   return copy;
+}
+
+/** The IDs of a node and of its descendants. */
+function subtreeIds(n: EaselNode, out = new Set<string>()): Set<string> {
+  out.add(n.id);
+  n.children?.forEach((c) => subtreeIds(c, out));
+  return out;
+}
+
+/** Rewrites the focus paths of a screen with fn (null drops a path). */
+function rewriteFocus(screen: Screen | undefined, fn: (parts: string[]) => string[] | null) {
+  if (!screen?.focus) return;
+  const out: string[] = [];
+  for (const p of screen.focus) {
+    const next = fn(p.split('/'));
+    if (next) out.push(next.join('/'));
+  }
+  screen.focus = out;
+}
+
+/**
+ * Drops the focus paths that no longer lead to a widget that can take the
+ * keyboard, and repeated ones: no dead path stays in a saved document.
+ * focusable tells which kinds take the keyboard.
+ */
+export function pruneFocus(doc: EaselDocument, focusable: (kind: string) => boolean): void {
+  const find = (roots: EaselNode[], id: string): EaselNode | null => {
+    for (const r of roots) {
+      if (r.id === id) return r;
+      if (r.kind === 'instance') continue;
+      const f = find(r.children ?? [], id);
+      if (f) return f;
+    }
+    return null;
+  };
+  for (const s of doc.screens) {
+    if (!s.focus) continue;
+    const seen = new Set<string>();
+    const keep = s.focus.filter((path) => {
+      if (seen.has(path)) return false;
+      seen.add(path);
+      let roots: EaselNode[] = [s.root, ...(s.overlays ?? [])];
+      const ids = path.split('/');
+      for (let i = 0; i < ids.length; i++) {
+        const n = find(roots, ids[i]);
+        if (!n) return false;
+        if (i === ids.length - 1) return focusable(n.kind);
+        if (n.kind !== 'instance') return false;
+        const c = doc.components?.find((x) => x.id === n.props?.component);
+        if (!c) return false;
+        roots = [c.root];
+      }
+      return false;
+    });
+    if (keep.length) s.focus = keep;
+    else delete s.focus;
+  }
 }
 
 /** Where a node lives. */
@@ -172,13 +232,48 @@ export function wrapNode(doc: EaselDocument, id: string, direction: 'row' | 'col
   if (direction === 'row') box.props = { direction: 'row' };
   const w = p.node.props?.width;
   if (w) setProp(box, 'width', clone(w));
-  if (p.overlay) movePlacement(p.node, box);
+  if (p.overlay) {
+    movePlacement(p.node, box);
+    retarget(doc, p.node.id, box.id);
+  }
   p.list[p.index] = box;
   return box;
 }
 
+/** Points the bindings that show or hide an overlay at its new root. */
+export function retarget(doc: EaselDocument, from: string, to: string): void {
+  for (const s of doc.screens) for (const b of s.keys ?? []) if (b.action === 'overlay' && b.target === from) b.target = to;
+}
+
+/**
+ * Removes the bindings whose screen or overlay is gone and returns how many
+ * it removed: deleting a screen or an overlay takes its bindings along.
+ */
+export function dropDanglingBindings(doc: EaselDocument): number {
+  const screens = new Set(doc.screens.map((s) => s.id));
+  let n = 0;
+  const keep = (b: Binding, overlays?: Set<string>) => {
+    const ok = b.action === 'screen' ? screens.has(b.target ?? '') : b.action === 'overlay' ? !!overlays?.has(b.target ?? '') : true;
+    if (!ok) n++;
+    return ok;
+  };
+  if (doc.keys) doc.keys = doc.keys.filter((b) => keep(b));
+  for (const s of doc.screens) {
+    const overlays = new Set((s.overlays ?? []).map((o) => o.id));
+    if (s.keys) s.keys = s.keys.filter((b) => keep(b, overlays));
+  }
+  return n;
+}
+
+/** A new binding with a fresh ID. */
+export function newBinding(doc: EaselDocument, name: string, keys: string[], action: Action, target?: string): Binding {
+  const b: Binding = { id: newId(doc, 'k'), name, keys, action };
+  if (target) b.target = target;
+  return b;
+}
+
 /** The props that place the root of an overlay on the screen. */
-export const PLACEMENT = ['anchor', 'offsetX', 'offsetY'] as const;
+export const PLACEMENT = ['anchor', 'offsetX', 'offsetY', 'hidden'] as const;
 
 /** Moves an overlay's placement from one node to another. */
 export function movePlacement(from: EaselNode, to: EaselNode, keep = false): void {
@@ -193,9 +288,12 @@ export function movePlacement(from: EaselNode, to: EaselNode, keep = false): voi
 /** Replaces a container by its children. */
 export function unwrapNode(doc: EaselDocument, id: string): boolean {
   const p = findNode(doc, id);
-  if (!p || !p.list || p.node.kind !== 'container') return false;
+  if (!p || !p.list || !p.node.children) return false;
   const kids = p.node.children ?? [];
-  if (p.overlay) for (const k of kids) movePlacement(p.node, k, true);
+  if (p.overlay) {
+    for (const k of kids) movePlacement(p.node, k, true);
+    if (kids.length) retarget(doc, p.node.id, kids[0].id);
+  }
   p.list.splice(p.index, 1, ...kids);
   return true;
 }
@@ -206,13 +304,14 @@ export function makeComponent(doc: EaselDocument, id: string, name: string): Com
   if (!p || !p.list) return null;
   const comp: Component = { id: newId(doc, 'c'), name, root: p.node };
   const inst: EaselNode = { id: newId(doc), kind: 'instance', props: { component: comp.id } };
-  for (const k of ['anchor', 'offsetX', 'offsetY']) {
-    const v = p.node.props?.[k];
-    if (v !== undefined && p.overlay) {
-      setProp(inst, k, v);
-      setProp(p.node, k, undefined);
-    }
+  if (p.overlay) {
+    movePlacement(p.node, inst);
+    retarget(doc, p.node.id, inst.id);
   }
+  // The widgets it holds keep their place in the focus order, now through
+  // the instance.
+  const moved = subtreeIds(p.node);
+  rewriteFocus(p.screen, (parts) => (moved.has(parts[0]) ? [inst.id, ...parts] : parts));
   p.list[p.index] = inst;
   if (!doc.components) doc.components = [];
   doc.components.push(comp);
@@ -225,11 +324,20 @@ export function detachInstance(doc: EaselDocument, id: string): EaselNode | null
   if (!p || !p.list || p.node.kind !== 'instance') return null;
   const comp = doc.components?.find((c) => c.id === p.node.props?.component);
   if (!comp) return null;
-  const copy = cloneNode(doc, comp.root);
+  const ids = new Map<string, string>();
+  const copy = cloneNode(doc, comp.root, allIds(doc), ids);
   if (p.overlay) {
     for (const k of PLACEMENT) setProp(copy, k, undefined);
     movePlacement(p.node, copy);
+    retarget(doc, p.node.id, copy.id);
   }
+  // The widgets of the copy keep the place the instance's widgets had in
+  // the focus order.
+  rewriteFocus(p.screen, (parts) => {
+    if (parts[0] !== p.node.id) return parts;
+    const first = ids.get(parts[1]);
+    return first ? [first, ...parts.slice(2)] : null;
+  });
   p.list[p.index] = copy;
   return copy;
 }
@@ -360,6 +468,7 @@ export function starterDocument(): EaselDocument {
     format: FORMAT,
     version: VERSION,
     name: 'My app',
+    keys: [{ id: 'k_quit', name: 'Quit', keys: ['q', 'ctrl+c'], help: 'quit', action: 'quit' }],
     screens: [
       {
         id: 's_main',
@@ -391,17 +500,26 @@ export function starterDocument(): EaselDocument {
   };
 }
 
-/** A short label for a node in the layer tree. */
+/** A short label for a node in the layer tree, from its kind's metadata. */
 export function nodeLabel(doc: EaselDocument, n: EaselNode, kind?: Kind): string {
   if (n.name) return n.name;
-  if (n.kind === 'instance') {
-    const c = doc.components?.find((x) => x.id === n.props?.component);
-    return c ? c.name : 'Missing component';
+  if (!kind) return n.kind;
+  const prop = kind.nameProp ? kind.props.find((p) => p.name === kind.nameProp) : undefined;
+  if (prop) {
+    const v = n.props?.[prop.name] ?? prop.default;
+    if (prop.type === 'component') {
+      const c = doc.components?.find((x) => x.id === v);
+      return c ? c.name : 'Missing component';
+    }
+    if (typeof v === 'string') {
+      const line = v.split('\n')[0].trim();
+      if (line) return line.length > 28 ? line.slice(0, 27) + '…' : line;
+    }
   }
-  if (n.kind === 'text' && typeof n.props?.text === 'string') {
-    const line = n.props.text.split('\n')[0].trim();
-    return line.length > 28 ? line.slice(0, 27) + '…' : line || 'Text';
+  if (kind.variant) {
+    const p = kind.props.find((x) => x.name === kind.variant!.prop);
+    const v = String(n.props?.[kind.variant.prop] ?? p?.default ?? '');
+    if (kind.variant.labels[v]) return kind.variant.labels[v];
   }
-  if (n.kind === 'container') return n.props?.direction === 'row' ? 'Row' : 'Column';
-  return kind?.label ?? n.kind;
+  return kind.label;
 }

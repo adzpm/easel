@@ -5,7 +5,12 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const MiB = 1024 * 1024;
-export const budget = { raw: 10 * MiB, gzip: 2.6 * MiB };
+// Stage 1 (Lip Gloss and Ultraviolet) was 8.66 MiB raw, 2.30 MiB gzip.
+// Stage 2a adds Bubble Tea, Bubbles (text input, text area, spinner,
+// progress, viewport, help, key) with Harmonica, which progress imports,
+// and the runtime that runs designs in Play mode: 10.07 MiB raw, 2.61 MiB
+// gzip. The budget leaves room for the rest of Bubbles in stage 2b.
+export const budget = { raw: 12 * MiB, gzip: 3.1 * MiB };
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const size = JSON.parse(readFileSync(join(web, 'node_modules', '.easel', 'size.json'), 'utf8'));

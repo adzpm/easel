@@ -59,7 +59,7 @@ func TestGeneratedCodeReads(t *testing.T) {
 		`func (m homeModel) pageView(width, height int) string {`,
 		`w := max(0, width-homeStyle.GetHorizontalFrameSize())`,
 		`body := lipgloss.NewStyle().Width(w).Height(rest).Render("x")`,
-		`return tea.NewView(m.pageView(m.width, m.height))`,
+		`return m.pageView(m.width, m.height)`,
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("missing %q in\n%s", want, src)

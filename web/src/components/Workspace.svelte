@@ -102,6 +102,15 @@
       <button class="ghost" aria-label="Zoom in" title="Zoom in ({MOD}+)" onclick={() => (editor.zoom = Math.min(2.5, editor.zoom + 0.125))}>+</button>
     </div>
 
+    <button
+      class="play"
+      class:on={!!editor.play}
+      aria-pressed={!!editor.play}
+      disabled={editor.target.type !== 'screen'}
+      title={editor.play ? 'Back to the design ({MOD}.)' : 'Run the screen: type into it, press its keys ({MOD}.)'}
+      onclick={() => (editor.play ? editor.stopPlay() : editor.startPlay())}>{editor.play ? '■ Stop' : '▶ Play'}</button
+    >
+
     <button class="export" class:on={editor.exportOpen} onclick={() => (editor.exportOpen = !editor.exportOpen)} title="Show the Go code ({MOD}E)">
       Export Go
     </button>
@@ -249,6 +258,26 @@
     font-family: var(--mono);
     font-size: 11px;
     min-width: 46px;
+  }
+
+  .play {
+    border: 1px solid var(--line);
+    background: none;
+    color: var(--text-dim);
+    border-radius: 5px;
+    padding: 5px 10px;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+
+  .play:hover:not(:disabled) {
+    color: var(--text);
+    border-color: var(--line-strong);
+  }
+
+  .play.on {
+    color: var(--ok, #9ece6a);
+    border-color: rgba(158, 206, 106, 0.45);
   }
 
   .export {

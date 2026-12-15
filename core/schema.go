@@ -36,6 +36,7 @@ func DocumentSchema(reg *Registry) ([]byte, error) {
 		})
 	}
 	id := map[string]any{"type": "string", "pattern": `^[A-Za-z][A-Za-z0-9_-]{0,63}$`}
+	keys := map[string]any{"type": "array", "items": map[string]any{"$ref": "#/$defs/binding"}}
 	s := map[string]any{
 		"$schema":     "https://json-schema.org/draft/2020-12/schema",
 		"$id":         "https://github.com/adzpm/easel/schema/document.schema.json",
@@ -48,6 +49,7 @@ func DocumentSchema(reg *Registry) ([]byte, error) {
 			"version": map[string]any{"type": "integer", "minimum": 1, "maximum": doc.Version},
 			"name":    map[string]any{"type": "string"},
 			"module":  map[string]any{"type": "string", "description": "Go module path of the export; defaults to the name."},
+			"keys":    keys,
 			"screens": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{
 				"type":                 "object",
 				"required":             []string{"id", "name", "root"},
@@ -57,6 +59,9 @@ func DocumentSchema(reg *Registry) ([]byte, error) {
 					"name":     map[string]any{"type": "string"},
 					"root":     map[string]any{"$ref": "#/$defs/node"},
 					"overlays": map[string]any{"type": "array", "items": map[string]any{"$ref": "#/$defs/node"}},
+					"keys":     keys,
+					"focus": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
+						"description": "Focus order: paths of widgets (instance IDs, then the widget's ID, joined by /)."},
 				},
 			}},
 			"components": map[string]any{"type": "array", "items": map[string]any{
@@ -72,6 +77,19 @@ func DocumentSchema(reg *Registry) ([]byte, error) {
 		},
 		"additionalProperties": false,
 		"$defs": map[string]any{
+			"binding": map[string]any{
+				"type":                 "object",
+				"required":             []string{"id", "keys", "action"},
+				"additionalProperties": false,
+				"properties": map[string]any{
+					"id":     id,
+					"name":   map[string]any{"type": "string"},
+					"keys":   map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string", "minLength": 1}},
+					"help":   map[string]any{"type": "string"},
+					"action": map[string]any{"enum": doc.Actions},
+					"target": map[string]any{"type": "string"},
+				},
+			},
 			"node": map[string]any{
 				"type":                 "object",
 				"required":             []string{"id", "kind"},
@@ -135,6 +153,16 @@ func propSchema(p PropSpec) map[string]any {
 		s["type"] = "array"
 		s["items"] = map[string]any{"type": "boolean"}
 		s["minItems"], s["maxItems"] = 4, 4
+	case TypeList:
+		fields := map[string]any{}
+		for _, f := range p.Fields {
+			fields[f.Name] = propSchema(f)
+		}
+		s["type"] = "array"
+		s["items"] = map[string]any{"type": "object", "properties": fields, "additionalProperties": false}
+		if p.MaxItems > 0 {
+			s["maxItems"] = p.MaxItems
+		}
 	case TypeSize:
 		s["type"] = "object"
 		s["required"] = []string{"mode"}

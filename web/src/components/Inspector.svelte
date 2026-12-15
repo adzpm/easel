@@ -4,17 +4,19 @@
   import { instancesOf, nodeLabel } from '../lib/doc';
   import { MOD } from '../lib/files';
   import Field from './Field.svelte';
+  import Bindings from './Bindings.svelte';
 
   let { editor }: { editor: Editor } = $props();
 
   let showKeys = $state(false);
+  let showAppKeys = $state(false);
 
   function usedText(n: number): string {
     return n === 0 ? 'Not used yet' : n === 1 ? 'Used once' : `Used ${n} times`;
   }
   let moduleError = $state('');
 
-  const GROUP_ORDER = ['Content', 'Component', 'Layout', 'Spacing', 'Border', 'Style', 'Overlay'];
+  const GROUP_ORDER = ['Content', 'Component', 'Colors', 'Cursor', 'Focus', 'Layout', 'Spacing', 'Border', 'Style', 'Overlay'];
   const FLAG_GLYPHS: Record<string, string> = {
     bold: 'B',
     italic: 'I',
@@ -83,6 +85,10 @@
     const t = editor.target;
     return t.type === 'component' ? editor.doc.components?.find((c) => c.id === t.id) : undefined;
   });
+  const focusOrder = $derived.by(() => {
+    const r = editor.result;
+    return 'ok' in r && !editor.play ? (r.ok.focus ?? []) : [];
+  });
 </script>
 
 <aside class="inspector" aria-label="Properties">
@@ -139,7 +145,7 @@
         <section class="group">
           <h3 class="section-title">{g.name}</h3>
           {#each g.specs.filter((s) => !flags.includes(s)) as spec, i (spec.name)}
-            <div class="row" class:wide={spec.type === 'text' || spec.type === 'sides'} title={spec.help}>
+            <div class="row" class:wide={spec.type === 'text' || spec.type === 'sides' || spec.type === 'list'} title={spec.help}>
               <label for="prop-{spec.name}">{spec.label}</label>
               <div class="control">
                 <Field
@@ -176,12 +182,35 @@
             <label for="screen-name">Name</label>
             <input id="screen-name" value={screen.name} onchange={(e) => editor.renameTarget(screen.id, e.currentTarget.value)} />
           </div>
-          <p class="note">
-            The exported screen is a <code>tea.Model</code>: it keeps the size from <code>tea.WindowSizeMsg</code> and lays its blocks out
-            in it. Switch the size above the canvas to see the layout adapt.
-          </p>
           <button class="ghost danger" onclick={() => editor.deleteTarget()} disabled={editor.doc.screens.length === 1}>Delete screen</button>
         </section>
+        <section class="group" aria-label="Screen keys">
+          <h3 class="section-title" title="Key bindings of this screen. A help widget lists those with a help text.">Screen keys</h3>
+          <Bindings {editor} scope={screen.id} />
+        </section>
+        {#if focusOrder.length}
+          <section class="group" aria-label="Focus order">
+            <h3 class="section-title">Focus order</h3>
+            <ol class="focus-order">
+              {#each focusOrder as f, i (f.path)}
+                <li data-focus={f.path} class:hidden={f.hidden}>
+                  <span class="n mono">{i + 1}</span>
+                  <span class="flabel" title={f.overlay ? `In the overlay ${f.overlay}${f.hidden ? ', hidden at start: it takes the keyboard once shown' : ''}` : undefined}
+                    >{f.label}{#if f.overlay}<span class="in">&nbsp;· {f.overlay}{f.hidden ? ' (hidden)' : ''}</span>{/if}</span
+                  >
+                  <button class="ghost" aria-label="Move {f.label} up the focus order" disabled={i === 0} onclick={() => editor.moveFocus(f.path, -1)}>↑</button>
+                  <button
+                    class="ghost"
+                    aria-label="Move {f.label} down the focus order"
+                    disabled={i === focusOrder.length - 1}
+                    onclick={() => editor.moveFocus(f.path, 1)}>↓</button
+                  >
+                </li>
+              {/each}
+            </ol>
+            <p class="note">The first one shown has the keyboard at start.</p>
+          </section>
+        {/if}
       {:else if component}
         <section class="group">
           <h3 class="section-title">Component</h3>
@@ -189,7 +218,10 @@
             <label for="comp-name">Name</label>
             <input id="comp-name" value={component.name} onchange={(e) => editor.renameTarget(component.id, e.currentTarget.value)} />
           </div>
-          <p class="note">{usedText(instancesOf(editor.doc, component.id).length)}. It becomes a Go function in components.go.</p>
+          <p class="note">
+            {usedText(instancesOf(editor.doc, component.id).length)}. It becomes a Go function in components.go, or a model type when it
+            holds widgets.
+          </p>
           <div class="actions">
             <button class="ghost" onclick={() => editor.show({ type: 'screen', id: editor.doc.screens[0].id })}>Back to screens</button>
             <button class="ghost danger" onclick={() => editor.deleteTarget()}>Delete component</button>
@@ -222,6 +254,15 @@
         </div>
         {#if moduleError}
           <p class="field-error" id="module-error" role="alert">{moduleError}. The export keeps the last valid module.</p>
+        {/if}
+      </section>
+      <section class="group app-keys" aria-label="App keys">
+        <button class="ghost disclose" aria-expanded={showAppKeys} onclick={() => (showAppKeys = !showAppKeys)} title="Key bindings that work on every screen">
+          <span class="caret" aria-hidden="true">{showAppKeys ? '▾' : '▸'}</span> App keys
+          <span class="count">{(editor.doc.keys ?? []).length}</span>
+        </button>
+        {#if showAppKeys}
+          <Bindings {editor} scope="app" />
         {/if}
       </section>
       <section class="group keys">
@@ -418,14 +459,78 @@
     padding: 10px 14px 0;
   }
 
-  code {
-    font-family: var(--mono);
-    font-size: 10.5px;
-    color: var(--text-dim);
-  }
 
   .keys {
     border-bottom: 0;
+  }
+
+  .focus-order {
+    list-style: none;
+    margin: 0 0 6px;
+    padding: 0;
+    display: grid;
+    gap: 2px;
+  }
+
+  .focus-order li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+  }
+
+  .focus-order li.hidden .flabel {
+    color: var(--text-faint);
+  }
+
+  .focus-order .in {
+    color: var(--text-faint);
+    font-size: 11px;
+  }
+
+  .app-keys {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  .disclose {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    margin-left: -6px;
+    font-size: 11.5px;
+    color: var(--text-dim);
+  }
+
+  .disclose .caret {
+    width: 10px;
+    color: var(--text-faint);
+  }
+
+  .disclose .count {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--text-faint);
+  }
+
+  .focus-order .n {
+    width: 16px;
+    color: var(--text-faint);
+    font-size: 10.5px;
+  }
+
+  .focus-order .flabel {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .focus-order .ghost {
+    padding: 0 5px;
+    color: var(--text-faint);
   }
 
   .help {

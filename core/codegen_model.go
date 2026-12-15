@@ -1,0 +1,1194 @@
+package core
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/adzpm/easel/core/doc"
+)
+
+// This file writes the models: the screen models, the models of stateful
+// components, the key maps and the app in main.go. Their behaviour mirrors
+// the runtime in state.go.
+
+// modelInfo names the members of a generated model type: a screen model or
+// the model of a component that holds widgets.
+type modelInfo struct {
+	typ, ctor string
+	comp      bool // a component's model: the root's view method is View
+	members   map[string]bool
+	field     map[*doc.Node]string // widgets and stateful instances
+	helper    map[*doc.Node]string // view methods of containers
+	sizer     map[*doc.Node]string // sizing methods of containers
+	content   map[*doc.Node]string // content methods of container widgets
+	shown     map[*doc.Node]string // container widget -> field with the design content it shows
+	laidWidth map[*doc.Node]string // container widget -> field with the width it was laid out at
+	nodes     []*doc.Node          // the fields, in document order
+	inits     []string             // the commands Init returns
+	updates   []*doc.Node          // the fields that take messages other than keys
+	show      map[*doc.Node]string // overlay root -> the field that shows it
+}
+
+// screenMembers and compMembers are the methods and fixed fields of the
+// models, which the names made from blocks must not take.
+var (
+	screenMembers = []string{"width", "height", "focus", "Init", "Update", "View", "keyPress", "updateFocused", "updateAll",
+		"setFocus", "focusNext", "focusPrev", "takesKey", "onScreen", "resize"}
+	compMembers = []string{"Init", "Update", "View", "Resize"}
+)
+
+// prepareModel names the members of a model before its code is written.
+func (e *Emitter) prepareModel(mi *modelInfo, fixed []string, handlers []*doc.Binding, handlerName map[*doc.Binding]string, roots ...*doc.Node) {
+	mi.members = map[string]bool{}
+	for _, m := range fixed {
+		mi.members[m] = true
+	}
+	mi.field = map[*doc.Node]string{}
+	mi.helper = map[*doc.Node]string{}
+	mi.sizer = map[*doc.Node]string{}
+	mi.content = map[*doc.Node]string{}
+	mi.shown = map[*doc.Node]string{}
+	mi.laidWidth = map[*doc.Node]string{}
+	mi.show = map[*doc.Node]string{}
+	for _, b := range handlers {
+		handlerName[b] = unique(localName(lowerCamel(b.Name, "key"), "key"), mi.members)
+	}
+	for i, r := range roots {
+		doc.Walk(r, func(n *doc.Node) bool {
+			if n.Kind == "instance" {
+				return false
+			}
+			k := e.gen.reg.Kind(n.Kind)
+			root := mi.comp && i == 0 && n == r
+			switch {
+			case k.Layout != nil:
+				mi.content[n] = unique(e.ident(n)+"Content", mi.members)
+			case k.Container && !root:
+				mi.helper[n] = unique(e.ident(n)+"View", mi.members)
+				if e.gen.a.sizes(n) {
+					mi.sizer[n] = unique(e.ident(n)+"Size", mi.members)
+				}
+			}
+			return true
+		})
+	}
+	for _, n := range e.gen.a.widgetNodes(roots...) {
+		mi.field[n] = uniqueField(e.fieldIdent(n), mi.members)
+		mi.nodes = append(mi.nodes, n)
+	}
+	for _, n := range mi.nodes {
+		if n.Kind != "instance" && e.gen.reg.Kind(n.Kind).Layout != nil {
+			mi.shown[n] = uniqueField(mi.field[n]+"Shown", mi.members)
+			mi.laidWidth[n] = uniqueField(mi.field[n]+"Width", mi.members)
+		}
+	}
+}
+
+// contentFields declares the fields that follow the design content of the
+// container widgets of a model.
+func (e *Emitter) contentFields(b *strings.Builder, mi *modelInfo) {
+	for _, n := range mi.nodes {
+		shown := mi.shown[n]
+		if shown == "" {
+			continue
+		}
+		f := mi.field[n]
+		fmt.Fprintf(b, "\n\t// %[1]s is the content of %[2]s as designed, laid out at %[3]s\n\t// cells (-1: not yet). While %[2]s still shows it, a change of width\n\t// lays it out again; once your code calls m.%[2]s.SetContent, the\n\t// %[4]s keeps your content.\n\t%[1]s string\n\t%[3]s int\n",
+			shown, f, mi.laidWidth[n], strings.ToLower(e.gen.reg.Kind(n.Kind).Label))
+	}
+}
+
+// uniqueField numbers a field name until no member of the model has it.
+func uniqueField(name string, members map[string]bool) string {
+	n := name
+	for i := 2; members[n]; i++ {
+		n = name + strconv.Itoa(i)
+	}
+	members[n] = true
+	return n
+}
+
+// setupFields works out the commands Init returns and the fields Update
+// passes messages to, and writes the constructor's statements.
+func (e *Emitter) setupFields(mi *modelInfo) []string {
+	var lines []string
+	seen := map[string]bool{}
+	addInit := func(cmd string) {
+		if cmd != "" && !seen[cmd] {
+			seen[cmd] = true
+			mi.inits = append(mi.inits, cmd)
+		}
+	}
+	for _, n := range mi.nodes {
+		f := mi.field[n]
+		if n.Kind == "instance" {
+			cm := e.gen.compModel[instanceRef(n)]
+			lines = append(lines, "m."+f+" = "+cm.ctor+"()")
+			if len(cm.inits) > 0 {
+				addInit("m." + f + ".Init()")
+			}
+			if len(cm.updates) > 0 {
+				mi.updates = append(mi.updates, n)
+			}
+			continue
+		}
+		k := e.gen.reg.Kind(n.Kind)
+		p := props{node: n, kind: k}
+		addInit(fill(k.Widget.impl.initCmd(p), "m."+f, ""))
+		if k.Widget.impl.updates() {
+			mi.updates = append(mi.updates, n)
+		}
+		ops := k.Widget.impl.setup(p)
+		content := ""
+		if k.Layout != nil {
+			// Laid out at the first sizing.
+			content = "m." + mi.laidWidth[n] + " = -1"
+		}
+		if len(ops) == 1 {
+			lines = append(lines, "m."+f+" = "+ops[0])
+			if content != "" {
+				lines = append(lines, content)
+			}
+			continue
+		}
+		// A widget with settings gets a constructor of its own.
+		word := e.kindWord(n)
+		name := "new" + upperCamel(e.base) + upperCamel(f)
+		if !strings.HasSuffix(strings.ToLower(f), strings.ToLower(word)) {
+			name += upperCamel(word)
+		}
+		fn := e.gen.globalName(name)
+		var body []string
+		body = append(body, "t := "+ops[0])
+		for _, o := range ops[1:] {
+			body = append(body, fill(o, "t", ""))
+		}
+		body = append(body, "return t")
+		comment := fmt.Sprintf("// %s returns the %s %s as designed.", fn, strings.ToLower(k.Label), e.nameOf(n))
+		e.funcs = append(e.funcs, ordered{e.key(n, 2), comment + "\nfunc " + fn + "() " + k.Widget.Type + " {\n\t" + strings.Join(body, "\n\t") + "\n}"})
+		lines = append(lines, "m."+f+" = "+fn+"()")
+		if content != "" {
+			lines = append(lines, content)
+		}
+	}
+	return lines
+}
+
+// nameOf quotes a node's name for comments, or says which it is.
+func (e *Emitter) nameOf(n *doc.Node) string {
+	if n.Name != "" {
+		return strconv.Quote(n.Name)
+	}
+	if e.currentComp != "" {
+		return "of the component " + strconv.Quote(e.gen.doc.Component(e.currentComp).Name)
+	}
+	return "of the screen"
+}
+
+// initFunc writes Init, or "" when the model has nothing to start.
+func initFunc(mi *modelInfo, what string) string {
+	switch len(mi.inits) {
+	case 0:
+		return ""
+	case 1:
+		return fmt.Sprintf("// Init starts what %s needs: spinner ticks, cursor blinks.\nfunc (m %s) Init() tea.Cmd {\n\treturn %s\n}\n", what, mi.typ, mi.inits[0])
+	}
+	return fmt.Sprintf("// Init starts what %s needs: spinner ticks, cursor blinks.\nfunc (m %s) Init() tea.Cmd {\n\treturn tea.Batch(%s)\n}\n", what, mi.typ, strings.Join(mi.inits, ", "))
+}
+
+// afterUpdate returns the statements that follow an Update of a widget,
+// whose Go expression is expr (none for an instance of a component).
+func (e *Emitter) afterUpdate(n *doc.Node, expr string) []string {
+	if n.Kind == "instance" {
+		return nil
+	}
+	k := e.gen.reg.Kind(n.Kind)
+	var out []string
+	for _, st := range k.Widget.impl.afterUpdate(props{node: n, kind: k}) {
+		out = append(out, fill(st, expr, ""))
+	}
+	return out
+}
+
+// updateAllBody writes the statements that pass msg to every field that
+// takes messages other than keys, ending with the return.
+func (e *Emitter) updateAllBody(mi *modelInfo) string {
+	if len(mi.updates) == 1 {
+		n := mi.updates[0]
+		f := mi.field[n]
+		lines := append([]string{"var cmd tea.Cmd", fmt.Sprintf("m.%[1]s, cmd = m.%[1]s.Update(msg)", f)}, e.afterUpdate(n, "m."+f)...)
+		return strings.Join(append(lines, "return m, cmd"), "\n\t")
+	}
+	lines := []string{fmt.Sprintf("cmds := make([]tea.Cmd, %d)", len(mi.updates))}
+	for i, n := range mi.updates {
+		lines = append(lines, fmt.Sprintf("m.%[1]s, cmds[%[2]d] = m.%[1]s.Update(msg)", mi.field[n], i))
+		lines = append(lines, e.afterUpdate(n, "m."+mi.field[n])...)
+	}
+	lines = append(lines, "return m, tea.Batch(cmds...)")
+	return strings.Join(lines, "\n\t")
+}
+
+// component writes a user component: a function when it holds no widgets,
+// a model type otherwise.
+func (e *Emitter) component(c *doc.Component) {
+	e.currentComp = c.ID
+	mi := e.gen.compModel[c.ID]
+	w, h := nodeSizes(e.gen.reg, e.gen.doc, c.Root)
+	aw, ah := "", ""
+	var params []string
+	if w.Mode == Fill {
+		aw = "width"
+		params = append(params, "width")
+	}
+	if h.Mode == Fill {
+		ah = "height"
+		params = append(params, "height")
+	}
+	k := e.gen.reg.Kind(c.Root.Kind)
+	if mi == nil {
+		e.model = nil
+		e.resetScope(e.gen.compBase[c.ID], "", c.Root)
+		e.keys = "appKeys"
+		if k.Container {
+			e.node(c.Root, aw, ah, inherit{}, true)
+			return
+		}
+		expr := e.node(c.Root, aw, ah, inherit{}, true)
+		fn := e.gen.compFunc[c.ID]
+		comment := fmt.Sprintf("// %s renders the component %q.", fn, c.Name)
+		e.funcs = append(e.funcs, ordered{e.key(c.Root, 0), comment + "\n" + e.funcHeader(fn, params) + " {\n\treturn " + expr + "\n}"})
+		return
+	}
+
+	mi.comp = true
+	e.resetScope(e.gen.compBase[c.ID], "m "+mi.typ, c.Root)
+	e.model = mi
+	e.keys = "appKeys"
+	e.prepareModel(mi, compMembers, nil, nil, c.Root)
+	ctor := e.setupFields(mi)
+
+	var view, resize string
+	if k.Container && k.Widget == nil {
+		e.node(c.Root, aw, ah, inherit{}, true)
+	} else {
+		var sizes []string
+		stmts, expr := e.capture(func() string {
+			saved := e.sizes
+			e.sizes = nil
+			defer func() { sizes, e.sizes = e.sizes, saved }()
+			return e.node(c.Root, aw, ah, inherit{}, true)
+		})
+		in := ""
+		if len(params) > 0 {
+			in = " in the given " + strings.Join(params, " and ")
+		}
+		view = fmt.Sprintf("// View renders the component %q%s.\n", c.Name, in) + e.funcHeader("View", params) + " {\n\t" + strings.Join(append(stmts, "return "+expr), "\n\t") + "\n}"
+		if len(sizes) > 0 {
+			resize = fmt.Sprintf("// Resize gives the widgets of the component %q their size%s.\n", c.Name, in) + e.sizeHeader("Resize", params) + " {\n\t" + strings.Join(sizes, "\n\t") + "\n}"
+		}
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "// %s is the component %q. Each copy of it on a screen is a field of that\n// screen's model, with widgets of its own.\ntype %s struct {\n", mi.typ, c.Name, mi.typ)
+	for _, n := range mi.nodes {
+		fmt.Fprintf(&b, "\t%s %s\n", mi.field[n], e.fieldType(n))
+	}
+	e.contentFields(&b, mi)
+	b.WriteString("}\n\n")
+	fmt.Fprintf(&b, "// %s returns the component as designed.\nfunc %s() %s {\n\tvar m %s\n\t%s\n\treturn m\n}\n\n", mi.ctor, mi.ctor, mi.typ, mi.typ, strings.Join(ctor, "\n\t"))
+	if f := initFunc(mi, "the component"); f != "" {
+		b.WriteString(f + "\n")
+	}
+	if len(mi.updates) > 0 {
+		fmt.Fprintf(&b, "// Update passes a message to the component's widgets: each one keeps only\n// the messages meant for it. Keys reach the widget that has the keyboard\n// from the screen, which holds the focus.\nfunc (m %s) Update(msg tea.Msg) (%s, tea.Cmd) {\n\t%s\n}\n\n", mi.typ, mi.typ, e.updateAllBody(mi))
+	}
+	if view != "" {
+		b.WriteString(view + "\n\n")
+	}
+	if resize != "" {
+		b.WriteString(resize + "\n")
+	}
+	e.funcs = append(e.funcs, ordered{e.key(c.Root, -1), strings.TrimRight(b.String(), "\n")})
+}
+
+// fieldType is the Go type of a model field.
+func (e *Emitter) fieldType(n *doc.Node) string {
+	if n.Kind == "instance" {
+		return e.gen.compModel[instanceRef(n)].typ
+	}
+	return e.gen.reg.Kind(n.Kind).Widget.Type
+}
+
+// keyMap is a generated key map type and its variable.
+type keyMap struct {
+	typ, name string
+	field     map[*doc.Binding]string
+	bindings  []*doc.Binding
+	help      bool // it implements help.KeyMap
+}
+
+// keyMaps holds the app's key map and the screens'.
+type keyMaps struct {
+	app    *keyMap
+	screen map[string]*keyMap // screen ID -> its key map, if it has bindings
+}
+
+// keyMaps names the key maps. Every key map is a struct type with a
+// key.Binding field per binding and a package variable that holds the
+// bindings: appKeys for the app-wide ones, <screen>Keys for each screen's.
+func (g *generator) keyMaps(screens []screenBase) *keyMaps {
+	km := &keyMaps{screen: map[string]*keyMap{}}
+	newMap := func(typ, name string, bs []*doc.Binding) *keyMap {
+		m := &keyMap{typ: typ, name: name, field: map[*doc.Binding]string{}, bindings: bs}
+		used := map[string]bool{"ShortHelp": true, "FullHelp": true}
+		for _, b := range bs {
+			m.field[b] = unique(upperCamel(lowerCamel(b.Name, "key")), used)
+		}
+		return m
+	}
+	helpIn := func(roots ...*doc.Node) bool {
+		found := false
+		for _, r := range roots {
+			doc.Walk(r, func(n *doc.Node) bool {
+				found = found || n.Kind == "help"
+				return n.Kind != "instance"
+			})
+		}
+		return found
+	}
+	appHelp := false
+	for _, c := range g.doc.Components {
+		appHelp = appHelp || helpIn(c.Root)
+	}
+	for _, s := range screens {
+		sc := g.doc.Screen(s.info.ID)
+		roots := append([]*doc.Node{sc.Root}, sc.Overlays...)
+		if len(sc.Keys) > 0 {
+			m := newMap(g.globalName(s.base+"KeyMap"), g.globalName(s.base+"Keys"), sc.Keys)
+			m.help = helpIn(roots...)
+			km.screen[sc.ID] = m
+		} else if helpIn(roots...) {
+			appHelp = true
+		}
+	}
+	if len(g.doc.Keys) > 0 || appHelp {
+		km.app = newMap("appKeyMap", "appKeys", g.doc.Keys)
+		km.app.help = appHelp
+	}
+	return km
+}
+
+// bindingCode is the key.Binding of a binding.
+func bindingCode(b *doc.Binding) string {
+	keys := make([]string, len(b.Keys))
+	for i, k := range b.Keys {
+		keys[i] = strconv.Quote(k)
+	}
+	code := "key.NewBinding(key.WithKeys(" + strings.Join(keys, ", ") + ")"
+	if b.Help != "" {
+		code += ", key.WithHelp(" + keys[0] + ", " + strconv.Quote(b.Help) + ")"
+	}
+	return code + ")"
+}
+
+// decl writes the key map type, its help methods and its variable.
+func (m *keyMap) decl(what string, app *keyMap) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "// %s holds the key bindings %s.\ntype %s struct {\n", m.typ, what, m.typ)
+	for _, k := range m.bindings {
+		fmt.Fprintf(&b, "\t%s key.Binding\n", m.field[k])
+	}
+	b.WriteString("}\n\n")
+	if m.help {
+		var items []string
+		for _, k := range m.bindings {
+			if k.Help != "" {
+				items = append(items, "k."+m.field[k])
+			}
+		}
+		also := ""
+		if app != nil && app != m {
+			also = ", then the app's"
+			for _, k := range app.bindings {
+				if k.Help != "" {
+					items = append(items, app.name+"."+app.field[k])
+				}
+			}
+		}
+		ret := "nil"
+		if len(items) > 0 {
+			ret = "[]key.Binding{" + strings.Join(items, ", ") + "}"
+		}
+		fmt.Fprintf(&b, "// ShortHelp lists the bindings the help shows: these%s.\nfunc (k %s) ShortHelp() []key.Binding {\n\treturn %s\n}\n\n", also, m.typ, ret)
+		fmt.Fprintf(&b, "// FullHelp lists the same bindings in one column.\nfunc (k %s) FullHelp() [][]key.Binding {\n\treturn [][]key.Binding{k.ShortHelp()}\n}\n\n", m.typ)
+	}
+	fmt.Fprintf(&b, "// %s are the key bindings %s.\nvar %s = %s{", m.name, what, m.name, m.typ)
+	if len(m.bindings) > 0 {
+		b.WriteString("\n")
+		for _, k := range m.bindings {
+			fmt.Fprintf(&b, "\t%s: %s,\n", m.field[k], bindingCode(k))
+		}
+	}
+	b.WriteString("}\n")
+	return b.String()
+}
+
+// screenGen is what main.go needs to know of a generated screen.
+type screenGen struct {
+	base   string
+	s      *doc.Screen
+	info   ExportScreen
+	model  *modelInfo
+	body   string
+	field  string // its field in the app
+	init   bool
+	takes  bool // it has takesKey: a widget takes the keyboard
+	focus  bool // it has focusNext and focusPrev
+	keys   bool // keys reach it: it has bindings or widgets that take the keyboard
+	sized  bool // it has resize
+	ctrlC  bool // one of its bindings uses ctrl+c
+	stopsN int
+}
+
+// keyHelper returns the name of the function that lists the keys a kind of
+// widget keeps while it has the keyboard; main.go declares it.
+func (g *generator) keyHelper(k *Kind) string {
+	if name, ok := g.keyHelpers[k.Name]; ok {
+		return name
+	}
+	name := g.globalName(lowerCamel(k.Name, "widget") + "Keys")
+	g.keyHelpers[k.Name] = name
+	g.keyKinds = append(g.keyKinds, k)
+	return name
+}
+
+// handlerComment explains a handler method: the place for the developer's
+// own code, and what it can do from there.
+func handlerComment(fn string, b *doc.Binding, where string, can []string) string {
+	c := fmt.Sprintf("// %s runs when the key binding %q (%s) is pressed %s.\n// It does nothing yet: this is the place for your code.", fn, b.Name, strings.Join(b.Keys, ", "), where)
+	for _, line := range can {
+		c += "\n// " + line
+	}
+	return c
+}
+
+// screen writes a screen's model and returns it for main.go.
+func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens []screenBase) *screenGen {
+	roots := append([]*doc.Node{s.Root}, s.Overlays...)
+	mi := &modelInfo{typ: info.Type, ctor: info.New}
+	t := info.Type
+	e.resetScope(e.base, "m "+t, roots...)
+	e.model = mi
+	e.currentComp = ""
+	sg := &screenGen{base: e.base, s: s, info: info, model: mi, sized: e.gen.a.screenSized(s), ctrlC: bindsKey(s.Keys, quitKey)}
+
+	keys := km.screen[s.ID]
+	e.keys = "appKeys"
+	if keys != nil {
+		e.keys = keys.name
+	}
+	var handlers []*doc.Binding
+	for _, b := range s.Keys {
+		if b.Action == doc.ActionNone {
+			handlers = append(handlers, b)
+		}
+	}
+	handlerName := map[*doc.Binding]string{}
+	e.prepareModel(mi, screenMembers, handlers, handlerName, roots...)
+	toggled := e.gen.a.toggledOverlays(s)
+	toggle := map[*doc.Node]string{}
+	stops := e.gen.a.focusOrder(s)
+	for _, o := range s.Overlays {
+		if toggled[o.ID] {
+			mi.show[o] = unique("show"+upperCamel(e.ident(o)), mi.members)
+		}
+	}
+	// Overlays a binding toggles and that hold widgets taking the keyboard
+	// get a method that moves the keyboard with them.
+	stopsIn := map[*doc.Node][]int{}
+	for i, st := range stops {
+		if st.overlay != nil && mi.show[st.overlay] != "" {
+			stopsIn[st.overlay] = append(stopsIn[st.overlay], i)
+		}
+	}
+	ret := map[*doc.Node]string{}
+	for _, o := range s.Overlays {
+		if len(stopsIn[o]) > 0 {
+			toggle[o] = unique("toggle"+upperCamel(e.ident(o)), mi.members)
+			ret[o] = uniqueField(e.ident(o)+"Return", mi.members)
+		}
+	}
+	ctor := e.setupFields(mi)
+	stopExpr := func(st focusStop) string {
+		path := "m"
+		model := mi
+		for _, in := range st.insts {
+			path += "." + model.field[in]
+			model = e.gen.compModel[instanceRef(in)]
+		}
+		return path + "." + model.field[st.node]
+	}
+	e.recordWidgets(s, mi)
+
+	// The view, and the sizes of the root and of the overlays.
+	var lines, resize []string
+	node := func(n *doc.Node, root bool) ([]string, []string, string) {
+		var sizes []string
+		stmts, expr := e.capture(func() string {
+			saved := e.sizes
+			e.sizes = nil
+			defer func() { sizes, e.sizes = e.sizes, saved }()
+			return e.node(n, "m.width", "m.height", inherit{}, root)
+		})
+		return stmts, sizes, expr
+	}
+	stmts, rsizes, rootExpr := node(s.Root, true)
+	resize = append(resize, rsizes...)
+	lines = append(lines, stmts...)
+	if len(s.Overlays) == 0 {
+		lines = append(lines, "return "+rootExpr)
+	} else {
+		lines = append(lines, "base := "+rootExpr)
+		dynamic := len(mi.show) > 0
+		if dynamic {
+			lines = append(lines, "layers := []*lipgloss.Layer{lipgloss.NewLayer(base)}")
+		}
+		layers := []string{"lipgloss.NewLayer(base)"}
+		for i, o := range s.Overlays {
+			name := e.varName(o)
+			ostmts, osizes, oexpr := node(o, false)
+			if f := mi.show[o]; f != "" && len(osizes) > 0 {
+				resize = append(resize, "if m."+f+" {\n"+strings.Join(osizes, "\n")+"\n}")
+			} else {
+				resize = append(resize, osizes...)
+			}
+			k := e.gen.reg.Kind(o.Kind)
+			p := props{node: o, kind: k}
+			x, y := overlayCode(p.String("anchor"), name, p.Int("offsetX"), p.Int("offsetY"))
+			layer := fmt.Sprintf("lipgloss.NewLayer(%s).\n\t\t\tX(%s).\n\t\t\tY(%s).\n\t\t\tZ(%d)", name, x, y, i+1)
+			if !dynamic {
+				lines = append(lines, ostmts...)
+				lines = append(lines, name+" := "+oexpr)
+				layers = append(layers, layer)
+				continue
+			}
+			block := append(append([]string(nil), ostmts...), name+" := "+oexpr, "layers = append(layers, "+layer+")")
+			if f := mi.show[o]; f != "" {
+				lines = append(lines, "if m."+f+" {\n"+strings.Join(block, "\n")+"\n}")
+			} else {
+				lines = append(lines, block...)
+			}
+		}
+		if dynamic {
+			lines = append(lines, "return lipgloss.NewCompositor(layers...).Render()")
+		} else {
+			lines = append(lines, "return lipgloss.NewCompositor(\n\t\t"+strings.Join(layers, ",\n\t\t")+",\n\t).Render()")
+		}
+	}
+
+	var b strings.Builder
+	if keys != nil {
+		b.WriteString(keys.decl("of the screen "+strconv.Quote(s.Name), km.app) + "\n")
+	}
+
+	// The type.
+	fmt.Fprintf(&b, "// %s is the screen %q.", t, s.Name)
+	if len(mi.nodes) > 0 {
+		b.WriteString(" Its widgets are fields: read and set them\n// from your own code.")
+	}
+	fmt.Fprintf(&b, "\ntype %s struct {\n\twidth  int\n\theight int\n", t)
+	if len(stops) > 0 {
+		var names []string
+		for i, st := range stops {
+			names = append(names, fmt.Sprintf("%d %s", i, strings.TrimPrefix(stopExpr(st), "m.")))
+		}
+		fmt.Fprintf(&b, "\t// focus is the place in the focus order of the widget that has the\n\t// keyboard (-1: none): %s.\n\tfocus int\n", strings.Join(names, ", "))
+	}
+	for _, o := range s.Overlays {
+		if f := mi.show[o]; f != "" {
+			fmt.Fprintf(&b, "\t// %s tells whether the overlay %s is shown.\n\t%s bool\n", f, e.overlayName(o), f)
+		}
+		if f := ret[o]; f != "" {
+			fmt.Fprintf(&b, "\t// %s is the place in the focus order the keyboard goes back to when\n\t// the overlay %s hides (-1: the next widget on screen).\n\t%s int\n", f, e.overlayName(o), f)
+		}
+	}
+	if len(mi.nodes) > 0 {
+		b.WriteString("\n")
+		for _, n := range mi.nodes {
+			fmt.Fprintf(&b, "\t%s %s\n", mi.field[n], e.fieldType(n))
+		}
+		e.contentFields(&b, mi)
+	}
+	b.WriteString("}\n\n")
+
+	// Focus: the widgets in overlays that can be hidden take the keyboard
+	// only while shown.
+	conditional := false
+	for _, st := range stops {
+		conditional = conditional || (st.overlay != nil && mi.show[st.overlay] != "")
+	}
+	setFocus := func(i, step string) string {
+		if conditional {
+			return "m.setFocus(" + i + ", " + step + ")"
+		}
+		return "m.setFocus(" + i + ")"
+	}
+
+	// The constructor.
+	init := []string{"width: 80", "height: 24"}
+	for _, o := range s.Overlays {
+		if f := mi.show[o]; f != "" && !(props{node: o, kind: e.gen.reg.Kind(o.Kind)}).Bool("hidden") {
+			init = append(init, f+": true")
+		}
+	}
+	lit := t + "{" + strings.Join(init, ", ") + "}"
+	fmt.Fprintf(&b, "// %s returns the screen at 80x24 until the terminal reports its size.\nfunc %s() %s {\n", info.New, info.New, t)
+	if len(ctor) == 0 && len(stops) == 0 {
+		fmt.Fprintf(&b, "\treturn %s\n}\n\n", lit)
+	} else {
+		fmt.Fprintf(&b, "\tm := %s\n", lit)
+		for _, l := range ctor {
+			b.WriteString("\t" + l + "\n")
+		}
+		for _, o := range s.Overlays {
+			if f := ret[o]; f != "" {
+				b.WriteString("\tm." + f + " = -1\n")
+			}
+		}
+		if len(stops) > 0 {
+			b.WriteString("\t" + setFocus("0", "1") + "\n")
+		}
+		b.WriteString("\treturn m\n}\n\n")
+	}
+	if f := initFunc(mi, "the screen"); f != "" {
+		b.WriteString(f + "\n")
+		sg.init = true
+	}
+
+	// Update.
+	sg.keys = len(s.Keys) > 0 || len(stops) > 0
+	sg.takes = len(stops) > 0
+	sg.focus = len(stops) > 0
+	sg.stopsN = len(stops)
+	var cases []string
+	cases = append(cases, "case tea.WindowSizeMsg:\n\t\tm.width, m.height = msg.Width, msg.Height")
+	if sg.keys {
+		cases = append(cases, "case tea.KeyPressMsg:\n\t\tm, cmd = m.keyPress(msg)")
+	}
+	if len(stops) > 0 {
+		cases = append(cases, "case tea.PasteMsg:\n\t\tm, cmd = m.updateFocused(msg)")
+	}
+	if len(mi.updates) > 0 {
+		cases = append(cases, "default:\n\t\tm, cmd = m.updateAll(msg)")
+	}
+	if len(cases) == 1 {
+		fmt.Fprintf(&b, "// Update keeps the terminal size: the layout follows it.\nfunc (m %[1]s) Update(msg tea.Msg) (%[1]s, tea.Cmd) {\n\tif size, ok := msg.(tea.WindowSizeMsg); ok {\n\t\tm.width, m.height = size.Width, size.Height\n\t}\n\treturn m, nil\n}\n\n", t)
+	} else {
+		fmt.Fprintf(&b, "// Update handles a message for the screen. Key presses come from the app\n// while the screen is shown, after the app-wide bindings; every other\n// message reaches every screen.\nfunc (m %[1]s) Update(msg tea.Msg) (%[1]s, tea.Cmd) {\n\tvar cmd tea.Cmd\n\tswitch msg := msg.(type) {\n\t%[2]s\n\t}\n\treturn m, cmd\n}\n\n", t, strings.Join(cases, "\n\t"))
+	}
+
+	// What a handler can do from here.
+	var can []string
+	if len(screens) > 1 {
+		other := screens[0].info.Const
+		for _, sc := range screens {
+			if sc.info.ID != s.ID {
+				other = sc.info.Const
+				break
+			}
+		}
+		can = append(can, "Return showScreen("+other+"), goBack or tea.Quit as the command to move on.")
+	} else {
+		can = append(can, "Return goBack or tea.Quit as the command to move on.")
+	}
+	for _, o := range s.Overlays {
+		if f := toggle[o]; f != "" {
+			can = append(can, "m."+f+"() shows or hides the overlay "+e.overlayName(o)+".")
+		} else if f := mi.show[o]; f != "" {
+			can = append(can, "Set m."+f+" to show or hide the overlay "+e.overlayName(o)+".")
+		}
+	}
+	if len(stops) > 0 {
+		can = append(can, "m.focusNext(), m.focusPrev() and "+setFocus("i", "1")+" move the keyboard.")
+	}
+
+	if sg.keys {
+		var body []string
+		var bcases []string
+		for _, k := range s.Keys {
+			c := "case key.Matches(msg, " + keys.name + "." + keys.field[k] + "):\n\t\t\t"
+			switch k.Action {
+			case doc.ActionFocusNext, doc.ActionFocusPrev:
+				switch {
+				case len(stops) == 0:
+					c += "// No widget on this screen takes the keyboard.\n\t\t\treturn m, nil"
+				case k.Action == doc.ActionFocusNext:
+					c += "cmd := m.focusNext()\n\t\t\treturn m, cmd"
+				default:
+					c += "cmd := m.focusPrev()\n\t\t\treturn m, cmd"
+				}
+			case doc.ActionOverlay:
+				for _, o := range s.Overlays {
+					if o.ID != k.Target {
+						continue
+					}
+					if f := toggle[o]; f != "" {
+						c += "cmd := m." + f + "()\n\t\t\treturn m, cmd"
+					} else {
+						c += "m." + mi.show[o] + " = !m." + mi.show[o] + "\n\t\t\treturn m, nil"
+					}
+				}
+			case doc.ActionScreen:
+				c += "return m, showScreen(" + screenConst(screens, k.Target) + ")"
+			case doc.ActionBack:
+				c += "return m, goBack"
+			case doc.ActionQuit:
+				c += "return m, tea.Quit"
+			case doc.ActionNone:
+				c += "return m." + handlerName[k] + "()"
+			}
+			bcases = append(bcases, c)
+		}
+		// The key that toggles the overlay holding the keyboard closes it,
+		// whatever the focused widget does with that key.
+		for _, k := range s.Keys {
+			if k.Action != doc.ActionOverlay {
+				continue
+			}
+			for _, o := range s.Overlays {
+				if o.ID != k.Target || toggle[o] == "" {
+					continue
+				}
+				var holds []string
+				for _, i := range stopsIn[o] {
+					holds = append(holds, "m.focus == "+strconv.Itoa(i))
+				}
+				cond := strings.Join(holds, " || ")
+				if len(holds) > 1 {
+					cond = "(" + cond + ")"
+				}
+				body = append(body, fmt.Sprintf("// %s closes the overlay %s even while one of its widgets has the keyboard.\n\tif %s && key.Matches(msg, %s.%s) {\n\t\tcmd := m.%s()\n\t\treturn m, cmd\n\t}",
+					strings.Join(k.Keys, ", "), e.overlayName(o), cond, keys.name, keys.field[k], toggle[o]))
+			}
+		}
+		if len(bcases) > 0 {
+			sw := "switch {\n\t\t" + strings.Join(bcases, "\n\t\t") + "\n\t\t}"
+			if len(stops) > 0 {
+				body = append(body, "if !m.takesKey(msg) {\n\t\t"+sw+"\n\t}")
+			} else {
+				body = append(body, sw)
+			}
+		}
+		if len(stops) > 0 {
+			body = append(body, "return m.updateFocused(msg)")
+		} else {
+			body = append(body, "return m, nil")
+		}
+		what := "the screen's bindings, then the widget\n// that has the keyboard. The widget keeps the keys it handles itself (see\n// takesKey)."
+		if len(stops) == 0 {
+			what = "the screen's bindings."
+		}
+		fmt.Fprintf(&b, "// keyPress handles a key press: %s\nfunc (m %[2]s) keyPress(msg tea.KeyPressMsg) (%[2]s, tea.Cmd) {\n\t%s\n}\n\n", what, t, strings.Join(body, "\n\t"))
+	}
+	if len(stops) > 0 {
+		var cs []string
+		for i, st := range stops {
+			c := fmt.Sprintf("case %d:\n\t\t%[2]s, cmd = %[2]s.Update(msg)", i, stopExpr(st))
+			for _, a := range e.afterUpdate(st.node, stopExpr(st)) {
+				c += "\n\t\t" + a
+			}
+			cs = append(cs, c)
+		}
+		fmt.Fprintf(&b, "// updateFocused passes a message to the widget that has the keyboard.\nfunc (m %[1]s) updateFocused(msg tea.Msg) (%[1]s, tea.Cmd) {\n\tvar cmd tea.Cmd\n\tswitch m.focus {\n\t%s\n\t}\n\treturn m, cmd\n}\n\n", t, strings.Join(cs, "\n\t"))
+
+		// takesKey
+		var tc []string
+		for i, st := range stops {
+			var conds []string
+			if st.kind.Widget.Text {
+				conds = append(conds, "msg.Text != \"\"")
+			}
+			if c := st.kind.Widget.impl.ownKeys(); c != nil {
+				conds = append(conds, "key.Matches(msg, "+e.gen.keyHelper(st.kind)+"("+fill(c.code, stopExpr(st), "")+")...)")
+			}
+			if len(conds) == 0 {
+				conds = []string{"false"}
+			}
+			tc = append(tc, fmt.Sprintf("case %d:\n\t\treturn %s", i, strings.Join(conds, " || ")))
+		}
+		fmt.Fprintf(&b, "// takesKey reports whether the widget that has the keyboard keeps a key\n// itself: typed text in an input, or a key of its own key map (a new line\n// in a text area, a scroll in a viewport). The key bindings get the rest.\nfunc (m %s) takesKey(msg tea.KeyPressMsg) bool {\n\tswitch m.focus {\n\t%s\n\t}\n\treturn false\n}\n\n", t, strings.Join(tc, "\n\t"))
+	}
+	if len(mi.updates) > 0 {
+		fmt.Fprintf(&b, "// updateAll passes a message to every widget: each one keeps only the\n// messages meant for it, such as its spinner ticks and cursor blinks.\nfunc (m %[1]s) updateAll(msg tea.Msg) (%[1]s, tea.Cmd) {\n\t%s\n}\n\n", t, e.updateAllBody(mi))
+	}
+	if len(stops) > 0 {
+		var blur, cs []string
+		for i, st := range stops {
+			focus, bl, _ := st.kind.Widget.impl.focusCode()
+			if bl != "" {
+				blur = append(blur, fill(bl, stopExpr(st), ""))
+			}
+			if focus != "" {
+				cs = append(cs, fmt.Sprintf("case %d:\n\t\treturn %s", i, fill(focus, stopExpr(st), "")))
+			}
+		}
+		n := len(stops)
+		sw := ""
+		if len(cs) > 0 {
+			sw = "\n\tswitch m.focus {\n\t" + strings.Join(cs, "\n\t") + "\n\t}"
+		}
+		if conditional {
+			fmt.Fprintf(&b, "// setFocus gives the keyboard to the widget at place i of the focus order,\n// or to the next one on screen in the direction of step (counting round),\n// and takes it from the others. Widgets in hidden overlays are skipped.\nfunc (m *%s) setFocus(i, step int) tea.Cmd {\n\t%s\n\tm.focus = -1\n\tfor range %d {\n\t\ti = (i%%%d + %d) %% %d\n\t\tif m.onScreen(i) {\n\t\t\tm.focus = i\n\t\t\tbreak\n\t\t}\n\t\ti += step\n\t}%s\n\treturn nil\n}\n\n",
+				t, strings.Join(blur, "\n\t"), n, n, n, n, sw)
+			var oc []string
+			for i, st := range stops {
+				if st.overlay != nil && mi.show[st.overlay] != "" {
+					oc = append(oc, fmt.Sprintf("case %d:\n\t\treturn m.%s", i, mi.show[st.overlay]))
+				}
+			}
+			fmt.Fprintf(&b, "// onScreen reports whether the widget at place i of the focus order is on\n// screen: widgets in hidden overlays do not take the keyboard.\nfunc (m %s) onScreen(i int) bool {\n\tswitch i {\n\t%s\n\t}\n\treturn true\n}\n\n", t, strings.Join(oc, "\n\t"))
+		} else {
+			fmt.Fprintf(&b, "// setFocus gives the keyboard to the widget at place i of the focus order\n// (counting round) and takes it from the others.\nfunc (m *%s) setFocus(i int) tea.Cmd {\n\tm.focus = (i%%%d + %d) %% %d\n\t%s%s\n\treturn nil\n}\n\n",
+				t, n, n, n, strings.Join(blur, "\n\t"), sw)
+		}
+		fmt.Fprintf(&b, "// focusNext gives the keyboard to the next widget of the focus order.\nfunc (m *%s) focusNext() tea.Cmd {\n\treturn %s\n}\n\n", t, setFocus("m.focus+1", "1"))
+		fmt.Fprintf(&b, "// focusPrev gives the keyboard to the previous widget of the focus order.\nfunc (m *%s) focusPrev() tea.Cmd {\n\treturn %s\n}\n\n", t, setFocus("m.focus-1", "-1"))
+	}
+	for _, o := range s.Overlays {
+		f := toggle[o]
+		if f == "" {
+			continue
+		}
+		idx := stopsIn[o]
+		var cases []string
+		for _, i := range idx {
+			cases = append(cases, strconv.Itoa(i))
+		}
+		fmt.Fprintf(&b, "// %s shows or hides the overlay %s. Shown, it takes the keyboard;\n// hidden, it gives the keyboard back to the widget that had it before, or\n// to the next one on screen.\nfunc (m *%s) %s() tea.Cmd {\n\tm.%[5]s = !m.%[5]s\n\tif m.%[5]s {\n\t\tm.%[8]s = m.focus\n\t\treturn m.setFocus(%[6]d, 1)\n\t}\n\tswitch m.focus {\n\tcase %[7]s:\n\t\tif m.%[8]s < 0 {\n\t\t\treturn m.setFocus(m.focus+1, 1)\n\t\t}\n\t\treturn m.setFocus(m.%[8]s, 1)\n\t}\n\treturn nil\n}\n\n",
+			f, e.overlayName(o), t, f, mi.show[o], idx[0], strings.Join(cases, ", "), ret[o])
+	}
+	for _, k := range handlers {
+		fn := handlerName[k]
+		fmt.Fprintf(&b, "%s\nfunc (m %[2]s) %[3]s() (%[2]s, tea.Cmd) {\n\treturn m, nil\n}\n\n", handlerComment(fn, k, "on this screen", can), t, fn)
+	}
+	if sg.sized {
+		fmt.Fprintf(&b, "// resize gives the widgets that fill space their size at the terminal\n// size. The app calls it while the screen is shown, after each message.\nfunc (m *%s) resize() {\n\t%s\n}\n\n", t, strings.Join(resize, "\n\t"))
+	}
+	fmt.Fprintf(&b, "// View draws the screen at the current terminal size.\nfunc (m %s) View() string {\n\t%s\n}\n", t, strings.Join(lines, "\n\t"))
+	sg.body = b.String()
+	return sg
+}
+
+func screenConst(screens []screenBase, id string) string {
+	for _, s := range screens {
+		if s.info.ID == id {
+			return s.info.Const
+		}
+	}
+	return ""
+}
+
+// overlayName names an overlay for comments.
+func (e *Emitter) overlayName(o *doc.Node) string {
+	if o.Name != "" {
+		return strconv.Quote(o.Name)
+	}
+	return e.ident(o)
+}
+
+// recordWidgets records the Go expression of every widget of a screen from
+// the app value a, for the tests.
+func (e *Emitter) recordWidgets(s *doc.Screen, mi *modelInfo) {
+	var walk func(model *modelInfo, expr string, insts []string)
+	walk = func(model *modelInfo, expr string, insts []string) {
+		for _, n := range model.nodes {
+			f := expr + "." + model.field[n]
+			if n.Kind == "instance" {
+				walk(e.gen.compModel[instanceRef(n)], f, append(append([]string(nil), insts...), n.ID))
+				continue
+			}
+			e.gen.widgets[s.ID+" "+doc.FocusPath(insts, n.ID)] = widgetRef{kind: n.Kind, expr: f}
+		}
+	}
+	walk(mi, "\x00", nil)
+}
+
+// mainFile writes main.go: the app model, which shows one screen at a time
+// and moves between them, the messages that move between screens, and main.
+func (g *generator) mainFile(design string, screens []*screenGen, km *keyMaps) (string, error) {
+	members := map[string]bool{}
+	for _, m := range []string{"current", "history", "Init", "Update", "View", "keyPress", "updateScreen", "takesKey", "resize", "show", "back"} {
+		members[m] = true
+	}
+	var handlers []*doc.Binding
+	handlerName := map[*doc.Binding]string{}
+	for _, b := range g.doc.Keys {
+		if b.Action == doc.ActionNone {
+			handlers = append(handlers, b)
+			handlerName[b] = unique(localName(lowerCamel(b.Name, "key"), "key"), members)
+		}
+	}
+	for _, s := range screens {
+		s.field = unique(localName(s.base, "screen"), members)
+	}
+	for k, v := range g.widgets {
+		v.expr = strings.Replace(v.expr, "\x00", "a."+screenFieldOf(screens, strings.SplitN(k, " ", 2)[0]), 1)
+		g.widgets[k] = v
+	}
+	anyTakes, anySized := false, false
+	for _, s := range screens {
+		anyTakes = anyTakes || s.takes
+		anySized = anySized || s.sized
+	}
+
+	var b strings.Builder
+	if km.app != nil {
+		b.WriteString(km.app.decl("that work on every screen", nil) + "\n")
+	}
+
+	b.WriteString("// screenID names a screen of the app.\ntype screenID int\n\n// The screens of the app.\nconst (\n")
+	for i, s := range screens {
+		if i == 0 {
+			fmt.Fprintf(&b, "\t%s screenID = iota\n", s.info.Const)
+		} else {
+			fmt.Fprintf(&b, "\t%s\n", s.info.Const)
+		}
+	}
+	b.WriteString(")\n\n")
+	b.WriteString(`// showScreenMsg asks the app to show a screen: send it with showScreen.
+type showScreenMsg struct{ screen screenID }
+
+// backMsg asks the app to show the screen shown before: send it with goBack.
+type backMsg struct{}
+
+// showScreen returns the command that shows a screen. Return it from your
+// code, as in "return m, showScreen(` + screens[len(screens)-1].info.Const + `)".
+func showScreen(s screenID) tea.Cmd {
+	return func() tea.Msg { return showScreenMsg{screen: s} }
+}
+
+// goBack is the command that shows the screen shown before. Return it from
+// your code, as in "return m, goBack".
+func goBack() tea.Msg {
+	return backMsg{}
+}
+
+`)
+
+	b.WriteString("// app shows one screen at a time. Key presses and pastes go to the screen\n// shown, after the key bindings; every other message goes to every screen,\n// so that each keeps the terminal size and its spinners keep turning.\ntype app struct {\n\tcurrent screenID   // the screen shown\n\thistory []screenID // the screens goBack returns to\n\n")
+	for _, s := range screens {
+		fmt.Fprintf(&b, "\t%s %s\n", s.field, s.info.Type)
+	}
+	b.WriteString("}\n\n")
+	var inits []string
+	fields := []string{"current: start"}
+	for _, s := range screens {
+		fields = append(fields, s.field+": "+s.info.New+"()")
+		if s.init {
+			inits = append(inits, "a."+s.field+".Init()")
+		}
+	}
+	fmt.Fprintf(&b, "// newApp returns the app on its start screen.\nfunc newApp(start screenID) app {\n\treturn app{\n\t\t%s,\n\t}\n}\n\n", strings.Join(fields, ",\n\t\t"))
+	switch len(inits) {
+	case 0:
+		b.WriteString("// Init starts nothing: no screen has a spinner or a blinking cursor.\nfunc (a app) Init() tea.Cmd {\n\treturn nil\n}\n\n")
+	case 1:
+		fmt.Fprintf(&b, "// Init starts what the screens need.\nfunc (a app) Init() tea.Cmd {\n\treturn %s\n}\n\n", inits[0])
+	default:
+		fmt.Fprintf(&b, "// Init starts what the screens need.\nfunc (a app) Init() tea.Cmd {\n\treturn tea.Batch(%s)\n}\n\n", strings.Join(inits, ", "))
+	}
+
+	// Update.
+	var all string
+	if len(screens) == 1 {
+		all = fmt.Sprintf("a.%[1]s, cmd = a.%[1]s.Update(msg)", screens[0].field)
+	} else {
+		lines := []string{fmt.Sprintf("cmds := make([]tea.Cmd, %d)", len(screens))}
+		for i, s := range screens {
+			lines = append(lines, fmt.Sprintf("a.%[1]s, cmds[%[2]d] = a.%[1]s.Update(msg)", s.field, i))
+		}
+		lines = append(lines, "cmd = tea.Batch(cmds...)")
+		all = strings.Join(lines, "\n\t\t")
+	}
+	resizeCall := ""
+	if anySized {
+		resizeCall = "\ta.resize()\n"
+	}
+	fmt.Fprintf(&b, `// Update passes key presses and pastes to the screen shown, after the key
+// bindings, moves between screens, and passes every other message to every
+// screen.
+func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		a, cmd = a.keyPress(msg)
+	case tea.PasteMsg:
+		a, cmd = a.updateScreen(msg)
+	case showScreenMsg:
+		a = a.show(msg.screen)
+	case backMsg:
+		a = a.back()
+	default:
+		%s
+	}
+%s	return a, cmd
+}
+
+`, all, resizeCall)
+
+	// keyPress
+	var body []string
+	if !bindsKey(g.doc.Keys, quitKey) {
+		cond := "k.String() == " + strconv.Quote(quitKey)
+		for _, s := range screens {
+			if s.ctrlC {
+				cond += " && a.current != " + s.info.Const
+			}
+		}
+		body = append(body, "// "+quitKey+" quits when no key binding takes it, so that the program\n\t// can always be left.\n\tif "+cond+" {\n\t\treturn a, tea.Quit\n\t}")
+	}
+	var appCases []string
+	if km.app != nil {
+		for _, k := range g.doc.Keys {
+			c := "case key.Matches(k, appKeys." + km.app.field[k] + "):\n\t\t\t"
+			switch k.Action {
+			case doc.ActionQuit:
+				c += "return a, tea.Quit"
+			case doc.ActionBack:
+				c += "return a, goBack"
+			case doc.ActionScreen:
+				c += "return a, showScreen(" + screenConstOf(screens, k.Target) + ")"
+			case doc.ActionFocusNext, doc.ActionFocusPrev:
+				fn := "focusNext"
+				if k.Action == doc.ActionFocusPrev {
+					fn = "focusPrev"
+				}
+				var cs []string
+				for _, s := range screens {
+					if s.focus {
+						cs = append(cs, fmt.Sprintf("case %s:\n\t\t\t\tcmd = a.%s.%s()", s.info.Const, s.field, fn))
+					}
+				}
+				if len(cs) == 0 {
+					c += "return a, nil"
+				} else {
+					c += "var cmd tea.Cmd\n\t\t\tswitch a.current {\n\t\t\t" + strings.Join(cs, "\n\t\t\t") + "\n\t\t\t}\n\t\t\treturn a, cmd"
+				}
+			case doc.ActionNone:
+				c += "return a." + handlerName[k] + "()"
+			}
+			appCases = append(appCases, c)
+		}
+	}
+	if len(appCases) > 0 {
+		sw := "switch {\n\t\t" + strings.Join(appCases, "\n\t\t") + "\n\t\t}"
+		if anyTakes {
+			body = append(body, "if !a.takesKey(k) {\n\t\t"+sw+"\n\t}")
+		} else {
+			body = append(body, sw)
+		}
+	}
+	body = append(body, "return a.updateScreen(k)")
+	fmt.Fprintf(&b, "// keyPress handles a key press: the app-wide bindings, unless the widget\n// that has the keyboard keeps the key, then the screen shown.\nfunc (a app) keyPress(k tea.KeyPressMsg) (app, tea.Cmd) {\n\t%s\n}\n\n", strings.Join(body, "\n\t"))
+
+	var pass []string
+	for _, s := range screens {
+		if s.keys {
+			pass = append(pass, fmt.Sprintf("case %s:\n\t\ta.%[2]s, cmd = a.%[2]s.Update(msg)", s.info.Const, s.field))
+		}
+	}
+	if len(pass) > 0 {
+		fmt.Fprintf(&b, "// updateScreen passes a key press or a paste to the screen shown.\nfunc (a app) updateScreen(msg tea.Msg) (app, tea.Cmd) {\n\tvar cmd tea.Cmd\n\tswitch a.current {\n\t%s\n\t}\n\treturn a, cmd\n}\n\n", strings.Join(pass, "\n\t"))
+	} else {
+		b.WriteString("// updateScreen passes a key press or a paste to the screen shown: no\n// screen takes them yet.\nfunc (a app) updateScreen(tea.Msg) (app, tea.Cmd) {\n\treturn a, nil\n}\n\n")
+	}
+	if anyTakes {
+		var cs []string
+		for _, s := range screens {
+			if s.takes {
+				cs = append(cs, fmt.Sprintf("case %s:\n\t\treturn a.%s.takesKey(k)", s.info.Const, s.field))
+			}
+		}
+		fmt.Fprintf(&b, "// takesKey reports whether the widget that has the keyboard on the screen\n// shown keeps a key itself (typed text, or a key of its own key map).\nfunc (a app) takesKey(k tea.KeyPressMsg) bool {\n\tswitch a.current {\n\t%s\n\t}\n\treturn false\n}\n\n", strings.Join(cs, "\n\t"))
+	}
+	if anySized {
+		var cs []string
+		for _, s := range screens {
+			if s.sized {
+				cs = append(cs, fmt.Sprintf("case %s:\n\t\ta.%s.resize()", s.info.Const, s.field))
+			}
+		}
+		fmt.Fprintf(&b, "// resize gives the widgets of the screen shown their size: a screen is\n// laid out while it is shown.\nfunc (a *app) resize() {\n\tswitch a.current {\n\t%s\n\t}\n}\n\n", strings.Join(cs, "\n\t"))
+	}
+	can := []string{"Return showScreen(" + screens[0].info.Const + "), goBack or tea.Quit as the command to move on."}
+	for _, k := range handlers {
+		fn := handlerName[k]
+		fmt.Fprintf(&b, "%s\nfunc (a app) %s() (app, tea.Cmd) {\n\treturn a, nil\n}\n\n", handlerComment(fn, k, "on any screen", can), fn)
+	}
+
+	// View
+	if len(screens) == 1 {
+		fmt.Fprintf(&b, "func (a app) View() tea.View {\n\tv := tea.NewView(a.%s.View())\n\tv.AltScreen = true\n\treturn v\n}\n\n", screens[0].field)
+	} else {
+		var cs []string
+		for _, s := range screens {
+			cs = append(cs, fmt.Sprintf("case %s:\n\t\tcontent = a.%s.View()", s.info.Const, s.field))
+		}
+		fmt.Fprintf(&b, "func (a app) View() tea.View {\n\tvar content string\n\tswitch a.current {\n\t%s\n\t}\n\tv := tea.NewView(content)\n\tv.AltScreen = true\n\treturn v\n}\n\n", strings.Join(cs, "\n\t"))
+	}
+	b.WriteString("// show shows a screen; goBack returns to the one shown before.\nfunc (a app) show(s screenID) app {\n\tif s != a.current {\n\t\ta.history = append(a.history, a.current)\n\t\ta.current = s\n\t}\n\treturn a\n}\n\n")
+	b.WriteString("// back shows the screen shown before the current one, if any.\nfunc (a app) back() app {\n\tif n := len(a.history); n > 0 {\n\t\ta.current, a.history = a.history[n-1], a.history[:n-1]\n\t}\n\treturn a\n}\n\n")
+
+	// The key lists of the widgets that keep keys.
+	for _, k := range g.keyKinds {
+		c := k.Widget.impl.ownKeys()
+		var items []string
+		for _, f := range c.fields {
+			items = append(items, "k."+f)
+		}
+		name := g.keyHelpers[k.Name]
+		fmt.Fprintf(&b, "// %s lists the keys a %s handles itself: while it has the keyboard,\n// they go to it before the key bindings.\nfunc %s(k %s) []key.Binding {\n\treturn []key.Binding{\n\t\t%s,\n\t}\n}\n\n",
+			name, strings.ToLower(k.Label), name, c.typ, strings.Join(items, ",\n\t\t"))
+	}
+
+	var flags, names []string
+	for _, s := range screens {
+		flags = append(flags, fmt.Sprintf("%q: %s,", s.info.Flag, s.info.Const))
+		names = append(names, s.info.Flag)
+	}
+	fmt.Fprintf(&b, "// screenFlags are the names -screen takes.\nvar screenFlags = map[string]screenID{\n\t%s\n}\n\n", strings.Join(flags, "\n\t"))
+	fmt.Fprintf(&b, `func main() {
+	name := flag.String("screen", %q, "screen to start on: %s")
+	flag.Parse()
+	start, ok := screenFlags[*name]
+	if !ok {
+		fmt.Fprintf(os.Stderr, "unknown screen %%q (have: %s)\n", *name)
+		os.Exit(2)
+	}
+	if _, err := tea.NewProgram(newApp(start)).Run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+`, screens[0].info.Flag, strings.Join(names, ", "), strings.Join(names, ", "))
+	return goFile(design, b.String())
+}
+
+func screenConstOf(screens []*screenGen, id string) string {
+	for _, s := range screens {
+		if s.s.ID == id {
+			return s.info.Const
+		}
+	}
+	return ""
+}
+
+func screenFieldOf(screens []*screenGen, id string) string {
+	for _, s := range screens {
+		if s.s.ID == id {
+			return s.field
+		}
+	}
+	return ""
+}

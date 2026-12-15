@@ -7,7 +7,17 @@
 
   let { editor }: { editor: Editor } = $props();
 
-  const palette = $derived(editor.core.kinds.filter((k) => k.palette));
+  // The palette, by category: Lip Gloss blocks, then the Bubbles widgets.
+  const groups = $derived.by(() => {
+    const out: { name: string; kinds: typeof editor.core.kinds }[] = [];
+    for (const k of editor.core.kinds.filter((x) => x.palette)) {
+      const name = k.category === 'Bubbles' ? 'Bubbles' : 'Blocks';
+      let g = out.find((x) => x.name === name);
+      if (!g) out.push((g = { name, kinds: [] }));
+      g.kinds.push(k);
+    }
+    return out;
+  });
   const components = $derived(editor.doc.components ?? []);
 
   async function open() {
@@ -39,8 +49,10 @@
 
   <section class="insert" aria-label="Insert">
     <h2 class="section-title">Insert</h2>
+    {#each groups as g, gi (g.name)}
+    {#if gi > 0}<h3 class="sub">{g.name}</h3>{/if}
     <div class="tiles">
-      {#each palette as k (k.name)}
+      {#each g.kinds as k (k.name)}
         <button
           class="tile"
           data-kind={k.name}
@@ -52,6 +64,7 @@
         </button>
       {/each}
     </div>
+    {/each}
   </section>
 
   <section class="components" aria-label="Components">
@@ -139,6 +152,13 @@
 
   h2 {
     margin: 0 0 8px;
+  }
+
+  .sub {
+    margin: 10px 0 6px;
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--text-faint);
   }
 
   .tiles {

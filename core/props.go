@@ -24,6 +24,7 @@ const (
 	TypeEdges     PropType = "edges"     // [top, right, bottom, left] on/off
 	TypeSize      PropType = "size"      // {"mode": "hug"|"fixed"|"fill", "value": cells}
 	TypeComponent PropType = "component" // ID of a user component
+	TypeList      PropType = "list"      // ordered items, each an object of Fields
 )
 
 // Option is one choice of an enum property.
@@ -45,6 +46,11 @@ type PropSpec struct {
 	Help    string   `json:"help,omitempty"`
 	// Scope "overlay" marks props that only apply to the root of an overlay.
 	Scope string `json:"scope,omitempty"`
+	// Fields describe the items of a list prop: each item is an object with
+	// one value per field (string, text, int, bool, enum or color).
+	Fields []PropSpec `json:"fields,omitempty"`
+	// MaxItems caps the items of a list prop.
+	MaxItems int `json:"maxItems,omitempty"`
 }
 
 // Size modes.
@@ -291,6 +297,39 @@ func sizeOf(v any) (Size, bool) {
 	return Size{}, false
 }
 
+// List returns the items of a list prop. Items or fields that are not
+// valid fall back to the field defaults, like every other prop.
+func (p props) List(name string) []map[string]any {
+	v, spec := p.raw(name)
+	items, ok := v.([]any)
+	if !ok || validateProp(spec, v) != nil {
+		items, _ = spec.Default.([]any)
+	}
+	out := make([]map[string]any, 0, len(items))
+	for _, it := range items {
+		obj, _ := it.(map[string]any)
+		item := map[string]any{}
+		for i := range spec.Fields {
+			f := &spec.Fields[i]
+			item[f.Name] = f.Default
+			if fv, ok := obj[f.Name]; ok && validateProp(f, fv) == nil {
+				item[f.Name] = fv
+			}
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// Fraction returns an int prop as a fraction of its maximum (a percentage).
+func (p props) Fraction(name string) float64 {
+	_, spec := p.raw(name)
+	if spec.Max == nil || *spec.Max == 0 {
+		return 0
+	}
+	return float64(p.Int(name)) / float64(*spec.Max)
+}
+
 // validateProp checks one raw prop value against its spec.
 func validateProp(spec *PropSpec, v any) error {
 	bad := func() error { return fmt.Errorf("%s: %v is not a valid %s", spec.Name, v, spec.Type) }
@@ -346,6 +385,34 @@ func validateProp(spec *PropSpec, v any) error {
 		}
 		if s.Mode == Fixed {
 			return inRange(s.Value)
+		}
+	case TypeList:
+		items, ok := v.([]any)
+		if !ok {
+			return bad()
+		}
+		if spec.MaxItems > 0 && len(items) > spec.MaxItems {
+			return fmt.Errorf("%s: more than %d items", spec.Name, spec.MaxItems)
+		}
+		for i, it := range items {
+			obj, ok := it.(map[string]any)
+			if !ok {
+				return fmt.Errorf("%s: item %d is not an object", spec.Name, i+1)
+			}
+			for k, fv := range obj {
+				var f *PropSpec
+				for j := range spec.Fields {
+					if spec.Fields[j].Name == k {
+						f = &spec.Fields[j]
+					}
+				}
+				if f == nil {
+					return fmt.Errorf("%s: item %d has an unknown field %q", spec.Name, i+1, k)
+				}
+				if err := validateProp(f, fv); err != nil {
+					return fmt.Errorf("%s: item %d: %w", spec.Name, i+1, err)
+				}
+			}
 		}
 	}
 	return nil

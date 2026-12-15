@@ -1,0 +1,63 @@
+{
+  "format": "easel",
+  "version": 2,
+  "name": "Members",
+  "keys": [
+    {"id": "k1", "name": "Update", "keys": ["ctrl+u"], "help": "update", "action": "none"},
+    {"id": "k2", "name": "keyPress", "keys": ["ctrl+k"], "action": "none"},
+    {"id": "k3", "name": "Short help", "keys": ["ctrl+h"], "help": "%s %d \" ` */ \\", "action": "focusNext"},
+    {"id": "k4", "name": "Full Help", "keys": ["f2"], "action": "focusPrev"},
+    {"id": "k5", "name": "current", "keys": ["f3"], "action": "back"},
+    {"id": "k6", "name": "screen Flags", "keys": ["f4"], "action": "screen", "target": "s_app"}
+  ],
+  "screens": [
+    {
+      "id": "s_view",
+      "name": "View",
+      "keys": [
+        {"id": "k7", "name": "layout", "keys": ["l"], "action": "none"},
+        {"id": "k8", "name": "body View", "keys": ["b"], "action": "none"},
+        {"id": "k9", "name": "show Terms", "keys": ["t"], "action": "overlay", "target": "n_terms"},
+        {"id": "k10", "name": "typing", "keys": ["y"], "action": "none"},
+        {"id": "k11", "name": "func", "keys": ["F"], "action": "none"},
+        {"id": "k12", "name": "", "keys": ["G"], "action": "none"},
+        {"id": "k13", "name": "日本", "keys": ["日"], "help": "日本", "action": "quit"}
+      ],
+      "root": {"id": "n_body", "kind": "container", "name": "Body", "props": {"width": {"mode": "fill"}},
+        "children": [
+          {"id": "n_w1", "kind": "textinput", "name": "body View", "props": {"width": {"mode": "fill"}, "placeholder": "%v\\n\"`"}},
+          {"id": "n_w2", "kind": "textinput", "name": "layout"},
+          {"id": "n_w3", "kind": "spinner", "name": "focus"},
+          {"id": "n_w4", "kind": "textarea", "name": "set Focus", "props": {"value": "a\nb\\n\"c\""}},
+          {"id": "n_w5", "kind": "help", "name": "show terms"},
+          {"id": "n_w6", "kind": "viewport", "name": "width", "props": {"height": {"mode": "fixed", "value": 2}},
+            "children": [{"id": "n_w6t", "kind": "text", "name": "height", "props": {"text": "m"}}]},
+          {"id": "n_w7", "kind": "instance", "name": "update All", "props": {"component": "c_view"}},
+          {"id": "n_w8", "kind": "instance", "name": "update All", "props": {"component": "c_view"}},
+          {"id": "n_w9", "kind": "progress", "name": "Init"}
+        ]},
+      "overlays": [
+        {"id": "n_terms", "kind": "container", "name": "Terms", "props": {"hidden": true},
+         "children": [{"id": "n_tt", "kind": "textinput", "name": "t"}]}
+      ]
+    },
+    {
+      "id": "s_app",
+      "name": "App",
+      "keys": [{"id": "k14", "name": "View", "keys": ["v"], "action": "screen", "target": "s_view"}],
+      "root": {"id": "n_aroot", "kind": "spinner", "name": "app"}
+    },
+    {
+      "id": "s_keys",
+      "name": "app Keys",
+      "root": {"id": "n_kroot", "kind": "help"}
+    }
+  ],
+  "components": [
+    {"id": "c_view", "name": "View", "root": {"id": "n_croot", "kind": "container", "children": [
+      {"id": "n_c1", "kind": "textinput", "name": "View", "props": {"width": {"mode": "fill"}}},
+      {"id": "n_c2", "kind": "spinner", "name": "Update"},
+      {"id": "n_c3", "kind": "help", "name": "Init"}
+    ]}}
+  ]
+}

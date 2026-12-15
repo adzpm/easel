@@ -1,6 +1,7 @@
 <script lang="ts">
-  import type { PropSpec, PropValue, Size, SizeMode } from '../lib/types';
+  import type { ListItem, PropSpec, PropValue, Size, SizeMode } from '../lib/types';
   import { docColor, PALETTE, validColor } from '../lib/colors';
+  import ListField from './ListField.svelte';
 
   let {
     spec,
@@ -47,7 +48,9 @@
   let colorDraft = $derived(color);
 </script>
 
-{#if spec.type === 'string'}
+{#if spec.type === 'list'}
+  <ListField {spec} value={value as ListItem[]} onchange={(v) => onchange(v)} />
+{:else if spec.type === 'string'}
   <input {id} type="text" value={value as string} spellcheck="false" use:focus oninput={(e) => onchange(e.currentTarget.value)} />
 {:else if spec.type === 'text'}
   <textarea
@@ -111,7 +114,7 @@
       type="text"
       class="mono"
       class:invalid={!validColor(colorDraft)}
-      placeholder={spec.help?.startsWith('Empty inherits') ? 'inherit' : 'none'}
+      placeholder={spec.help?.startsWith('Empty inherits') ? 'inherit' : spec.help?.startsWith('Empty keeps') ? 'default' : 'none'}
       value={colorDraft}
       spellcheck="false"
       oninput={(e) => {
