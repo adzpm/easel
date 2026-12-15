@@ -472,6 +472,8 @@ func (g *randomDoc) events(d *doc.Document, s *doc.Screen, n int) []Event {
 			if r.IntN(2) == 0 {
 				out = append(out, Event{Type: "key", Key: "tab"})
 			}
+		case x < 16 && r.IntN(2) == 0:
+			out = append(out, Event{Type: "wheel", Dir: []string{"up", "down"}[r.IntN(2)]})
 		case x < 17:
 			size := sizes[r.IntN(len(sizes))]
 			out = append(out, Event{Type: "resize", Width: size[0], Height: size[1]})

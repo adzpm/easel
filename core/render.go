@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -165,11 +166,18 @@ const MaxTerminal = 1000
 
 // Render lays out and renders one screen or component.
 func Render(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResult, error) {
-	if req.Width < 1 || req.Height < 1 || req.Width > MaxTerminal || req.Height > MaxTerminal {
-		return nil, fmt.Errorf("terminal size %dx%d is out of range", req.Width, req.Height)
-	}
 	if err := reg.Validate(d); err != nil {
 		return nil, err
+	}
+	return RenderValid(reg, d, req)
+}
+
+// RenderValid is Render for a document Validate accepted: the editor
+// validates a document once when it loads it into the core, then renders
+// it at will.
+func RenderValid(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResult, error) {
+	if req.Width < 1 || req.Height < 1 || req.Width > MaxTerminal || req.Height > MaxTerminal {
+		return nil, fmt.Errorf("terminal size %dx%d is out of range", req.Width, req.Height)
 	}
 	a := analyze(reg, d)
 	c := a.context(req.External)
@@ -378,6 +386,42 @@ type rendered struct {
 	s     string
 	w, h  int
 	boxes []Box // relative to the top-left corner of s
+}
+
+// MarshalJSON writes a box as an array, which a canvas of thousands of
+// blocks decodes much faster than objects: [id, parent, kind, depth,
+// x, y, w, h, outer x, y, w, h, inner x, y, w, h, dir, flags], with flags
+// 1 for an overlay's root and 2 for the widget that has the keyboard.
+func (b Box) MarshalJSON() ([]byte, error) {
+	flags := 0
+	if b.Overlay {
+		flags |= 1
+	}
+	if b.Focus {
+		flags |= 2
+	}
+	return json.Marshal([]any{b.ID, b.Parent, b.Kind, b.Depth,
+		b.X, b.Y, b.W, b.H, b.Outer.X, b.Outer.Y, b.Outer.W, b.Outer.H, b.Inner.X, b.Inner.Y, b.Inner.W, b.Inner.H, b.Dir, flags})
+}
+
+// UnmarshalJSON reads what MarshalJSON writes.
+func (b *Box) UnmarshalJSON(data []byte) error {
+	var v [18]json.RawMessage
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	ptrs := []any{&b.ID, &b.Parent, &b.Kind, &b.Depth, &b.X, &b.Y, &b.W, &b.H, &b.Outer.X, &b.Outer.Y, &b.Outer.W, &b.Outer.H, &b.Inner.X, &b.Inner.Y, &b.Inner.W, &b.Inner.H, &b.Dir}
+	for i, p := range ptrs {
+		if err := json.Unmarshal(v[i], p); err != nil {
+			return err
+		}
+	}
+	var flags int
+	if err := json.Unmarshal(v[17], &flags); err != nil {
+		return err
+	}
+	b.Overlay, b.Focus = flags&1 != 0, flags&2 != 0
+	return nil
 }
 
 func (b Box) shift(dx, dy int) Box {

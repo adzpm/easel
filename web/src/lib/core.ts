@@ -1,12 +1,14 @@
 // Loads the Go core (WebAssembly) and wraps its JSON API.
 
-import type { EaselDocument, Export, Frame, Kind, PlayEvent, RenderResult } from './types';
+import type { Box, EaselDocument, Export, Frame, Kind, PlayEvent, RenderResult } from './types';
 
 interface CoreAPI {
   version: string;
   registry(): string;
   validate(doc: string): string;
   render(req: string): string;
+  load(doc: string): string;
+  renderLoaded(req: string): string;
   generate(doc: string): string;
   checkModule(path: string): string;
   migrate(doc: string): string;
@@ -24,6 +26,32 @@ declare global {
     easelCoreReady?: () => void;
     Go?: new () => { importObject: WebAssembly.Imports; run(instance: WebAssembly.Instance): Promise<void> };
   }
+}
+
+/** A box as the core writes it: an array (see core.Box.MarshalJSON). */
+type BoxTuple = [string, string, string, number, number, number, number, number, number, number, number, number, number, number, number, number, string, number];
+
+/** Reads the boxes of a render result the core wrote as arrays. */
+function readBoxes(r: RenderResult): RenderResult {
+  r.boxes = (r.boxes as unknown as BoxTuple[]).map((t) => {
+    const b: Box = {
+      id: t[0],
+      kind: t[2],
+      depth: t[3],
+      x: t[4],
+      y: t[5],
+      w: t[6],
+      h: t[7],
+      outer: { x: t[8], y: t[9], w: t[10], h: t[11] },
+      inner: { x: t[12], y: t[13], w: t[14], h: t[15] },
+    };
+    if (t[1]) b.parent = t[1];
+    if (t[16]) b.dir = t[16] as 'row' | 'column';
+    if (t[17] & 1) b.overlay = true;
+    if (t[17] & 2) b.focus = true;
+    return b;
+  });
+  return r;
 }
 
 export class CoreError extends Error {
@@ -89,7 +117,22 @@ export class Core {
   }
 
   render(doc: EaselDocument, target: { screen?: string; component?: string }, width: number, height: number, show?: string[]): RenderResult {
-    return this.call<RenderResult>((s) => this.api.render(s), { doc, ...target, width, height, show });
+    return readBoxes(this.call<RenderResult>((s) => this.api.render(s), { doc, ...target, width, height, show }));
+  }
+
+  /**
+   * Validates a document (its JSON) and keeps it for renderLoaded. Throws
+   * when the core rejects it: the editor loads every edit before it keeps
+   * it.
+   */
+  load(docJSON: string): void {
+    const out = JSON.parse(this.api.load(docJSON));
+    if (out && typeof out === 'object' && 'error' in out) throw new CoreError(out.error, out.problems ?? []);
+  }
+
+  /** Renders the document load kept. */
+  renderLoaded(target: { screen?: string; component?: string }, width: number, height: number, show?: string[]): RenderResult {
+    return readBoxes(this.call<RenderResult>((s) => this.api.renderLoaded(s), { ...target, width, height, show }));
   }
 
   /** The document in the current version: earlier versions are migrated. Throws when the core rejects it. */
@@ -99,11 +142,16 @@ export class Core {
 
   /** Starts running a screen of the design (Play mode). */
   playStart(doc: EaselDocument, screen: string, width: number, height: number): Frame {
-    return this.call<Frame>((s) => this.api.playStart(s), { doc, screen, width, height });
+    const f = this.call<Frame>((s) => this.api.playStart(s), { doc, screen, width, height });
+    readBoxes(f.result);
+    return f;
   }
 
-  playSend(session: number, events: PlayEvent[]): Frame {
-    return this.call<Frame>((s) => this.api.playSend(s), { session, events });
+  /** Sends events to a running design; external is content another module rendered (see RenderResult.missing). */
+  playSend(session: number, events: PlayEvent[], external?: Record<string, string>): Frame {
+    const f = this.call<Frame>((s) => this.api.playSend(s), { session, events, external });
+    readBoxes(f.result);
+    return f;
   }
 
   playStop(session: number): void {

@@ -15,7 +15,7 @@ import (
 // send and a test can print as Go: Play mode and the behavioural invariant
 // both drive the app with events.
 type Event struct {
-	// Type is "resize", "key", "paste" or "tick".
+	// Type is "resize", "key", "paste", "tick" or "wheel".
 	Type string `json:"type"`
 	// Width and Height are the terminal size of a resize.
 	Width  int `json:"width,omitempty"`
@@ -24,6 +24,8 @@ type Event struct {
 	Key string `json:"key,omitempty"`
 	// Text is the text of a paste.
 	Text string `json:"text,omitempty"`
+	// Dir is "up" or "down" for a turn of the mouse wheel.
+	Dir string `json:"dir,omitempty"`
 	// Screen and Path name the widget a tick is for (Path as FocusPath
 	// writes it). A tick without them moves every widget that ticks (every
 	// spinner) by a frame.
@@ -48,6 +50,14 @@ func (app *App) Msgs(e Event) ([]tea.Msg, error) {
 		return []tea.Msg{k}, nil
 	case "paste":
 		return []tea.Msg{tea.PasteMsg{Content: e.Text}}, nil
+	case "wheel":
+		switch e.Dir {
+		case "up":
+			return []tea.Msg{tea.MouseWheelMsg{Button: tea.MouseWheelUp}}, nil
+		case "down":
+			return []tea.Msg{tea.MouseWheelMsg{Button: tea.MouseWheelDown}}, nil
+		}
+		return nil, fmt.Errorf("the wheel turns up or down, not %q", e.Dir)
 	case "tick":
 		if e.Screen == "" && e.Path == "" {
 			var out []tea.Msg
@@ -109,6 +119,11 @@ func eventCodes(reg *Registry, e Event, ex *Export) ([]string, error) {
 		return []string{keyCode(k)}, nil
 	case "paste":
 		return []string{"tea.PasteMsg{Content: " + strconv.Quote(e.Text) + "}"}, nil
+	case "wheel":
+		if e.Dir == "up" {
+			return []string{"tea.MouseWheelMsg{Button: tea.MouseWheelUp}"}, nil
+		}
+		return []string{"tea.MouseWheelMsg{Button: tea.MouseWheelDown}"}, nil
 	case "tick":
 		if e.Screen == "" && e.Path == "" {
 			var out []string

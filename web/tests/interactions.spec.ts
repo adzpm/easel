@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { layer, openEditor, screenText, stage } from './helpers';
+import { layer, openEditor, screenText } from './helpers';
 
 /** Adds a block of a kind to the root of the screen with a click on its tile. */
 async function addKind(page: Page, kind: string) {

@@ -4,7 +4,7 @@
 import type { Action, Binding, Component, EaselDocument, EaselNode, Kind, ListItem, PropValue, Screen, Target } from './types';
 
 export const FORMAT = 'easel';
-export const VERSION = 2;
+export const VERSION = 3;
 
 // Note: never write `(x.list ??= []).push(v)` here. On Svelte state the
 // assigned array is wrapped in a proxy and the original is not watched.

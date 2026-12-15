@@ -1,6 +1,7 @@
 // The editor state: the document, what the canvas shows, the selection, the
 // undo history and the edit actions every part of the UI calls.
 
+import { untrack } from 'svelte';
 import { Core, CoreError } from './core';
 import * as D from './doc';
 import { MOD as MOD_KEY } from './files';
@@ -40,8 +41,9 @@ export interface DropTarget {
   row?: { id: string; pos: 'before' | 'after' | 'inside'; depth: number };
 }
 
+/** A step of the undo history: the document's JSON, and what the editor showed. */
 interface Snapshot {
-  doc: EaselDocument;
+  doc: string;
   target: Target;
   selection: string | null;
 }
@@ -77,11 +79,27 @@ export function migrationNote(version: number): string {
 
 export class Editor {
   readonly core: Core;
-  doc = $state<EaselDocument>(D.starterDocument());
+  /**
+   * The document. It is a plain object, not a deep reactive one: edits
+   * change it in place, then replace it by a fresh copy (see commit), so
+   * what reads it follows every edit without tracking each of its
+   * thousands of values.
+   */
+  doc = $state.raw<EaselDocument>(D.starterDocument());
+  /** Counts the documents loaded into the core; the canvas follows it. */
+  docVersion = $state(0);
+  /** The JSON of the document the core holds. */
+  private current = '';
   target = $state<Target>({ type: 'screen', id: 's_main' });
   selection = $state<string | null>(null);
   size = $state({ w: 80, h: 24 });
-  collapsed = $state<Record<string, boolean>>({});
+  /** The containers folded in the layer tree (replaced whole by fold). */
+  collapsed = $state.raw<Record<string, boolean>>({});
+
+  /** Folds or unfolds a container in the layer tree. */
+  fold(id: string, on: boolean) {
+    this.collapsed = { ...this.collapsed, [id]: on };
+  }
   status = $state<{ text: string; tone: 'info' | 'error'; at: number } | null>(null);
   exportOpen = $state(false);
   zoom = $state(1);
@@ -94,8 +112,8 @@ export class Editor {
 
   canUndo = $state(false);
   canRedo = $state(false);
-  private past: string[] = [];
-  private future: string[] = [];
+  private past: Snapshot[] = [];
+  private future: Snapshot[] = [];
   private lastKey = '';
   private lastTime = 0;
   private clipboard: string | null = null;
@@ -122,7 +140,9 @@ export class Editor {
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
-        const s = (parsed && typeof parsed === 'object' && 'format' in parsed ? { doc: parsed } : parsed) as Partial<Snapshot> & {
+        const s = (parsed && typeof parsed === 'object' && 'format' in parsed ? { doc: parsed } : parsed) as {
+          doc?: EaselDocument;
+          target?: Target;
           size?: { w: number; h: number };
         };
         if (!s || typeof s !== 'object' || !s.doc) throw new Error('it holds no easel document');
@@ -162,6 +182,18 @@ export class Editor {
       }
     }
     if (!D.roots(this.doc, this.target).length) this.target = { type: 'screen', id: this.doc.screens[0].id };
+    this.commit();
+    this.draw();
+    // The canvas follows what it shows.
+    $effect.root(() => {
+      $effect(() => {
+        void this.docVersion;
+        void this.target;
+        void this.size;
+        void this.revealed;
+        untrack(() => this.drawSoon());
+      });
+    });
     // The original is kept: save the project in the current version.
     if (migrated) {
       this.persist();
@@ -180,7 +212,8 @@ export class Editor {
   /** Leaves the recovery screen with a new project; the backup stays. */
   recoverWithNewProject() {
     this.recovery = null;
-    D.replaceDocument(this.doc, D.starterDocument());
+    this.doc = D.starterDocument();
+    this.commit();
     this.show({ type: 'screen', id: this.doc.screens[0].id });
     this.flush();
   }
@@ -191,10 +224,11 @@ export class Editor {
     this.conflict = false;
     if (!saved) return;
     try {
-      const s = JSON.parse(saved) as Snapshot;
+      const s = JSON.parse(saved) as { doc: unknown; target: Target };
       const doc = this.core.migrate(s.doc);
       this.past.push(this.snapshot());
-      D.replaceDocument(this.doc, doc);
+      this.doc = doc;
+      this.commit();
       this.target = D.roots(this.doc, s.target).length ? s.target : { type: 'screen', id: this.doc.screens[0].id };
       this.selection = null;
       this.lastWritten = saved;
@@ -213,16 +247,40 @@ export class Editor {
 
   // ----- rendering -----
 
-  /** The design on the canvas, rendered by the core whenever the document changes. */
-  design = $derived.by((): { ok: RenderResult } | { error: string } => {
+  /**
+   * The design on the canvas. The core draws it again at the next frame
+   * after the document, the screen shown, the size or the overlay being
+   * edited changed: an edit (a key typed in a field) shows at once, and a
+   * large design's canvas follows a frame later, drawn once for all the
+   * edits of that frame.
+   */
+  design = $state.raw<{ ok: RenderResult } | { error: string }>({ error: 'Loading the design' });
+  /** Set while the canvas is behind the document: it draws at the next frame. */
+  drawPending = $state(false);
+
+  /** Draws the design now. */
+  private draw() {
     const t = this.target;
     try {
       const target = t.type === 'screen' ? { screen: t.id } : { component: t.id };
-      return { ok: this.core.render(this.doc, target, this.size.w, this.size.h, this.revealed) };
+      this.design = { ok: this.core.renderLoaded(target, this.size.w, this.size.h, this.revealed) };
     } catch (e) {
-      return { error: e instanceof CoreError ? e.message : String(e) };
+      this.design = { error: e instanceof CoreError ? e.message : String(e) };
     }
-  });
+  }
+
+  /** Draws the design once the browser has shown the edit (after the next frame). */
+  private drawSoon() {
+    if (this.drawPending) return;
+    this.drawPending = true;
+    const later = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn: () => void) => fn();
+    later(() =>
+      setTimeout(() => {
+        this.drawPending = false;
+        this.draw();
+      }, 0),
+    );
+  }
 
   /** What the canvas shows: the design, or the running one while playing. */
   result = $derived.by((): { ok: RenderResult } | { error: string } => (this.play ? { ok: this.play.frame.result } : this.design));
@@ -249,7 +307,7 @@ export class Editor {
     if (t.type !== 'screen') return this.say('Play runs a screen: open one first', 'error');
     this.stopPlay();
     try {
-      const frame = this.core.playStart($state.snapshot(this.doc) as EaselDocument, t.id, this.size.w, this.size.h);
+      const frame = this.core.playStart(this.doc, t.id, this.size.w, this.size.h);
       this.play = { session: frame.session, frame };
     } catch (e) {
       return this.say('Cannot play: ' + (e as Error).message, 'error');
@@ -306,15 +364,28 @@ export class Editor {
 
   // ----- history -----
 
-  private snapshot(): string {
-    return JSON.stringify({ doc: this.doc, target: this.target, selection: this.selection });
+  private snapshot(): Snapshot {
+    return { doc: this.current, target: this.target, selection: this.selection };
   }
 
-  private restore(json: string) {
-    const s = JSON.parse(json) as Snapshot;
-    this.doc = s.doc;
-    this.target = D.roots(s.doc, s.target).length ? s.target : { type: 'screen', id: s.doc.screens[0].id };
-    this.selection = s.selection && D.findNode(s.doc, s.selection) ? s.selection : null;
+  private restore(s: Snapshot) {
+    this.commit(s.doc);
+    this.target = D.roots(this.doc, s.target).length ? s.target : { type: 'screen', id: this.doc.screens[0].id };
+    this.selection = s.selection && D.findNode(this.doc, s.selection) ? s.selection : null;
+  }
+
+  /**
+   * Loads the document into the core (which checks it: this throws when
+   * the core rejects it) and makes everything that shows it follow. json
+   * is its JSON, when known.
+   */
+  private commit(json = JSON.stringify(this.doc)) {
+    this.core.load(json);
+    this.current = json;
+    // A new copy, every object of it new: what shows a part of the
+    // document (a binding, a component, a layer row) sees that it changed.
+    this.doc = JSON.parse(json) as EaselDocument;
+    this.docVersion++;
   }
 
   /**
@@ -332,7 +403,7 @@ export class Editor {
     // Nothing the core rejects enters the history or the browser storage:
     // a document that does not validate could not be opened again.
     try {
-      this.core.validate(this.doc);
+      this.commit();
     } catch (e) {
       this.restore(before);
       this.say(`${what} was not made: ${(e as Error).message}`, 'error');
@@ -388,7 +459,9 @@ export class Editor {
     clearTimeout(this.saveTimer);
     if (this.recovery || this.conflict) return;
     try {
-      const text = JSON.stringify({ doc: this.doc, target: this.target, size: this.size });
+      // The document's JSON is the one the core holds: it is not encoded
+      // again.
+      const text = '{"doc":' + this.current + ',"target":' + JSON.stringify(this.target) + ',"size":' + JSON.stringify(this.size) + '}';
       if (text === this.lastWritten) return;
       localStorage.setItem(STORAGE_KEY, text);
       this.lastWritten = text;
@@ -462,13 +535,13 @@ export class Editor {
         break;
       case 'in':
         if (cur.children?.length) {
-          if (this.collapsed[cur.id]) this.collapsed[cur.id] = false;
+          if (this.collapsed[cur.id]) this.fold(cur.id, false);
           else this.select(cur.children[0].id);
         }
         break;
       case 'out': {
         if (cur.children?.length && !this.collapsed[cur.id]) {
-          this.collapsed[cur.id] = true;
+          this.fold(cur.id, true);
           break;
         }
         const p = this.selected;

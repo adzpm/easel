@@ -34,7 +34,7 @@ type modelInfo struct {
 // models, which the names made from blocks must not take.
 var (
 	screenMembers = []string{"width", "height", "focus", "Init", "Update", "View", "keyPress", "updateFocused", "updateAll",
-		"setFocus", "focusNext", "focusPrev", "takesKey", "onScreen", "resize"}
+		"setFocus", "focusNext", "focusPrev", "takesKey", "onScreen", "resize", "wheel"}
 	compMembers = []string{"Init", "Update", "View", "Resize"}
 )
 
@@ -483,6 +483,8 @@ type screenGen struct {
 	// replies are the types of the messages that answer the key handling
 	// of its widgets (a list's filter matches): they go to the screen shown.
 	replies []string
+	// wheel is set when a widget of its focus order takes the mouse wheel.
+	wheel bool
 }
 
 // keyHelper returns the name of the function that lists the keys a kind of
@@ -725,6 +727,26 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		}
 		cases = append(cases, c+"\n\t\tm, cmd = m.updateFocused(msg)")
 	}
+	// The mouse wheel scrolls the widget that has the keyboard.
+	var wheelCases []string
+	for i, st := range stops {
+		wh := st.kind.Widget.impl.wheel()
+		if wh == nil {
+			continue
+		}
+		expr := stopExpr(st)
+		c := fmt.Sprintf("case %d:\n", i)
+		if wh.native {
+			c += expr + ", cmd = " + expr + ".Update(msg)"
+			for _, a := range e.afterUpdate(st.node, expr) {
+				c += "\n" + a
+			}
+		} else {
+			c += "switch msg.Button {\ncase tea.MouseWheelUp:\n" + fill(wh.up, expr, "") + "\ncase tea.MouseWheelDown:\n" + fill(wh.down, expr, "") + "\n}"
+		}
+		wheelCases = append(wheelCases, c)
+	}
+	sg.wheel = len(wheelCases) > 0
 	// The messages that fire events (a timer's timeout) run their bindings.
 	var msgTypes []string
 	byType := map[string][]eventBinding{}
@@ -950,6 +972,9 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		fmt.Fprintf(&b, "// %s shows or hides the overlay %s. Shown, it takes the keyboard;\n// hidden, it gives the keyboard back to the widget that had it before, or\n// to the next one on screen.\nfunc (m *%s) %s() tea.Cmd {\n\tm.%[5]s = !m.%[5]s\n\tif m.%[5]s {\n\t\tm.%[8]s = m.focus\n\t\treturn m.setFocus(%[6]d, 1)\n\t}\n\tswitch m.focus {\n\tcase %[7]s:\n\t\tif m.%[8]s < 0 {\n\t\t\treturn m.setFocus(m.focus+1, 1)\n\t\t}\n\t\treturn m.setFocus(m.%[8]s, 1)\n\t}\n\treturn nil\n}\n\n",
 			f, e.overlayName(o), t, f, mi.show[o], idx[0], strings.Join(cases, ", "), ret[o])
 	}
+	if sg.wheel {
+		fmt.Fprintf(&b, "// wheel scrolls the widget that has the keyboard with the mouse wheel.\nfunc (m %[1]s) wheel(msg tea.MouseWheelMsg) (%[1]s, tea.Cmd) {\n\tvar cmd tea.Cmd\n\tswitch m.focus {\n\t%s\n\t}\n\treturn m, cmd\n}\n\n", t, strings.Join(wheelCases, "\n\t"))
+	}
 	for _, k := range handlers {
 		fn := handlerName[k]
 		if ev, ok := eventOf[k]; ok {
@@ -1012,7 +1037,7 @@ func (e *Emitter) recordWidgets(s *doc.Screen, mi *modelInfo) {
 // and moves between them, the messages that move between screens, and main.
 func (g *generator) mainFile(design string, screens []*screenGen, km *keyMaps) (string, error) {
 	members := map[string]bool{}
-	for _, m := range []string{"current", "history", "Init", "Update", "View", "keyPress", "updateScreen", "takesKey", "resize", "show", "back"} {
+	for _, m := range []string{"current", "history", "Init", "Update", "View", "keyPress", "updateScreen", "takesKey", "resize", "show", "back", "wheel"} {
 		members[m] = true
 	}
 	var handlers []*doc.Binding
@@ -1030,10 +1055,11 @@ func (g *generator) mainFile(design string, screens []*screenGen, km *keyMaps) (
 		v.expr = strings.Replace(v.expr, "\x00", "a."+screenFieldOf(screens, strings.SplitN(k, " ", 2)[0]), 1)
 		g.widgets[k] = v
 	}
-	anyTakes, anySized := false, false
+	anyTakes, anySized, anyWheel := false, false, false
 	for _, s := range screens {
 		anyTakes = anyTakes || s.takes
 		anySized = anySized || s.sized
+		anyWheel = anyWheel || s.wheel
 	}
 
 	var b strings.Builder
@@ -1105,6 +1131,10 @@ func goBack() tea.Msg {
 		lines = append(lines, "cmd = tea.Batch(cmds...)")
 		all = strings.Join(lines, "\n\t\t")
 	}
+	wheelCase := ""
+	if anyWheel {
+		wheelCase = "\n\tcase tea.MouseWheelMsg:\n\t\ta, cmd = a.wheel(msg)"
+	}
 	var appReplies []string
 	seenReply := map[string]bool{}
 	for _, s := range screens {
@@ -1128,7 +1158,7 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		a, cmd = a.keyPress(msg)
 	case %s:
-		a, cmd = a.updateScreen(msg)
+		a, cmd = a.updateScreen(msg)%s
 	case showScreenMsg:
 		a = a.show(msg.screen)
 	case backMsg:
@@ -1139,7 +1169,7 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 %s	return a, cmd
 }
 
-`, strings.Join(append([]string{"tea.PasteMsg"}, appReplies...), ", "), all, resizeCall)
+`, strings.Join(append([]string{"tea.PasteMsg"}, appReplies...), ", "), wheelCase, all, resizeCall)
 
 	// keyPress
 	var body []string
@@ -1225,6 +1255,15 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		fmt.Fprintf(&b, "// resize gives the widgets of the screen shown their size: a screen is\n// laid out while it is shown.\nfunc (a *app) resize() {\n\tswitch a.current {\n\t%s\n\t}\n}\n\n", strings.Join(cs, "\n\t"))
 	}
+	if anyWheel {
+		var cs []string
+		for _, s := range screens {
+			if s.wheel {
+				cs = append(cs, fmt.Sprintf("case %s:\n\t\ta.%[2]s, cmd = a.%[2]s.wheel(msg)", s.info.Const, s.field))
+			}
+		}
+		fmt.Fprintf(&b, "// wheel passes a turn of the mouse wheel to the screen shown, if it scrolls.\nfunc (a app) wheel(msg tea.MouseWheelMsg) (app, tea.Cmd) {\n\tvar cmd tea.Cmd\n\tswitch a.current {\n\t%s\n\t}\n\treturn a, cmd\n}\n\n", strings.Join(cs, "\n\t"))
+	}
 	can := []string{"Return showScreen(" + screens[0].info.Const + "), goBack or tea.Quit as the command to move on."}
 	for _, k := range handlers {
 		fn := handlerName[k]
@@ -1232,14 +1271,18 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	// View
+	mouse := ""
+	if anyWheel {
+		mouse = "\n\t// The mouse wheel scrolls lists, tables and viewports. While the program\n\t// has the mouse, most terminals select text with shift held down.\n\tv.MouseMode = tea.MouseModeCellMotion"
+	}
 	if len(screens) == 1 {
-		fmt.Fprintf(&b, "func (a app) View() tea.View {\n\tv := tea.NewView(a.%s.View())\n\tv.AltScreen = true\n\treturn v\n}\n\n", screens[0].field)
+		fmt.Fprintf(&b, "func (a app) View() tea.View {\n\tv := tea.NewView(a.%s.View())\n\tv.AltScreen = true%s\n\treturn v\n}\n\n", screens[0].field, mouse)
 	} else {
 		var cs []string
 		for _, s := range screens {
 			cs = append(cs, fmt.Sprintf("case %s:\n\t\tcontent = a.%s.View()", s.info.Const, s.field))
 		}
-		fmt.Fprintf(&b, "func (a app) View() tea.View {\n\tvar content string\n\tswitch a.current {\n\t%s\n\t}\n\tv := tea.NewView(content)\n\tv.AltScreen = true\n\treturn v\n}\n\n", strings.Join(cs, "\n\t"))
+		fmt.Fprintf(&b, "func (a app) View() tea.View {\n\tvar content string\n\tswitch a.current {\n\t%s\n\t}\n\tv := tea.NewView(content)\n\tv.AltScreen = true%s\n\treturn v\n}\n\n", strings.Join(cs, "\n\t"), mouse)
 	}
 	b.WriteString("// show shows a screen; goBack returns to the one shown before.\nfunc (a app) show(s screenID) app {\n\tif s != a.current {\n\t\ta.history = append(a.history, a.current)\n\t\ta.current = s\n\t}\n\treturn a\n}\n\n")
 	b.WriteString("// back shows the screen shown before the current one, if any.\nfunc (a app) back() app {\n\tif n := len(a.history); n > 0 {\n\t\ta.current, a.history = a.history[n-1], a.history[:n-1]\n\t}\n\treturn a\n}\n\n")

@@ -74,8 +74,15 @@ test('an edit past a limit is refused and the saved project stays openable', asy
   for (let i = 0; i < 66; i++) await page.keyboard.press('ControlOrMeta+G');
   await expect(page.getByRole('status')).toContainText('The wrap was not made');
   await expect(page.getByRole('status')).toContainText('levels deep');
-  const depth = await page.locator('[role=treeitem]').evaluateAll((rows) => Math.max(...rows.map((r) => Number(r.getAttribute('aria-level')))));
-  expect(depth).toBe(64);
+  // The deepest of the tree's rows (it draws those in view: read the depth
+  // from the stored document).
+  const depth = () =>
+    page.evaluate(() => {
+      const deepest = (n: { children?: unknown[] }): number => 1 + Math.max(0, ...(n.children ?? []).map((c) => deepest(c as { children?: unknown[] })));
+      const saved = localStorage.getItem('easel.document.v1');
+      return saved ? deepest(JSON.parse(saved).doc.screens[0].root) : 0;
+    });
+  await expect.poll(depth).toBe(64);
   expect(await screenText(page)).toContain('Hello from easel');
   await page.reload();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);

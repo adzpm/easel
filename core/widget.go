@@ -133,6 +133,9 @@ type widgetImpl interface {
 	decls(p Props) []decl
 	// readsClock reports whether its view reads the clock.
 	readsClock() bool
+	// wheel is how the mouse wheel scrolls the widget while it has the
+	// keyboard, or nil when it does not.
+	wheel() *wheelImpl
 	// focusCode returns the statements that give the keyboard to the widget
 	// and take it away, and the expression that tells whether it has it;
 	// "" for widgets without focus state.
@@ -287,6 +290,8 @@ type widgetOf[T any] struct {
 	// clock is set on widgets whose view reads the clock (a running
 	// stopwatch): a frame with one is drawn again whatever happened.
 	clock bool
+	// scroll is how the mouse wheel scrolls the widget, or nil.
+	scroll *wheelOf[T]
 	// keys is the widget's key map: its Go type, how to read it, and the
 	// fields that yield to the key bindings.
 	keys *ownKeys[T]
@@ -454,6 +459,40 @@ func (w *widgetOf[T]) replies() ([]string, func(tea.Msg) bool) { return w.replyT
 func (w *widgetOf[T]) events() []*eventImpl { return w.evs }
 
 func (w *widgetOf[T]) readsClock() bool { return w.clock }
+
+func (w *widgetOf[T]) wheel() *wheelImpl {
+	if w.scroll == nil {
+		return nil
+	}
+	if w.scroll.native {
+		return &wheelImpl{native: true}
+	}
+	up, down := w.scroll.up, w.scroll.down
+	return &wheelImpl{
+		up: up.code, down: down.code,
+		turn: func(l live, isUp bool) {
+			if isUp {
+				up.apply(&l.(*liveOf[T]).v)
+			} else {
+				down.apply(&l.(*liveOf[T]).v)
+			}
+		},
+	}
+}
+
+// wheelOf is how the mouse wheel scrolls a widget: its own Update takes the
+// wheel (a viewport), or a statement for each way (a list's cursor).
+type wheelOf[T any] struct {
+	native   bool
+	up, down op[T]
+}
+
+// wheelImpl is wheelOf for the runtime and the generator.
+type wheelImpl struct {
+	native   bool
+	up, down string
+	turn     func(w live, up bool)
+}
 
 func (w *widgetOf[T]) decls(p Props) []decl {
 	if w.declsOf == nil {

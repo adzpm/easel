@@ -19,6 +19,14 @@ import (
 	"github.com/adzpm/easel/core/doc"
 )
 
+func wheel(dirs ...string) []Event {
+	out := make([]Event, len(dirs))
+	for i, d := range dirs {
+		out[i] = Event{Type: "wheel", Dir: d}
+	}
+	return out
+}
+
 func ticks(screen, path string, n int) []Event {
 	out := make([]Event, n)
 	for i := range out {
@@ -37,6 +45,9 @@ var widgetRuns = []run{
 	{name: "table and pages", start: "s_browse", events: seq(
 		resize(100, 30), keys("down", "down", "enter", "j", "G", "g", "tab", "tab"), keys("right", "right", "l", "left", "pgdown"),
 		keys("tab", "shift+tab", "up", "enter"))},
+	{name: "the mouse wheel", start: "s_browse", events: seq(
+		resize(100, 30), wheel("down", "down", "up"), keys("tab"), wheel("down", "down", "down", "up"), keys("tab"), wheel("down"),
+		keys("f2"), wheel("up"))},
 	{name: "timer and stopwatch", start: "s_browse", events: seq(
 		resize(100, 30), ticks("s_browse", "n_watch", 3), ticks("s_browse", "n_count", 2), keys("down"), ticks("s_browse", "n_count", 2),
 		keys("ctrl+o"), ticks("s_browse", "n_count", 1), ticks("s_browse", "n_watch", 2), []Event{{Type: "tick"}})},
@@ -80,10 +91,14 @@ func TestWidgetSessionsMean(t *testing.T) {
 	if app.Screen() != "s_detail" {
 		t.Fatalf("choosing an item: screen %s", app.Screen())
 	}
-	// The table keeps its keys and chooses a row.
+	// The table keeps its keys and chooses a row; the wheel moves it.
 	app = play(t, d, "s_browse", seq(resize(100, 30), keys("down", "down")))
 	if c := valueOf[table.Model](app.byID["s_browse"].model.widgets["n_scores"]).Cursor(); c != 2 {
 		t.Fatalf("table cursor %d", c)
+	}
+	app = play(t, d, "s_browse", seq(resize(100, 30), wheel("down", "down", "down", "up")))
+	if c := valueOf[table.Model](app.byID["s_browse"].model.widgets["n_scores"]).Cursor(); c != 2 {
+		t.Fatalf("table cursor after the wheel: %d", c)
 	}
 	// Three ticks run the timer out: the overlay shows.
 	app = play(t, d, "s_browse", seq(resize(100, 30), ticks("s_browse", "n_count", 3)))

@@ -9,6 +9,15 @@
   let list: HTMLElement | undefined = $state();
 
   const rows = $derived(editor.visibleRows());
+
+  // Only the rows in view are drawn: a design of thousands of blocks has a
+  // tree of thousands of rows, of 24 pixels each.
+  const ROW = 24;
+  let scrollTop = $state(0);
+  let viewHeight = $state(800);
+  const first = $derived(Math.max(0, Math.floor(scrollTop / ROW) - 8));
+  const last = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewHeight) / ROW) + 8));
+  const shown = $derived(rows.slice(first, last));
   const warned = $derived.by(() => {
     const r = editor.result;
     return new Set('ok' in r ? (r.ok.warnings ?? []).map((w) => w.id) : []);
@@ -28,7 +37,15 @@
   $effect(() => {
     const id = editor.selection;
     if (!id || !list) return;
-    void tick().then(() => list?.querySelector(`[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' }));
+    const i = rows.findIndex((r) => r.node.id === id);
+    if (i < 0) return;
+    const top = i * ROW;
+    const el = list;
+    void tick().then(() => {
+      const pad = 2;
+      if (top < el.scrollTop) el.scrollTop = top;
+      else if (top + ROW + pad > el.scrollTop + el.clientHeight) el.scrollTop = top + ROW + pad - el.clientHeight;
+    });
   });
 
   function dropAt(x: number, y: number, item: DragItem): DropTarget | null {
@@ -103,10 +120,10 @@
       >
     {/if}
   </header>
-  <div class="tree" role="tree" aria-label="Layer tree" bind:this={list}>
-    {#each rows as { node, depth } (node.id)}
+  <div class="tree" role="tree" aria-label="Layer tree" bind:this={list} bind:clientHeight={viewHeight} onscroll={(e) => (scrollTop = e.currentTarget.scrollTop)}>
+    <div style="height: {first * ROW}px" aria-hidden="true"></div>
+    {#each shown as { node, depth } (node.id)}
       {@const kind = editor.kind(node.kind)}
-      {@const place = findNode(editor.doc, node.id)}
       {@const hasKids = !!node.children?.length}
       {#if drop && drop.id === node.id && drop.pos === 'before'}
         <div class="line" style="--depth: {drop.depth}" aria-hidden="true"></div>
@@ -139,7 +156,7 @@
             onpointerdown={(e) => e.stopPropagation()}
             onclick={(e) => {
               e.stopPropagation();
-              editor.collapsed[node.id] = !editor.collapsed[node.id];
+              editor.fold(node.id, !editor.collapsed[node.id]);
             }}>{editor.collapsed[node.id] ? '▸' : '▾'}</button
           >
         {:else}
@@ -164,13 +181,14 @@
           <span class="label" class:unnamed={!node.name}>{nodeLabel(editor.doc, node, kind)}</span>
         {/if}
         {#if overlayIds.has(node.id)}<span class="tag">overlay</span>{/if}
-        {#if place?.root}<span class="tag">root</span>{/if}
+        {#if depth === 0 && !overlayIds.has(node.id)}<span class="tag">root</span>{/if}
         {#if warned.has(node.id)}<span class="warn" title="Lip Gloss wraps its content: see the properties">●</span>{/if}
       </div>
       {#if drop && drop.id === node.id && drop.pos === 'after'}
         <div class="line" style="--depth: {drop.depth}" aria-hidden="true"></div>
       {/if}
     {/each}
+    <div style="height: {(rows.length - last) * ROW}px" aria-hidden="true"></div>
   </div>
 </section>
 

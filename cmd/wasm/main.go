@@ -6,6 +6,8 @@
 //	easelCore.registry()        -> [Kind]
 //	easelCore.validate(doc)     -> {ok} | {error, problems}
 //	easelCore.render(request)   -> RenderResult | {error}
+//	easelCore.load(doc)         -> {version} | {error, problems}
+//	easelCore.renderLoaded(req) -> RenderResult | {error}
 //	easelCore.generate(doc)     -> Export | {error}
 //	easelCore.checkModule(path) -> "" | why the Go module path is invalid
 //	easelCore.migrate(doc)      -> Document in the current version | {error}
@@ -15,6 +17,11 @@
 //
 // A render request is {"doc": Document, "screen" | "component": id,
 // "width": n, "height": n, "external": {...}, "show": [overlay ids]}.
+//
+// The editor loads the document it edits once per edit: load validates it
+// and keeps it, and renderLoaded renders the kept one (a render request
+// without "doc"), so a large design is not decoded and checked again for
+// every render.
 //
 // Play mode runs a design in the core: playStart takes {"doc", "screen",
 // "width", "height", "external"} and returns the first frame with a session
@@ -39,14 +46,16 @@ var version = "dev"
 
 func main() {
 	api := map[string]any{
-		"version":   version,
-		"registry":  js.FuncOf(func(js.Value, []js.Value) any { return encode(core.Builtin.Kinds(), nil) }),
-		"validate":  jsonFunc(validate),
-		"render":    jsonFunc(render),
-		"generate":  jsonFunc(generate),
-		"migrate":   jsonFunc(migrate),
-		"playStart": jsonFunc(playStart),
-		"playSend":  jsonFunc(playSend),
+		"version":      version,
+		"registry":     js.FuncOf(func(js.Value, []js.Value) any { return encode(core.Builtin.Kinds(), nil) }),
+		"validate":     jsonFunc(validate),
+		"render":       jsonFunc(render),
+		"load":         jsonFunc(load),
+		"renderLoaded": jsonFunc(renderLoaded),
+		"generate":     jsonFunc(generate),
+		"migrate":      jsonFunc(migrate),
+		"playStart":    jsonFunc(playStart),
+		"playSend":     jsonFunc(playSend),
 		"playStop": js.FuncOf(func(_ js.Value, args []js.Value) any {
 			if len(args) == 1 && args[0].Type() == js.TypeNumber {
 				delete(sessions, args[0].Int())
@@ -136,6 +145,36 @@ func render(b []byte) (any, error) {
 		return nil, err
 	}
 	return core.Render(core.Builtin, d, in.RenderRequest)
+}
+
+// loaded is the document the editor loaded, and its version.
+var (
+	loaded        *doc.Document
+	loadedVersion int
+)
+
+func load(b []byte) (any, error) {
+	d, err := parseDoc(b)
+	if err != nil {
+		return nil, err
+	}
+	if err := core.Builtin.Validate(d); err != nil {
+		return nil, err
+	}
+	loaded = d
+	loadedVersion++
+	return map[string]int{"version": loadedVersion}, nil
+}
+
+func renderLoaded(b []byte) (any, error) {
+	var req core.RenderRequest
+	if err := json.Unmarshal(b, &req); err != nil {
+		return nil, err
+	}
+	if loaded == nil {
+		return nil, errors.New("no document is loaded")
+	}
+	return core.RenderValid(core.Builtin, loaded, req)
 }
 
 func generate(b []byte) (any, error) {

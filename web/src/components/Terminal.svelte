@@ -264,6 +264,21 @@
     editor.sendPlay([{ type: 'key', key: k }]);
   }
 
+  // The mouse wheel scrolls the widget that has the keyboard, as in the
+  // exported program. A trackpad sends many small turns: one step per 40
+  // pixels.
+  let wheelRest = 0;
+  function onPlayWheel(e: WheelEvent) {
+    if (!editor.play) return;
+    e.preventDefault();
+    wheelRest += e.deltaMode === 0 ? e.deltaY : e.deltaY * 40;
+    const steps = Math.trunc(wheelRest / 40);
+    if (!steps) return;
+    wheelRest -= steps * 40;
+    const dir = steps > 0 ? 'down' : 'up';
+    editor.sendPlay(Array.from({ length: Math.min(10, Math.abs(steps)) }, () => ({ type: 'wheel' as const, dir })));
+  }
+
   function onPlayPaste(e: ClipboardEvent) {
     if (!editor.play) return;
     const text = e.clipboardData?.getData('text/plain') ?? '';
@@ -378,6 +393,7 @@
         bind:this={stage}
         tabindex={playing ? 0 : -1}
         data-playing={playing ? '' : undefined}
+        data-pending={editor.drawPending ? '' : undefined}
         data-testid="stage"
         data-cell-w={metrics.w}
         data-cell-h={metrics.h}
@@ -388,6 +404,7 @@
         aria-label={playing ? `Playing ${playScreen}: keys go to the program` : `Canvas: ${targetName} at ${result.width} by ${result.height}`}
         onkeydown={onPlayKey}
         onpaste={onPlayPaste}
+        onwheel={onPlayWheel}
         onpointermove={onPointerMove}
         onpointerleave={() => (hover = null)}
         onpointerdown={onPointerDown}

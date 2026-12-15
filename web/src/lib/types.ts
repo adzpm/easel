@@ -187,7 +187,8 @@ export type PlayEvent =
   | { type: 'resize'; width: number; height: number }
   | { type: 'key'; key: string }
   | { type: 'paste'; text: string }
-  | { type: 'tick'; screen?: string; path?: string };
+  | { type: 'tick'; screen?: string; path?: string }
+  | { type: 'wheel'; dir: 'up' | 'down' };
 
 /** What Play mode shows after each step. */
 export interface Frame {

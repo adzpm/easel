@@ -646,6 +646,7 @@ func registerViewport(r *Registry) {
 			return []op[T]{{code: "viewport.New()", apply: func(t *T) { *t = viewport.New() }}}
 		},
 		update: func(t *T, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
+		scroll: &wheelOf[T]{native: true},
 		keys:   &ownKeys[T]{typ: "viewport.KeyMap", get: func(t *T) any { return t.KeyMap }, fresh: func() T { return viewport.New() }},
 		// The layout sizes it whatever its box does: hugging, it takes the
 		// size of its content.

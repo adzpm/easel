@@ -74,7 +74,11 @@ func registerItemList(r *Registry) {
 				return l
 			}},
 		// Typed text goes to it while its filter is being typed.
-		text:       &cond[T]{code: "\x00.SettingFilter()", fn: func(t *T) bool { return t.SettingFilter() }},
+		text: &cond[T]{code: "\x00.SettingFilter()", fn: func(t *T) bool { return t.SettingFilter() }},
+		scroll: &wheelOf[T]{
+			up:   op[T]{code: "\x00.CursorUp()", apply: func(t *T) { t.CursorUp() }},
+			down: op[T]{code: "\x00.CursorDown()", apply: func(t *T) { t.CursorDown() }},
+		},
 		replyTypes: []string{"list.FilterMatchesMsg"},
 		isReply:    func(msg tea.Msg) bool { _, ok := msg.(list.FilterMatchesMsg); return ok },
 		sizeOn:     func(*box) (bool, bool) { return true, true },
@@ -245,9 +249,13 @@ func plainView[T any](fn func(*T) string) func(*Leaf) (string, func(*T) string) 
 func registerDataTable(r *Registry) {
 	type T = table.Model
 	w := &widgetOf[T]{
-		setupOps:  tableSetup,
-		update:    func(t *T, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
-		keysOnly:  true,
+		setupOps: tableSetup,
+		update:   func(t *T, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
+		keysOnly: true,
+		scroll: &wheelOf[T]{
+			up:   op[T]{code: "\x00.MoveUp(1)", apply: func(t *T) { t.MoveUp(1) }},
+			down: op[T]{code: "\x00.MoveDown(1)", apply: func(t *T) { t.MoveDown(1) }},
+		},
 		focusFn:   func(t *T) tea.Cmd { t.Focus(); return nil },
 		blurFn:    func(t *T) { t.Blur() },
 		focusedFn: func(t *T) bool { return t.Focused() },
@@ -584,7 +592,17 @@ func registerFilePicker(r *Registry) {
 				return nil
 			}
 			n := height.n
-			return []op[T]{{code: "\x00.SetHeight(" + height.code + ")", apply: func(t *T) { t.SetHeight(n) }}}
+			return []op[T]{
+				{code: "\x00.SetHeight(" + height.code + ")", apply: func(t *T) { t.SetHeight(n) }},
+				{
+					// Bubbles v2.2.2's picker widens the rows it shows when it reads
+					// a directory or gets a window size, not in SetHeight: a size
+					// (which it ignores, AutoHeight being off) makes it show as
+					// many rows as its new height. Drop this once fixed.
+					code:  "\x00, _ = \x00.Update(tea.WindowSizeMsg{})",
+					apply: func(t *T) { *t, _ = t.Update(tea.WindowSizeMsg{}) },
+				},
+			}
 		},
 		view: plainView[T](func(t *T) string { return t.View() }),
 		evs: []*eventImpl{{

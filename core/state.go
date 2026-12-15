@@ -561,6 +561,41 @@ func (s *screenState) send(msg tea.Msg) tea.Cmd {
 	return s.model.updateAll(s.a, msg)
 }
 
+// takesWheel reports whether a widget of the focus order takes the mouse
+// wheel: the screen then has a wheel method.
+func (s *screenState) takesWheel() bool {
+	for _, st := range s.stops {
+		if st.kind.Widget.impl.wheel() != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// wheel mirrors the generated wheel: the mouse wheel scrolls the widget
+// that has the keyboard, if it scrolls.
+func (s *screenState) wheel(msg tea.MouseWheelMsg) tea.Cmd {
+	if s.focus < 0 {
+		return nil
+	}
+	st := s.stops[s.focus]
+	wh := st.kind.Widget.impl.wheel()
+	if wh == nil {
+		return nil
+	}
+	w := s.model.widget(st)
+	if wh.native {
+		return w.update(msg)
+	}
+	switch msg.Button {
+	case tea.MouseWheelUp:
+		wh.turn(w, true)
+	case tea.MouseWheelDown:
+		wh.turn(w, false)
+	}
+	return nil
+}
+
 // eventsOf returns the event bindings fired by messages of msg's type (a
 // timer's timeout), or nil when the screen has none.
 func (s *screenState) eventsOf(msg tea.Msg) []eventBinding {
@@ -840,6 +875,15 @@ func (app *App) Send(msg tea.Msg) (cmd tea.Cmd) {
 		cmd = app.keyPress(msg)
 	case tea.PasteMsg:
 		cmd = app.updateScreen(msg)
+	case tea.MouseWheelMsg:
+		if app.wheels() {
+			// The wheel goes to the screen shown, if it scrolls.
+			if cur := app.byID[app.current]; cur.takesWheel() {
+				cmd = cur.wheel(msg)
+			}
+		} else {
+			cmd = app.broadcast(msg)
+		}
 	case showScreenMsg:
 		app.show(msg.screen)
 	case backMsg:
@@ -865,6 +909,17 @@ func (app *App) Send(msg tea.Msg) (cmd tea.Cmd) {
 		cur.resize()
 	}
 	return cmd
+}
+
+// wheels reports whether a screen of the app takes the mouse wheel: the
+// app then turns the mouse on and passes the wheel to the screen shown.
+func (app *App) wheels() bool {
+	for _, s := range app.screens {
+		if s.takesWheel() {
+			return true
+		}
+	}
+	return false
 }
 
 // broadcast passes a message to every screen, as the generated app's

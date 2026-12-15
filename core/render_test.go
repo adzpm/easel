@@ -1,7 +1,9 @@
 package core
 
 import (
+	"encoding/json"
 	"math/rand/v2"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -192,5 +194,21 @@ func TestRenderRejectsBadSizes(t *testing.T) {
 	}
 	if _, err := Render(Builtin, d, RenderRequest{Screen: "nope", Width: 5, Height: 5}); err == nil {
 		t.Error("unknown screen accepted")
+	}
+}
+
+// TestBoxesRoundTrip: a box written as an array reads back the same.
+func TestBoxesRoundTrip(t *testing.T) {
+	in := []Box{{ID: "a", Parent: "p", Kind: "text", Depth: 2, Rect: Rect{1, 2, 3, 4}, Outer: Rect{0, 1, 5, 6}, Inner: Rect{2, 3, 1, 2}, Dir: "row", Overlay: true, Focus: true}, {ID: "b"}}
+	data, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []Box
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(in, out) {
+		t.Fatalf("%s\n%+v", data, out)
 	}
 }

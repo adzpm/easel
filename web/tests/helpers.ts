@@ -16,8 +16,9 @@ export function stage(page: Page): Locator {
   return page.getByTestId('stage');
 }
 
-/** The terminal screen as text, one line per row. */
+/** The terminal screen as text, one line per row, once the canvas follows the last edit. */
 export async function screenText(page: Page): Promise<string> {
+  await expect(page.getByTestId('stage')).not.toHaveAttribute('data-pending');
   return (await page.getByTestId('screen-text').textContent()) ?? '';
 }
 
@@ -35,12 +36,19 @@ export async function cellSize(page: Page): Promise<{ w: number; h: number }> {
   return { w: Number(await s.getAttribute('data-cell-w')), h: Number(await s.getAttribute('data-cell-h')) };
 }
 
-/** Where a text first appears on the canvas, in cells. */
+/**
+ * Where a text first appears on the canvas, in cells. The canvas follows an
+ * edit at the next frame: it waits for the text a little.
+ */
 export async function find(page: Page, text: string): Promise<{ col: number; row: number }> {
-  const lines = (await screenText(page)).split('\n');
-  for (let row = 0; row < lines.length; row++) {
-    const col = [...lines[row]].join('').indexOf(text);
-    if (col >= 0) return { col, row };
+  let lines: string[] = [];
+  for (let i = 0; i < 50; i++) {
+    lines = (await screenText(page)).split('\n');
+    for (let row = 0; row < lines.length; row++) {
+      const col = [...lines[row]].join('').indexOf(text);
+      if (col >= 0) return { col, row };
+    }
+    await page.waitForTimeout(100);
   }
   throw new Error(`"${text}" is not on the canvas:\n${lines.join('\n')}`);
 }

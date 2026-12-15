@@ -143,8 +143,8 @@ test('switch the preview size', async ({ page }) => {
   await page.getByLabel('Rows').press('Enter');
   await expect(stage(page)).toHaveAttribute('data-cols', '50');
   // The intro wraps in the narrow terminal and the help line stays at the bottom.
+  await expect.poll(async () => (await screenText(page)).split('\n').length).toBe(12);
   const lines = (await screenText(page)).split('\n');
-  expect(lines.length).toBe(12);
   expect(lines[10]).toContain('q quit');
 });
 

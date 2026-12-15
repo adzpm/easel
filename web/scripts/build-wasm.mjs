@@ -32,7 +32,7 @@ try {
 const raw = join(tmp, 'easel.wasm');
 execFileSync(
   'go',
-  ['build', '-modfile=' + writeWasmModfile(), '-trimpath', `-ldflags=-s -w -X main.version=${version}`, '-o', raw, './cmd/wasm'],
+  ['build', '-modfile=' + writeWasmModfile(), '-trimpath', `-ldflags=${process.env.EASEL_WASM_NAMES ? '' : '-s -w '}-X main.version=${version}`, '-o', raw, './cmd/wasm'],
   { cwd: root, stdio: 'inherit', env: { ...process.env, GOOS: 'js', GOARCH: 'wasm' } },
 );
 const bytes = readFileSync(raw);
