@@ -194,7 +194,7 @@ func TestSamplesShowNoHoles(t *testing.T) {
 							}
 							for x := run.X; x < run.X+run.W; x++ {
 								inArea := x >= area.X && x < area.X+area.W && y >= area.Y && y < area.Y+area.H
-								inBox := x >= b.Rect.X && x < b.Rect.X+b.Rect.W && y >= b.Rect.Y && y < b.Rect.Y+b.Rect.H
+								inBox := x >= b.X && x < b.X+b.W && y >= b.Y && y < b.Y+b.H
 								if inBox && (area == b.Rect || !inArea) {
 									count++
 								}
