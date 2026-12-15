@@ -3,9 +3,11 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -825,6 +827,40 @@ func TestOneFormShowsTheKeyboard(t *testing.T) {
 	} {
 		if got := barsAt(c.events); !slices.Equal(got, []string{c.want}) {
 			t.Errorf("after %d keys the forms showing a focused field are %v, not %s", len(c.events)-1, got, c.want)
+		}
+	}
+}
+
+// TestFieldGoNames: a field's value is named after its layer name when it
+// has one, else after its title; a title that gives no Go name (empty, or
+// not in Latin letters) falls back on the kind. The frame tells the editor
+// each name (RenderResult.GoNames), and it is the name the export gives
+// the field in the form's values.
+func TestFieldGoNames(t *testing.T) {
+	d := mustDoc(t, `{"format":"easel","version":4,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"f","kind":"form","children":[{"id":"g","kind":"formgroup","children":[
+		{"id":"a","kind":"forminput","name":"Login","props":{"title":"Имя пользователя"}},
+		{"id":"b","kind":"forminput","props":{"title":"Имя пользователя"}},
+		{"id":"c","kind":"forminput","props":{"title":""}},
+		{"id":"e","kind":"forminput","props":{"title":"Email"}}]}]}}]}`)
+	r, err := Render(Builtin, d, RenderRequest{Screen: "s", Width: 80, Height: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"a": "Login", "b": "Input", "c": "Input2", "e": "Email"}
+	if !maps.Equal(r.GoNames, want) {
+		t.Errorf("the frame names the fields %v, not %v", r.GoNames, want)
+	}
+	ex, err := Generate(Builtin, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var code strings.Builder
+	for _, f := range ex.Files {
+		code.WriteString(f.Content)
+	}
+	for id, name := range r.GoNames {
+		if !regexp.MustCompile(`(?m)^\t` + name + ` +string // `).MatchString(code.String()) {
+			t.Errorf("the export's values have no field %s (node %s)", name, id)
 		}
 	}
 }

@@ -72,6 +72,9 @@ type %[1]s struct {
 	keys    *huh.KeyMap
 	values  *%[3]s
 	blurred bool // the screen's keyboard is elsewhere
+	// The size the layout gave it (see setSize).
+	sized         bool
+	width, height int
 }
 
 // Init starts the form: it shows its first group and focuses its first
@@ -90,7 +93,10 @@ func (f *%[1]s) Focus() tea.Cmd {
 	if f.form.State != huh.StateNormal {
 		return nil
 	}
-	return f.form.GetFocusedField().Focus()
+	cmd := f.form.GetFocusedField().Focus()
+	// Huh draws a group again only when the form takes a message.
+	_, _ = f.form.Update(nil)
+	return cmd
 }
 
 // Blur takes the screen's keyboard from the form: its focused field no
@@ -103,12 +109,33 @@ func (f *%[1]s) Blur() {
 	f.keepBlurred()
 }
 
+// setSize gives the form the size the layout gives it (-1: none on that
+// axis). Huh lays a group's fields out when the form takes a message, not
+// when its size changes: an empty message lays them out at the new size,
+// before the next frame shows them. A size the form has changes nothing:
+// the screen calls it after every message.
+func (f *%[1]s) setSize(width, height int) {
+	if f.sized && width == f.width && height == f.height {
+		return
+	}
+	f.sized, f.width, f.height = true, width, height
+	if width >= 0 {
+		f.form.WithWidth(width)
+	}
+	if height >= 0 {
+		f.form.WithHeight(height)
+	}
+	_, _ = f.form.Update(nil)
+}
+
 // keepBlurred blurs the focused field of a form without the keyboard: Huh
 // focuses a field as the form starts and as it moves on (a move of its own
 // arriving late).
 func (f %[1]s) keepBlurred() {
 	if f.blurred && f.form.State == huh.StateNormal {
 		f.form.GetFocusedField().Blur()
+		// Huh draws a group again only when the form takes a message.
+		_, _ = f.form.Update(nil)
 	}
 }
 
@@ -219,28 +246,17 @@ func formCheck(name, what string, f *fieldPlan) string {
 	case len(c.stmts) > 0 && c.own:
 		b.WriteString(wrapComment(fmt.Sprintf("%s checks %s of %s: the checks chosen in the design, then your own.", name, f.label, what)) + "\n")
 	case len(c.stmts) > 0:
-		b.WriteString(wrapComment(fmt.Sprintf("%s checks %s of %s: the checks chosen in the design. Add your own after them.", name, f.label, what)) + "\n")
+		b.WriteString(wrapComment(fmt.Sprintf("%s checks %s of %s: the checks chosen in the design. Add your own after them, before the return.", name, f.label, what)) + "\n")
 	default:
 		b.WriteString(wrapComment(fmt.Sprintf("%s checks %s of %s. It accepts every value yet: this is the place for your own checks.", name, f.label, what)) + "\n")
 	}
 	fmt.Fprintf(&b, "func %s(%s %s) error {\n", name, c.param, c.typ)
-	stmts := c.stmts
-	last := ""
-	if !c.own && len(stmts) > 0 {
-		// The last of Huh's checks returns its own result.
-		if call, ok := strings.CutPrefix(stmts[len(stmts)-1], "if err := "); ok {
-			if call, _, ok = strings.Cut(call, "; err != nil"); ok {
-				last = "return " + call
-				stmts = stmts[:len(stmts)-1]
-			}
-		}
-	}
-	for _, s := range stmts {
+	// Each check returns its error, and the function ends in return nil:
+	// a check of your own goes in before it, without rewriting one.
+	for _, s := range c.stmts {
 		b.WriteString("\t" + strings.ReplaceAll(s, "\n", "\n\t") + "\n")
 	}
 	switch {
-	case last != "":
-		b.WriteString("\t" + last + "\n")
 	case c.own:
 		b.WriteString("\t// Your own checks go here: return an error to keep the form on this field.\n\treturn nil\n")
 	default:

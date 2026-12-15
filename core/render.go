@@ -114,6 +114,10 @@ type RenderResult struct {
 	// Events lists the widgets of the screen that have events (a list, a
 	// timer...), for event bindings.
 	Events []EventSource `json:"events,omitempty"`
+	// GoNames are the Go names the export gives the parts of the frame's
+	// forms, by node ID: each field's value (values.Email), so the editor can
+	// show it.
+	GoNames map[string]string `json:"goNames,omitempty"`
 }
 
 // EventSource is a widget of a screen whose kind has events.
@@ -174,7 +178,32 @@ func (c *RenderContext) result(view string, boxes []Box, width, height int) *Ren
 		Warnings:      c.warnings,
 		Missing:       c.missing,
 		External:      c.used,
+		GoNames:       goNames(c.model, nil),
 	}
+}
+
+// goNames collects the Go names of the fields of a model's forms, through
+// its components, into out.
+func goNames(m *modelState, out map[string]string) map[string]string {
+	if m == nil {
+		return out
+	}
+	for _, w := range m.widgets {
+		if f := valueOf[formState](w); f != nil && f.plan != nil {
+			for _, fp := range f.plan.fields {
+				if fp.value != nil {
+					if out == nil {
+						out = map[string]string{}
+					}
+					out[fp.node.ID] = fp.value.name
+				}
+			}
+		}
+	}
+	for _, p := range m.parts {
+		out = goNames(p, out)
+	}
+	return out
 }
 
 // MaxTerminal is the largest terminal size the core renders.

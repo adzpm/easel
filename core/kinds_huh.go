@@ -57,6 +57,28 @@ type formState struct {
 	// blurred: the screen's keyboard is elsewhere, and the focused field is
 	// blurred (see keepBlurred).
 	blurred bool
+	// sized, width and height are the size the layout gave it (see setSize).
+	sized         bool
+	width, height int
+}
+
+// setSize gives the form the size the layout gives it (-1: none on that
+// axis), as the generated form's setSize does: Huh lays a group's fields out
+// when the form takes a message, not when its size changes, so an empty
+// message lays them out at the new size. A size the form has changes
+// nothing.
+func (t *formState) setSize(width, height int) {
+	if t.sized && width == t.width && height == t.height {
+		return
+	}
+	t.sized, t.width, t.height = true, width, height
+	if width >= 0 {
+		t.form.WithWidth(width)
+	}
+	if height >= 0 {
+		t.form.WithHeight(height)
+	}
+	_, _ = t.form.Update(nil)
 }
 
 // keepBlurred blurs the focused field of a form that does not have the
@@ -66,6 +88,8 @@ type formState struct {
 func (t *formState) keepBlurred() {
 	if t.blurred && t.form.State == huh.StateNormal {
 		t.form.GetFocusedField().Blur()
+		// Huh draws a group again only when the form takes a message.
+		_, _ = t.form.Update(nil)
 	}
 }
 
@@ -403,7 +427,9 @@ func registerForm(r *Registry) {
 			if t.form.State != huh.StateNormal {
 				return nil
 			}
-			return t.form.GetFocusedField().Focus()
+			cmd := t.form.GetFocusedField().Focus()
+			_, _ = t.form.Update(nil)
+			return cmd
 		},
 		focusReturns: true,
 		blurFn: func(t *T) {
@@ -446,25 +472,14 @@ func registerForm(r *Registry) {
 		sizeOn: func(*box) (bool, bool) { return true, true },
 		always: true,
 		sizeOps: func(_ Props, width, height dim) []op[T] {
-			var out []op[T]
+			w, h, wc, hc := -1, -1, "-1", "-1"
 			if width.ok {
-				n := width.n
-				out = append(out, op[T]{code: "\x00.form.WithWidth(" + width.code + ")", apply: func(t *T) { t.form.WithWidth(n) }})
+				w, wc = width.n, width.code
 			}
 			if height.ok {
-				n := height.n
-				out = append(out, op[T]{code: "\x00.form.WithHeight(" + height.code + ")", apply: func(t *T) { t.form.WithHeight(n) }})
+				h, hc = height.n, height.code
 			}
-			// Huh lays a group's fields out when the form takes a message, not
-			// when its size changes: an empty message lays them out at the
-			// size just given, before the next frame shows them.
-			out = append(out, op[T]{
-				code: "// Huh lays a group's fields out when the form takes a message, not\n" +
-					"// when its size changes: an empty message lays them out now.\n" +
-					"_, _ = \x00.form.Update(nil)",
-				apply: func(t *T) { _, _ = t.form.Update(nil) },
-			})
-			return out
+			return []op[T]{{code: "\x00.setSize(" + wc + ", " + hc + ")", apply: func(t *T) { t.setSize(w, h) }}}
 		},
 		view: func(*Leaf) (string, func(*T) string) {
 			return "\x00.form.View()", func(t *T) string { return t.form.View() }
