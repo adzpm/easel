@@ -57,6 +57,7 @@ type formState struct {
 	// blurred: the screen's keyboard is elsewhere, and the focused field is
 	// blurred (see keepBlurred).
 	blurred bool
+	hold    *formHold
 	// sized, width and height are the size the layout gave it (see setSize).
 	sized         bool
 	width, height int
@@ -87,7 +88,10 @@ func (t *formState) setSize(width, height int) {
 // the form that has the keyboard may show a focused field.
 func (t *formState) keepBlurred() {
 	if t.blurred && t.form.State == huh.StateNormal {
-		t.form.GetFocusedField().Blur()
+		field := t.form.GetFocusedField()
+		t.hold.on, t.hold.err = true, field.Error()
+		field.Blur()
+		t.hold.on = false
 		// Huh draws a group again only when the form takes a message.
 		_, _ = t.form.Update(nil)
 	}
@@ -107,6 +111,33 @@ type formBuild struct {
 	files sampleFS
 	// pickers collects the file pickers inside the form.
 	pickers map[huh.Field]*filepicker.Model
+	hold    *formHold
+}
+
+// formHold keeps a field's check as it is while the form blurs the field,
+// as the generated formHold does: Huh checks a field it blurs, and the
+// keyboard going to another widget is not the user leaving the field, so
+// blurring must change what is drawn only (see keepBlurred).
+type formHold struct {
+	on  bool
+	err error
+}
+
+// held is a field's check under the form's hold: while the form blurs the
+// field, it says what the field said before.
+func held[T any](h *formHold, check func(T) error) func(T) error {
+	return func(v T) error {
+		if h.on {
+			return h.err
+		}
+		return check(v)
+	}
+}
+
+// addCheck adds a field's Validate call: its validator, under the form's
+// hold.
+func addCheck[F any, T any](c *chain[F], code string, validate func(F, func(T) error) F, run func(T) error) {
+	c.addB("Validate("+declTok("formHold.held")+"(hold, "+code+"))", func(x F, b *formBuild) F { return validate(x, held(b.hold, run)) })
 }
 
 // fieldPlan is one field of a form: its builder chain and its value.
@@ -170,6 +201,8 @@ type formPlan struct {
 	hasPick  bool // a field is a file picker
 	multi    bool // a field is a multi-select (see formDrops)
 	abortKey string
+	help     bool // the design shows the help line (see Blur)
+	checks   bool // a field has a check (see formHold)
 }
 
 // abort keys a form can be given.
@@ -263,8 +296,7 @@ func registerHuh(r *Registry) {
 			{Name: "lines", Label: "Lines", Type: TypeInt, Group: "Field", Default: 5.0, Min: intp(1), Max: intp(maxFormLines)},
 			{Name: "charLimit", Label: "Char limit", Type: TypeInt, Group: "Field", Default: 0.0, Min: intp(0), Max: intp(100000), Help: "The most characters it takes; 0 is no limit."},
 			{Name: "lineNumbers", Label: "Line numbers", Type: TypeBool, Group: "Field", Default: false},
-			{Name: "editor", Label: "External editor", Type: TypeBool, Group: "Field", Default: false,
-				Help: "ctrl+e opens $EDITOR in the program. Play cannot open one: there the key does nothing."},
+			// No external editor: see the ExternalEditor call below.
 		}, textChecks, []PropSpec{ownCheck}),
 	})
 	r.Register(&Kind{
@@ -328,8 +360,8 @@ func registerHuh(r *Registry) {
 			{Name: "showSize", Label: "Sizes", Type: TypeBool, Group: "Field", Default: false},
 			{Name: "height", Label: "Height", Type: TypeInt, Group: "Field", Default: 0.0, Min: intp(0), Max: intp(maxFormLines), Help: "Lines the picker takes while open; 0 is Huh's own."},
 			// No checks: Huh clears a file picker's error on every message, so
-			// no check of it holds the form (charmbracelet/huh#859, fixed by
-			// charmbracelet/huh#863). They come back once a release has the
+			// no check of it holds the form (charmbracelet/huh#859, fix proposed
+			// in charmbracelet/huh#863). They come back once a release has the
 			// fix; TestEveryCheckHoldsTheForm holds them to it.
 		}),
 		Create: map[string]any{"files": "docs/\n  guide.md 2048\n  notes.txt 512\nREADME.md 4100\ngo.mod 120"},
@@ -423,7 +455,9 @@ func registerForm(r *Registry) {
 		},
 		focusFn: func(t *T) tea.Cmd {
 			t.blurred = false
-			t.form.WithShowErrors(true)
+			if t.plan.help {
+				t.form.WithShowHelp(true)
+			}
 			if t.form.State != huh.StateNormal {
 				return nil
 			}
@@ -434,11 +468,14 @@ func registerForm(r *Registry) {
 		focusReturns: true,
 		blurFn: func(t *T) {
 			t.blurred = true
-			t.form.WithShowErrors(false)
+			if t.plan.help {
+				t.form.WithShowHelp(false)
+			}
 			t.keepBlurred()
 		},
-		focusedFn: func(t *T) bool { return !t.blurred },
-		focusSrc:  [3]string{"\x00.Focus()", "\x00.Blur()", "!\x00.blurred"},
+		focusedAtStart: true,
+		focusedFn:      func(t *T) bool { return !t.blurred },
+		focusSrc:       [3]string{"\x00.Focus()", "\x00.Blur()", "!\x00.blurred"},
 		update: func(t *T, msg tea.Msg) tea.Cmd {
 			if m, ok := msg.(pickerDirMsg); ok && m.err == nil {
 				// The sample files a picker of the form read, as its readDirMsg
@@ -496,17 +533,20 @@ func registerForm(r *Registry) {
 			spec: VerbSpec{Name: "reset", Label: "Start again", Help: "A new form as designed, its values at their initial ones, on its first group."},
 			code: func(p Props, _ *doc.Binding) ([]string, string) {
 				return []string{
-					"// A new form as designed; it has the keyboard if this one had it.",
+					"// A new form as designed, blurred as this one is if the keyboard is",
+					"// elsewhere.",
 					"blurred := \x00.blurred",
 					"\x00 = " + declTok(formKey(p.node, "ctor")) + "()",
-					"\x00.blurred = blurred",
+					"if blurred {\n\t\x00.Blur()\n}",
 				}, "\x00.Init()"
 			},
 			run: func(l live, p Props, _ *doc.Binding) tea.Cmd {
 				t := valueOf[T](l)
 				blurred := t.blurred
 				*t = newFormState(r, p, t.files)
-				t.blurred = blurred
+				if blurred {
+					l.blur()
+				}
 				cmd := t.form.Init()
 				t.keepBlurred()
 				return cmd
@@ -582,7 +622,7 @@ func formKey(n *doc.Node, what string) string { return "form." + what + ":" + n.
 // file pickers read; nil keeps those of a form built before.
 func newFormState(reg *Registry, p Props, files sampleFS) formState {
 	plan := planForm(reg, p)
-	b := &formBuild{cells: map[*doc.Node]any{}, files: files, pickers: map[huh.Field]*filepicker.Model{}}
+	b := &formBuild{cells: map[*doc.Node]any{}, files: files, pickers: map[huh.Field]*filepicker.Model{}, hold: &formHold{}}
 	var values []any
 	for _, f := range plan.fields {
 		if f.value != nil {
@@ -612,7 +652,7 @@ func newFormState(reg *Registry, p Props, files sampleFS) formState {
 	for _, a := range plan.apply {
 		form = a(form)
 	}
-	return formState{form: form, keys: keys, values: values, pickers: b.pickers, groupOf: groupOf, plan: plan, files: files}
+	return formState{form: form, keys: keys, values: values, pickers: b.pickers, groupOf: groupOf, plan: plan, files: files, hold: b.hold}
 }
 
 // pickerField is a Huh file picker field as the core builds it: the
@@ -717,6 +757,7 @@ func planForm(reg *Registry, p Props) *formPlan {
 			}
 			plan.hasPick = plan.hasPick || fn.Kind == "formfilepicker"
 			plan.multi = plan.multi || fn.Kind == "formmultiselect"
+			plan.checks = plan.checks || f.check != nil
 			g.fields = append(g.fields, f)
 			plan.fields = append(plan.fields, f)
 		}
@@ -769,6 +810,7 @@ func planForm(reg *Registry, p Props) *formPlan {
 		plan.calls = append(plan.calls, fmt.Sprintf("WithLayout(huh.LayoutGrid(%d, %d))", rows, cols))
 		plan.apply = append(plan.apply, func(f *huh.Form) *huh.Form { return f.WithLayout(huh.LayoutGrid(rows, cols)) })
 	}
+	plan.help = p.Bool("showHelp")
 	if !p.Bool("showHelp") {
 		plan.calls = append(plan.calls, "WithShowHelp(false)")
 		plan.apply = append(plan.apply, func(f *huh.Form) *huh.Form { return f.WithShowHelp(false) })
@@ -917,7 +959,7 @@ func planField(p Props, names map[string]bool) *fieldPlan {
 		f.check = textCheckPlan(p)
 		if f.check != nil {
 			ck := f.check
-			c.add("Validate("+checkCode()+")", func(x F) F { return x.Validate(func(s string) error { return ck.run(s) }) })
+			addCheck(c, checkCode(), F.Validate, func(s string) error { return ck.run(s) })
 		}
 		init := p.String("value")
 		value("string", quoteOrEmpty(init), "the text typed", stringCell(init))
@@ -941,12 +983,17 @@ func planField(p Props, names map[string]bool) *fieldPlan {
 		if p.Bool("lineNumbers") {
 			c.add("ShowLineNumbers(true)", func(x F) F { return x.ShowLineNumbers(true) })
 		}
-		ed := p.Bool("editor")
-		c.add(fmt.Sprintf("ExternalEditor(%t)", ed), func(x F) F { return x.ExternalEditor(ed) })
+		// Huh's external editor (ctrl+e) gives its text back through
+		// Bubble Tea's ExecProcess, whose message reaches every Text field of
+		// every form, and Huh's Text takes it focused or not: off until
+		// charmbracelet/huh#686 is fixed (charmbracelet/huh#687 proposes it).
+		c.add("// $EDITOR stays off: the text it gives back reaches every Text field\n"+
+			"// of every form (charmbracelet/huh#686). Turn it on once Huh fixes it.\n"+
+			"ExternalEditor(false)", func(x F) F { return x.ExternalEditor(false) })
 		f.check = textCheckPlan(p)
 		if f.check != nil {
 			ck := f.check
-			c.add("Validate("+checkCode()+")", func(x F) F { return x.Validate(func(s string) error { return ck.run(s) }) })
+			addCheck(c, checkCode(), F.Validate, func(s string) error { return ck.run(s) })
 		}
 		init := p.String("value")
 		value("string", quoteOrEmpty(init), "the text typed", stringCell(init))
@@ -970,7 +1017,7 @@ func planField(p Props, names map[string]bool) *fieldPlan {
 		}
 		if p.Bool("ownCheck") {
 			f.check = &checkPlan{param: "chosen", typ: "string", own: true, run: func(any) error { return nil }}
-			c.add("Validate("+checkCode()+")", func(x F) F { return x.Validate(func(string) error { return nil }) })
+			addCheck(c, checkCode(), F.Validate, func(string) error { return nil })
 		}
 		init := ""
 		if len(initial) > 0 {
@@ -1012,7 +1059,7 @@ func planField(p Props, names map[string]bool) *fieldPlan {
 				return nil
 			}
 			f.check = ck
-			c.add("Validate("+checkCode()+")", func(x F) F { return x.Validate(func(s []string) error { return ck.run(s) }) })
+			addCheck(c, checkCode(), F.Validate, func(s []string) error { return ck.run(s) })
 		}
 		initCode := ""
 		if len(initial) > 0 {
@@ -1049,7 +1096,7 @@ func planField(p Props, names map[string]bool) *fieldPlan {
 				return nil
 			}
 			f.check = ck
-			c.add("Validate("+checkCode()+")", func(x F) F { return x.Validate(func(b bool) error { return ck.run(b) }) })
+			addCheck(c, checkCode(), F.Validate, func(b bool) error { return ck.run(b) })
 		}
 		init := p.Bool("value")
 		initCode := ""
@@ -1465,7 +1512,7 @@ func yieldQuit(form *huh.Form, keys *huh.KeyMap, msg tea.Msg) bool {
 // while the cursor is on no option. Huh v2.0.3 moves that cursor below zero
 // when an arrow key moves it while a filter matches nothing, and keeps it
 // there when the filter ends; the toggle then indexes the options with it
-// and panics (charmbracelet/huh#849, fixed by charmbracelet/huh#852). The
+// and panics (charmbracelet/huh#849, fix proposed in charmbracelet/huh#852). The
 // export does the same (see formDecls); drop both once a Huh release has
 // the fix.
 func formDrops(form *huh.Form, keys *huh.KeyMap, msg tea.Msg) bool {

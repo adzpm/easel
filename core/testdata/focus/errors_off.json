@@ -1,0 +1,81 @@
+{
+  "format": "easel",
+  "version": 4,
+  "name": "Errors off",
+  "keys": [
+    {
+      "id": "kn",
+      "name": "Next",
+      "keys": [
+        "tab"
+      ],
+      "action": "focusNext"
+    },
+    {
+      "id": "kq",
+      "name": "Quit",
+      "keys": [
+        "ctrl+q"
+      ],
+      "action": "quit"
+    }
+  ],
+  "screens": [
+    {
+      "id": "s",
+      "name": "Main",
+      "root": {
+        "id": "r",
+        "kind": "container",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "ti",
+            "kind": "textinput",
+            "name": "Line"
+          },
+          {
+            "id": "f",
+            "kind": "form",
+            "name": "Quiet",
+            "props": {
+              "showErrors": false
+            },
+            "children": [
+              {
+                "id": "g",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "i",
+                    "kind": "forminput",
+                    "name": "Name",
+                    "props": {
+                      "title": "Name",
+                      "required": true
+                    }
+                  },
+                  {
+                    "id": "i2",
+                    "kind": "forminput",
+                    "name": "Other",
+                    "props": {
+                      "title": "Other"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

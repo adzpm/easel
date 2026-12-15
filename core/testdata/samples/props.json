@@ -2226,7 +2226,6 @@
                     "props": {
                       "charLimit": 3,
                       "description": "Line one\nline two",
-                      "editor": true,
                       "lineNumbers": true,
                       "lines": 8,
                       "maxLength": 3,

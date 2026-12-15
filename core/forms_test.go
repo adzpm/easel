@@ -434,6 +434,7 @@ func TestFormKeepsTheKeysHuhActsOn(t *testing.T) {
 		{"select filtering", build(sel), []string{"tab", "/", "a"}},
 		{"select filter set", build(sel), []string{"tab", "/", "a", "esc"}},
 		{"select inline", build(func() huh.Field { return huh.NewSelect[string]().Options(opts...).Inline(true).Value(&s1) }), []string{"tab", "right"}},
+		{"select inline first", build(func() huh.Field { return huh.NewSelect[string]().Options(opts...).Inline(true).Value(&s1) }), []string{"tab"}},
 		{"multi", build(multi), []string{"tab", "down"}},
 		{"multi filtering", build(multi), []string{"tab", "/", "a"}},
 		{"multi limit", build(func() huh.Field { return huh.NewMultiSelect[string]().Options(opts...).Limit(1).Height(5).Value(&ms) }), []string{"tab", "x", "down"}},
@@ -444,7 +445,9 @@ func TestFormKeepsTheKeysHuhActsOn(t *testing.T) {
 	}
 	// States whose field edits no text: every key kept there must act (a
 	// field with a text input keeps its editing keys whatever the text, and
-	// a list keeps its moves at its ends).
+	// a list keeps its moves at its ends: an inline select on its first
+	// option does nothing with g and home, which take it back there from any
+	// other, "select inline").
 	strict := map[string]bool{"select": true, "select inline": true, "multi": true, "confirm": true, "confirm inline": true, "picker closed": true}
 	var leaks, dead []string
 	tried := 0
@@ -863,4 +866,162 @@ func TestFieldGoNames(t *testing.T) {
 			t.Errorf("the export's values have no field %s (node %s)", name, id)
 		}
 	}
+}
+
+// TestBlurChangesOnlyWhatIsDrawn: giving the keyboard to another widget and
+// taking it back changes what a form draws (its focus bar, its help line)
+// and nothing else: a field shows no check the user did not cause (Huh
+// checks a field it blurs), a form whose design turns errors or help off
+// never shows them, Start again gives the form a fresh one would have in
+// its place, and a form that takes no focus never looks as if it had the
+// keyboard. Each case on the core, and the program frame by frame.
+func TestBlurChangesOnlyWhatIsDrawn(t *testing.T) {
+	const phantom = "cannot be empty"
+	line := func(v, text string) string {
+		for _, l := range strings.Split(v, "\n") {
+			if strings.Contains(l, text) {
+				return l
+			}
+		}
+		t.Fatalf("no line holds %q:\n%s", text, v)
+		return ""
+	}
+	nested := loadDocs(t, "testdata/focus/nested.json")["nested"]
+	twice := mustDoc(t, `{"format":"easel","version":4,"name":"Twice","keys":[{"id":"kn","keys":["tab"],"action":"focusNext"},{"id":"kp","keys":["shift+tab"],"action":"focusPrev"}],
+		"screens":[{"id":"s","name":"S","root":{"id":"r","kind":"container","props":{"width":{"mode":"fill"},"height":{"mode":"fill"}},"children":[
+			{"id":"ti","kind":"textinput","props":{"placeholder":"first"}},
+			{"id":"c1","kind":"instance","props":{"component":"c"}},{"id":"c2","kind":"instance","props":{"component":"c"}}]}}],
+		"components":[{"id":"c","name":"Card","root":{"id":"f","kind":"form","props":{"width":{"mode":"fill"}},"children":[{"id":"g","kind":"formgroup","children":[
+			{"id":"i","kind":"forminput","props":{"title":"Needed","required":true}}]}]}}]}`)
+	helpOff := mustDoc(t, `{"format":"easel","version":4,"name":"Help off","keys":[{"id":"kn","keys":["tab"],"action":"focusNext"}],
+		"screens":[{"id":"s","name":"S","root":{"id":"r","kind":"container","props":{"width":{"mode":"fill"},"height":{"mode":"fill"}},"children":[
+			{"id":"ti","kind":"textinput"},
+			{"id":"f","kind":"form","props":{"showHelp":false,"width":{"mode":"fill"}},"children":[{"id":"g","kind":"formgroup","children":[
+				{"id":"sel","kind":"formselect","props":{"title":"Pick","options":[{"label":"Apple","value":"a"},{"label":"Pear","value":"p"}]}}]}]}]}}]}`)
+	cases := []struct {
+		name   string
+		d      *doc.Document
+		start  string
+		events []Event
+		check  func(v string) string // what is wrong, or ""
+	}{
+		{"first focus", nested, "s1", seq(resize(80, 30), keys("tab", "tab")), func(v string) string {
+			if strings.Contains(v, phantom) {
+				return "the form shows a check its user did not cause"
+			}
+			if !strings.Contains(line(v, "Card in"), "┃") {
+				return "the form that has the keyboard shows no focused field"
+			}
+			return ""
+		}},
+		{"start again while blurred", nested, "s1", seq(resize(80, 30), keys("tab", "tab", "f6", "shift+tab", "f6")), func(v string) string {
+			if strings.Contains(v, phantom) {
+				return "the new form shows a check"
+			}
+			if strings.Contains(line(v, "Card in"), "┃") || strings.Contains(v, "enter next") {
+				return "the new form looks as if it had the keyboard, or shows its help"
+			}
+			return ""
+		}},
+		{"overlay on a form", nested, "s1", seq(resize(80, 30), keys("f5")), func(v string) string {
+			if strings.Contains(v, phantom) {
+				return "the form in the overlay shows a check"
+			}
+			return ""
+		}},
+		{"errors off", loadDocs(t, "testdata/focus/errors_off.json")["errors_off"], "s", seq(resize(60, 14), keys("tab", "enter", "shift+tab", "tab")), func(v string) string {
+			if strings.Contains(v, phantom) {
+				return "a form whose errors are off shows one"
+			}
+			return ""
+		}},
+		{"component twice", twice, "s", seq(resize(60, 20), keys("tab", "tab", "shift+tab")), func(v string) string {
+			if strings.Contains(v, phantom) {
+				return "a copy shows a check"
+			}
+			if strings.Count(v, "┃ Needed") != 1 {
+				return "not one copy shows the keyboard"
+			}
+			return ""
+		}},
+		{"takes no focus", loadDocs(t, "testdata/focus/no_focus.json")["no_focus"], "s", seq(resize(60, 14)), func(v string) string {
+			if strings.Contains(line(v, "Name"), "┃") {
+				return "a form that never takes the keyboard looks as if it had it"
+			}
+			return ""
+		}},
+		{"help while blurred", loadSamples(t)["forms"], "s_two", seq(resize(100, 30)), func(v string) string {
+			if strings.Contains(v, "filter") {
+				return "the poll, without the keyboard, shows its help"
+			}
+			return ""
+		}},
+		{"help back on focus", loadSamples(t)["forms"], "s_two", seq(resize(100, 30), keys("tab", "tab", "tab", "tab")), func(v string) string {
+			if !strings.Contains(v, "filter") {
+				return "the poll, with the keyboard, shows no help"
+			}
+			return ""
+		}},
+		{"help off", helpOff, "s", seq(resize(60, 14), keys("tab")), func(v string) string {
+			if strings.Contains(v, "select") || !strings.Contains(line(v, "Pick"), "┃") {
+				return "a form whose help is off shows it, or the keyboard did not reach it"
+			}
+			return ""
+		}},
+	}
+	runsOf := map[*doc.Document][]run{}
+	for _, c := range cases {
+		// No check shows at any step of the session; the last step is
+		// checked in full.
+		for n := 1; n <= len(c.events); n++ {
+			v := viewOf(t, playCore(t, c.d, c.start, c.events[:n]))
+			if strings.Contains(v, phantom) {
+				t.Errorf("%s, after %d events: a form shows a check its user did not cause:\n%s", c.name, n, v)
+				break
+			}
+			if n == len(c.events) {
+				if why := c.check(v); why != "" {
+					t.Errorf("%s: %s:\n%s", c.name, why, v)
+				}
+			}
+		}
+		runsOf[c.d] = append(runsOf[c.d], run{name: c.name, start: c.start, events: c.events}, run{name: c.name + " held", start: c.start, events: c.events, hold: holdAll(1)})
+	}
+	for d, runs := range runsOf {
+		checkRuns(t, d, runs)
+	}
+}
+
+// TestNoFieldHandsTheTerminalOver: ctrl+e in every field that takes text
+// (Huh's text field opens $EDITOR on it, through Bubble Tea's ExecProcess,
+// whose answer would reach every text field of every form) gives no command
+// that hands the terminal to another program: the core reports one like an
+// unknown command (playCore fails on it), and the generated tests fail on
+// it (cmdExec).
+func TestNoFieldHandsTheTerminalOver(t *testing.T) {
+	d := mustDoc(t, `{"format":"easel","version":4,"name":"Editors","keys":[{"id":"kn","keys":["tab"],"action":"focusNext"}],
+		"screens":[{"id":"s","name":"S","root":{"id":"r","kind":"container","props":{"width":{"mode":"fill"},"height":{"mode":"fill"}},"children":[
+			{"id":"ti","kind":"textinput","props":{"suggestions":[{"text":"gopher"}]}},
+			{"id":"ta","kind":"textarea","props":{"height":{"mode":"fixed","value":3}}},
+			{"id":"li","kind":"itemlist","props":{"height":{"mode":"fixed","value":8}}},
+			{"id":"f","kind":"form","props":{"width":{"mode":"fill"}},"children":[{"id":"g","kind":"formgroup","children":[
+				{"id":"in","kind":"forminput","props":{"title":"In","suggestions":[{"text":"gopher"}]}},
+				{"id":"tx","kind":"formtext","props":{"title":"Text"}},
+				{"id":"se","kind":"formselect","props":{"title":"Sel","options":[{"label":"A","value":"a"},{"label":"B","value":"b"}]}},
+				{"id":"ms","kind":"formmultiselect","props":{"title":"Multi","options":[{"label":"A","value":"a"},{"label":"B","value":"b"}]}}]}]}]}}]}`)
+	ctrlE := keys("ctrl+e")
+	session := seq(resize(80, 40),
+		typedKeys("go"), ctrlE, keys("tab"), // the text input, with a suggestion
+		typedKeys("x"), ctrlE, keys("tab"), // the text area
+		keys("/"), ctrlE, keys("esc", "tab"), // the list, filtering
+		typedKeys("go"), ctrlE, keys("enter"), // the form's input
+		typedKeys("y"), ctrlE, keys("tab"), // its text field
+		keys("/"), ctrlE, keys("esc", "enter"), // its select, filtering
+		keys("/"), ctrlE, keys("esc")) // its multi-select, filtering
+	// Each ctrl+e reaches the field it is for.
+	app := playCore(t, d, "s", session)
+	if f := formOf(t, app, "s", "f"); *f.values[1].(*string) != "y" {
+		t.Fatalf("the session did not reach the form's text field: it holds %q", *f.values[1].(*string))
+	}
+	checkRuns(t, d, []run{{name: "ctrl+e everywhere", start: "s", events: session}})
 }

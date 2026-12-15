@@ -436,7 +436,8 @@ var easel_files = []struct {
 
 // easel_commands classify commands by the name of their function, as the
 // easel core does: 1 answers at once, 2 waits for time, 3 reads the
-// environment, 4 reads a directory.
+// environment, 4 reads a directory, 5 hands the terminal to another
+// program (which no export may do).
 var easel_commands = []struct {
 	name string
 	kind int
@@ -467,6 +468,8 @@ func easel_expand(t *testing.T, cmd tea.Cmd, out []tea.Msg) []tea.Msg {
 	case 1, 4:
 	case 2, 3:
 		return out
+	case 5:
+		t.Fatalf("the program hands the terminal to another program (%s): its callback's message would reach every widget, and easel cannot show it", name)
 	default:
 		t.Fatalf("the program returned a command easel does not know: %s", name)
 	}

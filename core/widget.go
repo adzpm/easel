@@ -204,6 +204,10 @@ type widgetImpl interface {
 	// routed). instanceCode is the same in Go, with fieldTok for the widget.
 	instance(l live) any
 	instanceCode() string
+	// startsFocused: the widget looks as if it had the keyboard until it is
+	// blurred (a form focuses its first field as it starts), so a screen
+	// blurs it when it is no stop of its focus order.
+	startsFocused() bool
 	// events are the widget's events, and verbs what a binding can tell it
 	// to do.
 	events() []*eventImpl
@@ -399,6 +403,8 @@ type widgetOf[T any] struct {
 	// instanceOf, for a kind a verb replaces, is what tells one running
 	// widget from the next (see widgetImpl.instance).
 	instanceOf *instanceOp[T]
+	// focusedAtStart: see widgetImpl.startsFocused.
+	focusedAtStart bool
 	// evs are the widget's events, verbList its verbs and declsOf its
 	// declarations.
 	evs      []*eventImpl
@@ -577,6 +583,8 @@ func (w *widgetOf[T]) instance(l live) any {
 	}
 	return w.instanceOf.fn(&l.(*liveOf[T]).v)
 }
+
+func (w *widgetOf[T]) startsFocused() bool { return w.focusedAtStart }
 
 func (w *widgetOf[T]) instanceCode() string {
 	if w.instanceOf == nil {

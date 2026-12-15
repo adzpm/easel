@@ -199,11 +199,45 @@ func (d *Document) Migrate() error {
 		d.Version = 3
 	}
 	if d.Version == 3 {
-		// Nothing to rewrite: version 4 only adds (forms, Markdown), and
-		// refuses fields it does not know from now on.
+		// Version 4 adds forms and Markdown, and refuses fields it does not
+		// know from now on. Forms existed before version 4 only in builds
+		// that were never released, with props version 4 no longer has: a
+		// file picker field's checks (Huh cannot hold them) and a text
+		// field's external editor (its text reaches every form). They go.
+		dropped := map[string][]string{"formfilepicker": {"required", "ownCheck"}, "formtext": {"editor"}}
+		d.walkAll(func(n *Node) {
+			for _, name := range dropped[n.Kind] {
+				delete(n.Props, name)
+			}
+		})
 		d.Version = 4
 	}
 	return nil
+}
+
+// walkAll calls fn for every node of the document: its screens, their
+// overlays and its components.
+func (d *Document) walkAll(fn func(n *Node)) {
+	visit := func(n *Node) bool {
+		if n != nil {
+			fn(n)
+		}
+		return true
+	}
+	for _, s := range d.Screens {
+		if s == nil {
+			continue
+		}
+		Walk(s.Root, visit)
+		for _, o := range s.Overlays {
+			Walk(o, visit)
+		}
+	}
+	for _, c := range d.Components {
+		if c != nil {
+			Walk(c.Root, visit)
+		}
+	}
 }
 
 // ids returns every ID the document uses, without checking them.

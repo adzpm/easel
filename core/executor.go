@@ -35,6 +35,13 @@ const (
 	cmdTime    // waits for time: left out
 	cmdEnv     // reads the environment: left out
 	cmdDir     // a file picker reads a directory
+	// cmdExec hands the terminal to another program (tea.Exec,
+	// tea.ExecProcess): its callback's message arrives later, outside any
+	// command's return value, so no reply routing sees it, and neither the
+	// canvas nor Play can show it. No generated code may give one: the
+	// runtime reports it like an unknown command, and the generated tests
+	// fail on it.
+	cmdExec
 )
 
 // commandKinds classifies the commands of Bubble Tea and Bubbles by the name
@@ -73,9 +80,9 @@ var commandKinds = []struct {
 	// The size of the window, which a form asks for when it starts: the
 	// program has it already, and the tests send sizes of their own.
 	{"charm.land/bubbletea/v2.RequestWindowSize", cmdEnv},
-	// A text field's external editor runs a program in the terminal.
-	{"charm.land/bubbletea/v2.ExecProcess.", cmdEnv},
-	{"charm.land/bubbletea/v2.Exec.", cmdEnv},
+	// Another program in the terminal (a text field's external editor).
+	{"charm.land/bubbletea/v2.ExecProcess.", cmdExec},
+	{"charm.land/bubbletea/v2.Exec.", cmdExec},
 }
 
 // coreCommands are the runtime's own commands: the messages a binding asks
@@ -148,6 +155,11 @@ func expand(cmd tea.Cmd, out []tea.Msg, unknown func(string)) []tea.Msg {
 	switch classify(cmd) {
 	case cmdRun:
 	case cmdTime, cmdEnv:
+		return out
+	case cmdExec:
+		if unknown != nil {
+			unknown(funcName(cmd) + " (hands the terminal to another program)")
+		}
 		return out
 	default:
 		if unknown != nil {

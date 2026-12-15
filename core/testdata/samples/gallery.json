@@ -1,7 +1,19 @@
 {
   "format": "easel",
-  "version": 1,
+  "version": 4,
   "name": "Gallery",
+  "keys": [
+    {
+      "id": "k_quit",
+      "name": "Quit",
+      "keys": [
+        "q",
+        "ctrl+c"
+      ],
+      "help": "quit",
+      "action": "quit"
+    }
+  ],
   "module": "example.com/gallery",
   "screens": [
     {

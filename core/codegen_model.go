@@ -814,6 +814,12 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 				b.WriteString("\tm." + f + " = -1\n")
 			}
 		}
+		// A form that never takes the keyboard looks as if it had it until
+		// it is blurred.
+		for _, w := range e.gen.a.blurredAtStart(s, stops) {
+			_, blur, _ := w.kind.Widget.impl.focusCode()
+			b.WriteString("\t" + fill(blur, stopExprOf(mi, e.gen, w.insts, w.node), "") + "\n")
+		}
 		if len(stops) > 0 {
 			b.WriteString("\t" + setFocus("0", "1") + "\n")
 		}

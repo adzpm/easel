@@ -4487,11 +4487,6 @@
                     "title": "Description",
                     "type": "string"
                   },
-                  "editor": {
-                    "description": "ctrl+e opens $EDITOR in the program. Play cannot open one: there the key does nothing.",
-                    "title": "External editor",
-                    "type": "boolean"
-                  },
                   "lineNumbers": {
                     "title": "Line numbers",
                     "type": "boolean"

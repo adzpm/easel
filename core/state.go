@@ -588,10 +588,47 @@ func (a *analysis) newScreen(s *doc.Screen) *screenState {
 		}
 	}
 	st.handlesKeys = len(st.keys) > 0 || len(st.stops) > 0
+	for _, w := range a.blurredAtStart(s, st.stops) {
+		st.model.widgetOn(w.insts, w.node).blur()
+	}
 	if len(st.stops) > 0 {
 		st.setFocus(0, 1)
 	}
 	return st
+}
+
+// blurredAtStart are the widgets of a screen that look as if they had the
+// keyboard as they start (a form focuses its first field) but are no stop
+// of its focus order (a form that does not take focus): the screen blurs
+// them when it is made, as the generated constructor does.
+func (a *analysis) blurredAtStart(s *doc.Screen, stops []focusStop) []focusStop {
+	stop := map[string]bool{}
+	for _, st := range stops {
+		stop[st.path] = true
+	}
+	var out []focusStop
+	var walk func(roots []*doc.Node, insts []*doc.Node)
+	walk = func(roots []*doc.Node, insts []*doc.Node) {
+		for _, n := range a.widgetNodes(roots...) {
+			if n.Kind == "instance" {
+				walk([]*doc.Node{a.doc.Component(instanceRef(n)).Root}, append(append([]*doc.Node(nil), insts...), n))
+				continue
+			}
+			k := a.reg.Kind(n.Kind)
+			if !k.Widget.impl.startsFocused() {
+				continue
+			}
+			ids := make([]string, len(insts))
+			for i, in := range insts {
+				ids[i] = in.ID
+			}
+			if path := doc.FocusPath(ids, n.ID); !stop[path] {
+				out = append(out, focusStop{path: path, node: n, kind: k, insts: insts})
+			}
+		}
+	}
+	walk(append([]*doc.Node{s.Root}, s.Overlays...), nil)
+	return out
 }
 
 // init mirrors the generated Init: the commands of the widgets, in order.
