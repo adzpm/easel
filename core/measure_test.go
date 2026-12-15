@@ -14,7 +14,7 @@ func FuzzSize(f *testing.F) {
 	for _, s := range []string{
 		"", "a", "\x1b[31mab\x1b[m\ncdé", "日本\n\x1b]8;;x\x07a", "a\tb", "\x1b[1;38;2;1;2;3mxyz\x1b[0m  ",
 		"\x1b[ 1mX", "\x1b[ mX", "\x1b[1 mX", "\x1b[?25hX", "\x1b[<0;1;2MX", "\x1b[1:2mX", "\x1b[1\x07mX", "\x1b[", "\x1b",
-		"\x7f\x00\r\n", "​", "👍🏽", "\x1bPq\x1b\\x", "\x1b[38:2::1:2:3mx", "\x9b31mX",
+		"\x7f\x00\r\n", "\u200b", "👍🏽", "\x1bPq\x1b\\x", "\x1b[38:2::1:2:3mx", "\x9b31mX",
 	} {
 		f.Add(s)
 	}

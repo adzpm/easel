@@ -954,7 +954,6 @@ func (app *App) broadcast(msg tea.Msg) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-
 // Run sends a message, then the messages its commands lead to (see
 // executor.go), until there are none, the program quits or crashes.
 func (app *App) Run(msg tea.Msg) {

@@ -1372,7 +1372,6 @@ func screenFieldOf(screens []*screenGen, id string) string {
 	return ""
 }
 
-
 // stopExprOf is the Go expression of a widget of a screen model, through
 // the stateful components that lead to it.
 func stopExprOf(mi *modelInfo, g *generator, insts []*doc.Node, n *doc.Node) string {

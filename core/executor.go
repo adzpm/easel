@@ -215,8 +215,8 @@ func routedOf(cmd tea.Cmd) (*routed, bool) {
 		return nil, false
 	}
 	type methodValue struct {
-		fn uintptr
-		r  *routed
+		_ uintptr // the code
+		r *routed
 	}
 	return (*(**methodValue)(unsafe.Pointer(&cmd))).r, true
 }
