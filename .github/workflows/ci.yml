@@ -22,8 +22,8 @@ env:
   GOGC: "400"
 
 jobs:
-  # Documentation alone (Markdown, docs/, images outside web/) runs none of
-  # the Go and web jobs.
+  # Documentation alone (Markdown at the top of the repository, and docs/)
+  # runs none of the Go and web jobs.
   changes:
     name: What changed
     runs-on: ubuntu-latest
@@ -49,8 +49,9 @@ jobs:
           code=$([ -s "$RUNNER_TEMP/changed" ] && echo false || echo true)
           while read -r f; do
             case "$f" in
-              web/*) code=true ;;
-              docs/* | *.md | *.png | *.jpg | *.jpeg | *.gif | *.svg | *.webp) ;;
+              docs/*) ;;
+              */*) code=true ;;
+              *.md) ;;
               *) code=true ;;
             esac
           done < "$RUNNER_TEMP/changed"
@@ -128,6 +129,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: core-part-${{ matrix.part }}
+          overwrite: true
           path: |
             ${{ runner.temp }}/part.json
             ${{ runner.temp }}/list.txt
@@ -172,7 +174,7 @@ jobs:
         with:
           version: v2.16.0
       - name: go test (every package but the core)
-        run: go list ./... | grep -v '/core$' | xargs go test -race -count=1 -timeout 10m
+        run: go list ./... | grep -vx 'github.com/adzpm/easel/core' | xargs go test -race -count=1 -timeout 10m
       # The core's fast measure against Lip Gloss's, over any bytes.
       - name: Fuzz the fast measure (60 s)
         run: go test -run '^$' -fuzz FuzzSize -fuzztime 60s ./core
@@ -229,7 +231,9 @@ jobs:
           EASEL_LINT: "1"
           PART: ${{ matrix.part }}
         run: |
-          export EASEL_SEED_BASE=$(( GITHUB_RUN_NUMBER * 1000 + GITHUB_RUN_ATTEMPT * 300 + (PART - 1) * 20 ))
+          # The run's number only: a part run again replays its seeds, and
+          # the parts of a run still follow each other.
+          export EASEL_SEED_BASE=$(( GITHUB_RUN_NUMBER * 1000 + (PART - 1) * 20 ))
           export EASEL_SWEEP_STATS="$RUNNER_TEMP/sweep.json"
           echo "seed base $EASEL_SEED_BASE"
           go test -count=1 -timeout 18m -run '^TestInvariantSeeds$' ./core
@@ -237,6 +241,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sweep-part-${{ matrix.part }}
+          overwrite: true
           path: ${{ runner.temp }}/sweep.json
           retention-days: 7
 

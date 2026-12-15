@@ -104,9 +104,9 @@ func inShard(name string) bool {
 	return int(h.Sum32()%uint32(shard.n)) == shard.i-1
 }
 
-// packageTests lists the tests and fuzz targets the package's test files
-// declare, as go test finds them (cmd/shardcheck compares the parts with
-// go test -list).
+// packageTests lists the tests, fuzz targets and examples the package's
+// test files declare, as go test finds them (cmd/shardcheck compares the
+// parts with go test -list).
 func packageTests(dir string) ([]string, error) {
 	files, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
 	if err != nil {
@@ -121,10 +121,14 @@ func packageTests(dir string) ([]string, error) {
 		}
 		for _, d := range file.Decls {
 			fn, ok := d.(*ast.FuncDecl)
-			if !ok || fn.Recv != nil || fn.Type.Params.NumFields() != 1 {
+			if !ok || fn.Recv != nil {
 				continue
 			}
-			for _, prefix := range []string{"Test", "Fuzz"} {
+			for _, prefix := range []string{"Test", "Fuzz", "Example"} {
+				// A test or fuzz target takes one parameter, an example none.
+				if (prefix == "Example") != (fn.Type.Params.NumFields() == 0) {
+					continue
+				}
 				if rest, ok := strings.CutPrefix(fn.Name.Name, prefix); ok && fn.Name.Name != "TestMain" && (rest == "" || !isLower(rest[0])) {
 					names = append(names, fn.Name.Name)
 				}
