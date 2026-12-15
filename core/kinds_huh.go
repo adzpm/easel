@@ -457,12 +457,16 @@ func registerForm(r *Registry) {
 				return nil
 			}
 			quit := yieldQuit(t.form, t.keys, msg)
+			field := t.form.GetFocusedField()
 			form, cmd := t.form.Update(msg)
 			t.keys.Quit.SetEnabled(quit)
 			if f, ok := form.(*huh.Form); ok {
 				t.form = f
 			}
-			t.keepBlurred()
+			// Huh focused another field (a move of its own arriving late).
+			if t.form.GetFocusedField() != field {
+				t.keepBlurred()
+			}
 			return cmd
 		},
 		keysWhen: &keyWhen[T]{

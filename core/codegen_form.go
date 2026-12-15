@@ -149,12 +149,16 @@ func (f %[1]s) Update(msg tea.Msg) (%[1]s, tea.Cmd) {%[4]s
 	if k, ok := msg.(tea.KeyPressMsg); ok && quit && key.Matches(k, f.keys.Quit) && key.Matches(k, f.form.KeyBinds()...) {
 		f.keys.Quit.SetEnabled(false)
 	}
+	field := f.form.GetFocusedField()
 	form, cmd := f.form.Update(msg)
 	f.keys.Quit.SetEnabled(quit)
 	if form, ok := form.(*huh.Form); ok {
 		f.form = form
 	}
-	f.keepBlurred()
+	// Huh focused another field (a move of its own arriving late).
+	if f.form.GetFocusedField() != field {
+		f.keepBlurred()
+	}
 	return f, cmd
 }`, name, what, declTok(valuesKey), drops)
 		}},
