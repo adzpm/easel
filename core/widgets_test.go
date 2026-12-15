@@ -3,6 +3,7 @@ package core
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -151,6 +152,7 @@ func TestFilePickerReadsLikeBubbles(t *testing.T) {
 	if err := WriteSamples(Builtin, d, root); err != nil {
 		t.Fatal(err)
 	}
+	samples := analyze(Builtin, d).samples()
 	for _, hidden := range []bool{false, true} {
 		for _, dir := range []string{"work/files", "work/files/docs", "work/files/src", "work", "missing"} {
 			// The real picker, in the sample directory.
@@ -170,14 +172,31 @@ func TestFilePickerReadsLikeBubbles(t *testing.T) {
 			if m := (diskFS{root: "/"}).answer(readRequest{model: &core, dir: core.CurrentDirectory, hidden: hidden}).(pickerDirMsg); m.err == nil {
 				setPickerFiles(&core, m.entries)
 			}
+			// The browser's: the sample files in memory (virtualFS), as the
+			// canvas and Play read them.
+			virt := filepicker.New()
+			virt.CurrentDirectory = dir
+			virt.ShowHidden = hidden
+			virt.AutoHeight = false
+			virt.SetHeight(4)
+			if m, ok := samples.answer(readRequest{model: &virt, dir: dir, hidden: hidden}).(pickerDirMsg); ok && m.err == nil {
+				setPickerFiles(&virt, m.entries)
+			}
 			for _, k := range []string{"", "j", "j", "G", "k"} {
 				if k != "" {
 					msg, _ := ParseKey(k)
 					real, _ = real.Update(msg)
 					core, _ = core.Update(msg)
+					virt, _ = virt.Update(msg)
 				}
 				if real.View() != core.View() {
 					t.Fatalf("%s (hidden %t) after %q:\nreal %q\ncore %q", dir, hidden, k, real.View(), core.View())
+				}
+				// A directory measures what the file system says (4096 bytes
+				// on most Linux file systems, 64 and more on macOS); the
+				// samples say 4096.
+				if got, want := dirSizes.ReplaceAllString(virt.View(), "$1 <dir>"), dirSizes.ReplaceAllString(real.View(), "$1 <dir>"); got != want {
+					t.Fatalf("%s (hidden %t) after %q, in memory and on disk:\ndisk   %q\nmemory %q", dir, hidden, k, want, got)
 				}
 			}
 		}
@@ -185,8 +204,7 @@ func TestFilePickerReadsLikeBubbles(t *testing.T) {
 	// The sample files in the browser are the same files: names, kinds,
 	// modes and sizes (directories measure what the file system says,
 	// 4096 bytes on most Linux file systems).
-	v := analyze(Builtin, d).samples()
-	for dir, entries := range v {
+	for dir, entries := range samples {
 		disk, err := os.ReadDir(filepath.Join(root, dir))
 		if err != nil {
 			t.Fatal(err)
@@ -405,3 +423,6 @@ func TestRepliesGoBackToTheirWidget(t *testing.T) {
 		}
 	}
 }
+
+// dirSizes matches the size of a directory in a file picker's view.
+var dirSizes = regexp.MustCompile(`(d[rwx-]{9}(?:\x1b\[[0-9;]*m)*)(?:\s|\x1b\[[0-9;]*m)*[0-9.]+[kMGT]?B`)
