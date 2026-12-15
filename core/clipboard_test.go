@@ -64,7 +64,8 @@ func TestClipboardPasteReachesOneWidget(t *testing.T) {
 				env = append(env, e)
 			}
 		}
-		cmd.Env = append(env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "EASEL_FAKE_CLIPBOARD="+bin)
+		env = append(env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "EASEL_FAKE_CLIPBOARD="+bin)
+		cmd.Env = env
 		out, err := cmd.CombinedOutput()
 		if err != nil || !strings.Contains(string(out), "PASS") {
 			t.Fatalf("with the fake clipboard: %v\n%s", err, out)
