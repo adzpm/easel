@@ -458,17 +458,24 @@ func paginatorSetup(p Props) []op[paginator.Model] {
 	if page := min(p.Int("page"), p.Int("pages")) - 1; page > 0 {
 		ops = append(ops, opf(func(t *T) { t.Page = page }, "\x00.Page = %d", page))
 	}
+	// A colored dot ends with a reset: on a background, every dot then
+	// carries the background, the plain one too, or the cells after the
+	// colored dot show the terminal's (see behind).
+	colored := p.String("activeColor") != "" || p.String("inactiveColor") != ""
 	dot := func(prop, field string, glyph string, set func(*T, string)) {
-		if c := p.String(prop); c != "" {
-			// A colored dot ends with a reset: on a background, it carries
-			// the background, as the dots after it then do (see behind).
-			st, code := lipgloss.NewStyle().Foreground(lipgloss.Color(c)), "lipgloss.NewStyle().Foreground("+colorCode(c)+")"
-			if p.bg != "" {
-				st, code = st.Background(lipgloss.Color(p.bg)), code+".Background("+colorCode(p.bg)+")"
-			}
-			v := st.Render(glyph)
-			ops = append(ops, opf(func(t *T) { set(t, v) }, "\x00.%s = %s.Render(%s)", field, code, strconv.Quote(glyph)))
+		c := p.String(prop)
+		if c == "" && (p.bg == "" || !colored) {
+			return
 		}
+		st, code := lipgloss.NewStyle(), "lipgloss.NewStyle()"
+		if c != "" {
+			st, code = st.Foreground(lipgloss.Color(c)), code+".Foreground("+colorCode(c)+")"
+		}
+		if p.bg != "" {
+			st, code = st.Background(lipgloss.Color(p.bg)), code+".Background("+colorCode(p.bg)+")"
+		}
+		v := st.Render(glyph)
+		ops = append(ops, opf(func(t *T) { set(t, v) }, "\x00.%s = %s.Render(%s)", field, code, strconv.Quote(glyph)))
 	}
 	dot("activeColor", "ActiveDot", "•", func(t *T, v string) { t.ActiveDot = v })
 	dot("inactiveColor", "InactiveDot", "○", func(t *T, v string) { t.InactiveDot = v })
