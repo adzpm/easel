@@ -47,10 +47,16 @@ jobs:
       - name: Fuzz the fast measure (60 s)
         run: go test -run '^$' -fuzz FuzzSize -fuzztime 60s ./core
 
+  # 240 new seeds on every run, in two shards of 120 side by side: one job
+  # of 240 took about 50 minutes on a runner, too close to any limit.
   sweep:
-    name: Go (seed sweep of the invariant)
+    name: Go (seed sweep of the invariant, ${{ matrix.shard }} of 2)
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,12 +74,13 @@ jobs:
       # and EASEL_SEEDS=1 EASEL_SEED_BASE=<seed> replays it.
       - name: Random documents and sessions held to the invariant
         env:
-          EASEL_SEEDS: '240'
+          EASEL_SEEDS: '120'
           EASEL_LINT: '1'
+          SHARD: ${{ matrix.shard }}
         run: |
-          export EASEL_SEED_BASE=$(( GITHUB_RUN_NUMBER * 1000 + GITHUB_RUN_ATTEMPT * 300 ))
+          export EASEL_SEED_BASE=$(( GITHUB_RUN_NUMBER * 1000 + GITHUB_RUN_ATTEMPT * 300 + (SHARD - 1) * 120 ))
           echo "seed base $EASEL_SEED_BASE"
-          go test -count=1 -timeout 50m -run TestInvariantSeeds ./core
+          go test -count=1 -timeout 40m -run TestInvariantSeeds ./core
 
   security:
     name: Trivy filesystem scan
