@@ -38,7 +38,7 @@ jobs:
       - name: go test (includes the code export invariant, with go mod tidy and golangci-lint on the exports)
         env:
           EASEL_LINT: '1'
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -timeout 40m ./...
       # The core's fast measure against Lip Gloss's, over any bytes.
       - name: Fuzz the fast measure (60 s)
         run: go test -run '^$' -fuzz FuzzSize -fuzztime 60s ./core
