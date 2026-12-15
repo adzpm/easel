@@ -33,9 +33,12 @@ const MiB = 1024 * 1024;
 // raw, 3.42 MiB gzip. The budget goes to 14.6 MiB raw, 3.5 MiB gzip.
 export const budget = { raw: 14.6 * MiB, gzip: 3.5 * MiB };
 // The Markdown renderer (Glamour, with its syntax highlighter's lexers and
-// its image support) is its own binary, which the editor loads only for a
-// design that has a Markdown block: it never counts towards the first
-// load. Stage 3 measures 29.35 MiB raw, 6.71 MiB gzip.
+// its image support) is its own binary, which the editor loads, after the
+// core, only for a design that has a Markdown block. The six-module sample
+// a first visit opens has two: since stage 4 a first visit loads it too,
+// the core first (the canvas draws, Markdown blocks show their source),
+// then the renderer (the README's known limits give the times). Stage 3
+// measures 29.35 MiB raw, 6.71 MiB gzip.
 export const glamourBudget = { raw: 29.6 * MiB, gzip: 6.8 * MiB };
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');

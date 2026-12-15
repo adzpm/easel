@@ -90,16 +90,16 @@ export function recoveryFile(raw: string): string {
   return raw;
 }
 
-/** What changed for a design made with an earlier version of easel. */
 /**
- * What changed for a document made with an earlier easel: the note about
- * backgrounds only when the document has one.
+ * What changed for a document made with an earlier easel: each note only
+ * when the document has what it is about.
  */
-export function migrationNote(version: number, backgrounds: boolean, progress = false): string {
+export function migrationNote(version: number, backgrounds: boolean, progress = false, lists = false): string {
   const changes: string[] = [];
   if (version <= 1) changes.push('it now quits on q and ctrl+c through an app key binding');
   if (version <= 2 && backgrounds) changes.push('backgrounds now fill the gaps between blocks');
   if (version <= 4 && progress) changes.push('progress bars now fill to their percent with their own spring as their screen shows');
+  if (version <= 4 && lists) changes.push('a list too short for its title, help and "No items." now draws only its height (its last lines go)');
   if (!changes.length) return 'It was made with an earlier easel and opens as it was.';
   return `It was made with an earlier easel: ${changes.join(', and ')}.`;
 }
@@ -249,7 +249,7 @@ export class Editor {
     // The original is kept: save the project in the current version.
     if (migrated) {
       this.persist();
-      this.say(migrationNote(this.savedVersion, D.hasBackgrounds(this.doc), D.hasKind(this.doc, 'progress')) + ' The original is kept in this browser.');
+      this.say(migrationNote(this.savedVersion, D.hasBackgrounds(this.doc), D.hasKind(this.doc, 'progress'), D.hasKind(this.doc, 'itemlist')) + ' The original is kept in this browser.');
     }
     if (typeof window !== 'undefined') {
       window.addEventListener('storage', (e) => {
@@ -1624,7 +1624,7 @@ export class Editor {
     if (!this.edit((d) => D.replaceDocument(d, doc), undefined, `Opening ${fileName}`)) return;
     this.recovery = null;
     this.show({ type: 'screen', id: doc.screens[0].id });
-    this.say(version && version < doc.version ? `Opened ${fileName}. ${migrationNote(version, D.hasBackgrounds(doc), D.hasKind(doc, 'progress'))} The file is unchanged.` : `Opened ${fileName}`);
+    this.say(version && version < doc.version ? `Opened ${fileName}. ${migrationNote(version, D.hasBackgrounds(doc), D.hasKind(doc, 'progress'), D.hasKind(doc, 'itemlist'))} The file is unchanged.` : `Opened ${fileName}`);
   }
 
   fileName(): string {

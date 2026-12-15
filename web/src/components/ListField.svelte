@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NumberInput from './NumberInput.svelte';
   import type { ListItem, PropSpec } from '../lib/types';
 
   /**
@@ -80,14 +81,12 @@
         {#if f.type === 'bool'}
           <span class="bool"><input type="checkbox" aria-label="{f.label} {i + 1}" checked={!!item[f.name]} onchange={(e) => set(i, f.name, e.currentTarget.checked)} /></span>
         {:else if f.type === 'int'}
-          <input
-            type="number"
+          <NumberInput
             class="num"
-            aria-label="{f.label} {i + 1}"
+            label="{f.label} {i + 1}"
             value={item[f.name] as number}
-            min={f.min}
-            max={f.max}
-            oninput={(e) => set(i, f.name, Math.max(f.min ?? -Infinity, Math.min(f.max ?? Infinity, Math.round(+e.currentTarget.value || 0))), true)}
+            rule={{ what: f.label, min: f.min, max: f.max, whole: true }}
+            onvalue={(v) => set(i, f.name, v, true)}
           />
         {:else if f.type === 'enum'}
           <select aria-label="{f.label} {i + 1}" value={item[f.name]} onchange={(e) => set(i, f.name, e.currentTarget.value)}>
@@ -159,7 +158,7 @@
     min-width: 0;
   }
 
-  .item .num {
+  .item :global(.num) {
     width: 46px;
     flex: none;
   }

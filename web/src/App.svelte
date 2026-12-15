@@ -3,6 +3,7 @@
   import { AssetError, Core } from './lib/core';
   import { Editor } from './lib/editor.svelte';
   import { download, pickFile } from './lib/files';
+  import { refusals } from './lib/numbers';
   import Sidebar from './components/Sidebar.svelte';
   import Workspace from './components/Workspace.svelte';
   import Inspector from './components/Inspector.svelte';
@@ -27,6 +28,8 @@
         document.fonts.load('italic bold 14px "JetBrains Mono"'),
       ]);
       editor = new Editor(core);
+      const e = editor;
+      refusals.say = (text) => e.say(text, 'error');
     } catch (e) {
       // Only easel's own messages are shown: any other error (a script of
       // the page that failed) is said in plain words.

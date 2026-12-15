@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NumberInput from './NumberInput.svelte';
   import type { Editor } from '../lib/editor.svelte';
   import type { Action, Binding } from '../lib/types';
   import { keyLabel, keystroke } from '../lib/keys';
@@ -65,7 +66,7 @@
   // The widgets of the screen that have events, with their events, and the
   // blocks with motion, which come to rest: what an event binding can run
   // on.
-  const REST = { name: 'rest', label: 'Came to rest', help: 'Its spring came to rest: an exit animation can close an overlay or change screens next.' };
+  const REST = { name: 'rest', label: 'Came to rest', help: 'Its spring came to rest: an exit animation can close an overlay or change screens next. Sent to where it already is, it does not move and this does not fire.' };
   const sources = $derived.by(() => {
     // The design's frame lists them; Play's does not.
     const r = editor.design;
@@ -91,6 +92,18 @@
   }
 
   /** What a binding does, in a few words. */
+  /** The whole row as words, for its title: the panel may cut it. */
+  function rowTitle(b: Binding): string {
+    let trigger: string;
+    if (b.event) {
+      const ev = eventOf(b);
+      trigger = ev ? `${ev.label}: ${ev.event.label.toLowerCase()}${b.event.at ? ' ' + REST_AT.find((x) => x.value === b.event?.at)?.label : ''}` : '?';
+    } else {
+      trigger = (b.keys ?? []).map(keyLabel).join(', ');
+    }
+    return `${b.name || (b.event ? 'Event' : 'Key')} (${trigger}): ${summary(b)}`;
+  }
+
   function summary(b: Binding): string {
     switch (b.action) {
       case 'screen':
@@ -151,6 +164,7 @@
         class="row"
         aria-expanded={open}
         aria-label="Edit the binding {name(b)}"
+        title={rowTitle(b)}
         onclick={() => (editor.openBinding = open ? null : b.id)}
       >
         <span class="bn">{b.name || (b.event ? 'Event' : 'Key')}</span>
@@ -282,36 +296,24 @@
                 {/each}
               </select>
               {#if b.verb !== 'back'}
-                <input
+                <NumberInput
                   class="num mono"
-                  type="number"
-                  min="-1000"
-                  max="1000"
-                  step="1"
-                  aria-label="Cells {name(b)} moves it to"
+                  label="Cells {name(b)} moves it to"
                   value={b.value ?? 0}
-                  onchange={(e) => {
-                    const v = Math.round(Number(e.currentTarget.value));
-                    if (Number.isFinite(v) && v >= -1000 && v <= 1000) editor.updateBinding(scope, b.id, { value: v }, false);
-                  }}
+                  rule={{ what: 'The cells it moves to', min: -1000, max: 1000, whole: true }}
+                  onvalue={(v) => editor.updateBinding(scope, b.id, { value: v }, false)}
                 /><span class="unit">cells</span>
               {/if}
             </div>
           {:else if b.action === 'widget' && verbOf(b)?.verb.value}
             {@const vv = verbOf(b)!.verb.value!}
             <div class="line">
-              <input
+              <NumberInput
                 class="num mono"
-                type="number"
-                min={vv.min}
-                max={vv.max}
-                step="1"
-                aria-label="Value of {name(b)}"
+                label="Value of {name(b)}"
                 value={b.value ?? vv.default}
-                onchange={(e) => {
-                  const v = Math.round(Number(e.currentTarget.value));
-                  if (Number.isFinite(v) && v >= vv.min && v <= vv.max) editor.updateBinding(scope, b.id, { value: v }, false);
-                }}
+                rule={{ what: 'The value', min: vv.min, max: vv.max, whole: true }}
+                onvalue={(v) => editor.updateBinding(scope, b.id, { value: v }, false)}
               /><span class="unit">{vv.unit}</span>
             </div>
           {/if}
@@ -343,7 +345,7 @@
 </div>
 
 <style>
-  .num {
+  .line :global(.num) {
     width: 64px;
   }
 
@@ -371,7 +373,13 @@
     margin: 0 0 4px;
     padding: 0;
     display: grid;
+    /* A row is as wide as the panel: what does not fit ends in an ellipsis. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 1px;
+  }
+
+  .binding {
+    min-width: 0;
   }
 
   .binding.open {

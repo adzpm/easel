@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Editor } from '../lib/editor.svelte';
+  import NumberInput from './NumberInput.svelte';
   import type { EaselNode, Kind, Motion, MoveProp, Size } from '../lib/types';
 
   /**
@@ -27,11 +28,6 @@
   function set(patch: Partial<Motion>, typing?: string) {
     if (!motion) return;
     editor.setMotion(node.id, { ...motion, ...patch }, typing);
-  }
-
-  function num(v: string, min: number, max: number, whole: boolean): number | undefined {
-    const n = whole ? Math.round(Number(v)) : Number(v);
-    return v.trim() !== '' && Number.isFinite(n) && n >= min && n <= max ? n : undefined;
   }
 
   function designed(): number {
@@ -70,21 +66,15 @@
     </div>
     <div class="row" title="Where the block is drawn at rest, in cells: on the canvas, and where it comes back to.">
       <label for="motion-value">Designed</label>
-      <input
+      <NumberInput
         id="motion-value"
         class="mono"
-        type="number"
-        step="1"
-        min={motion.prop === 'x' || motion.prop === 'y' ? -1000 : 0}
-        max="1000"
         value={designed()}
-        onchange={(e) => {
-          const v = num(e.currentTarget.value, motion.prop === 'x' || motion.prop === 'y' ? -1000 : 0, 1000, true);
-          if (v !== undefined) setDesigned(v);
-        }}
+        rule={{ what: 'The designed value', min: motion.prop === 'x' || motion.prop === 'y' ? -1000 : 0, max: 1000, whole: true }}
+        onvalue={setDesigned}
       />
     </div>
-    <div class="row" title="Each time its screen or overlay shows, the block starts here and moves to its designed value.">
+    <div class="row" title="Every time its screen or its overlay shows, the block starts here and moves to its designed value: also after a binding moved it elsewhere.">
       <label for="motion-from">Appears from</label>
       <div class="control">
         <input
@@ -94,22 +84,13 @@
           onchange={(e) => set({ from: e.currentTarget.checked ? designed() + (motion.prop === 'x' ? -10 : motion.prop === 'y' ? 3 : -designed()) : undefined })}
         />
         {#if motion.from !== undefined}
-          <input
-            id="motion-from"
-            class="mono"
-            type="number"
-            step="1"
-            min="-1000"
-            max="1000"
-            value={motion.from}
-            onchange={(e) => {
-              const v = num(e.currentTarget.value, -1000, 1000, true);
-              if (v !== undefined) set({ from: v }, 'from');
-            }}
-          />
+          <NumberInput id="motion-from" class="mono" value={motion.from} rule={{ what: 'Appears from', min: -1000, max: 1000, whole: true }} onvalue={(v) => set({ from: v }, 'from')} />
         {/if}
       </div>
     </div>
+    {#if motion.from !== undefined}
+      <p class="hint">It starts there every time its screen or overlay shows.</p>
+    {/if}
     <div class="row">
       <label for="motion-preset">Spring</label>
       <select
@@ -128,34 +109,24 @@
     </div>
     <div class="row" title="The spring's angular frequency: how fast it moves ({springs.minFrequency} to {springs.maxFrequency}).">
       <label for="motion-frequency">Frequency</label>
-      <input
+      <NumberInput
         id="motion-frequency"
         class="mono"
-        type="number"
-        step="0.5"
-        min={springs.minFrequency}
-        max={springs.maxFrequency}
+        step={0.5}
         value={motion.frequency}
-        onchange={(e) => {
-          const v = num(e.currentTarget.value, springs.minFrequency, springs.maxFrequency, false);
-          if (v !== undefined) set({ frequency: v }, 'frequency');
-        }}
+        rule={{ what: 'The frequency', min: springs.minFrequency, max: springs.maxFrequency }}
+        onvalue={(v) => set({ frequency: v }, 'frequency')}
       />
     </div>
     <div class="row" title="The spring's damping ratio: 1 comes to rest without passing its target, below 1 it overshoots ({springs.minDamping} to {springs.maxDamping}).">
       <label for="motion-damping">Damping</label>
-      <input
+      <NumberInput
         id="motion-damping"
         class="mono"
-        type="number"
-        step="0.05"
-        min={springs.minDamping}
-        max={springs.maxDamping}
+        step={0.05}
         value={motion.damping}
-        onchange={(e) => {
-          const v = num(e.currentTarget.value, springs.minDamping, springs.maxDamping, false);
-          if (v !== undefined) set({ damping: v }, 'damping');
-        }}
+        rule={{ what: 'The damping', min: springs.minDamping, max: springs.maxDamping }}
+        onvalue={(v) => set({ damping: v }, 'damping')}
       />
     </div>
     <div class="actions">
@@ -179,6 +150,12 @@
 
   h3 {
     margin: 0 0 8px;
+  }
+
+  .hint {
+    margin: -2px 0 6px 84px;
+    color: var(--text-faint);
+    font-size: 10.5px;
   }
 
   .row {
@@ -209,7 +186,7 @@
     align-items: center;
   }
 
-  .motion input[type='number'] {
+  .motion :global(input:not([type='checkbox'])) {
     width: 72px;
   }
 
