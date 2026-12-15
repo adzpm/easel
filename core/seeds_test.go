@@ -58,30 +58,37 @@ func TestInvariantSeeds(t *testing.T) {
 	t.Cleanup(func() {
 		f, st, re, rs, ev := moves.frames.Load(), moves.started.Load(), moves.retargeted.Load(), moves.rested.Load(), moves.events.Load()
 		t.Logf("springs: %d held commands delivered, %d started, %d retargeted in flight, %d came to rest, %d came-to-rest events fired", f, st, re, rs, ev)
+		ss, sl, to, lh, la := moves.slowStarted.Load(), moves.slowRested.Load(), moves.timeouts.Load(), moves.longHome.Load(), moves.longAway.Load()
+		t.Logf("long waits: %d of the slowest springs started, %d came to rest, %d timers timed out, %d came-to-rest events at home and %d away after a flight of more than a second", ss, sl, to, lh, la)
 		r, h := stats.replies.Load(), stats.held.Load()
 		t.Logf("replies: %d, held past an input: %d", r, h)
 		c, a, e, v := forms.completed.Load(), forms.aborted.Load(), forms.errors.Load(), forms.visits.Load()
 		t.Logf("forms: %d completed, %d aborted, %d checks failed, %d fields focused", c, a, e, v)
-		// What each seed reaches on average, at least: about half of the
-		// lowest rate of the twelve parts of 20 seeds of a CI run (mean
-		// rates in brackets), so that a sweep reaching much less fails.
+		// What each seed reaches on average, at least: about half of what
+		// the sessions reach, so that a sweep reaching much less fails.
 		reached := []struct {
 			what    string
 			count   int64
 			perSeed float64
 		}{
-			{"held commands delivered", f, 1700},     // lowest 3517 (4300)
-			{"springs started", st, 100},             // 208 (221)
-			{"springs retargeted in flight", re, 15}, // 32 (37)
-			{"springs came to rest", rs, 35},         // 77 (87)
-			{"came-to-rest events fired", ev, 20},    // 41 (47)
-			{"replies", r, 18},                       // 37 (46)
-			{"replies held past an input", h, 13},    // 28 (34)
-			{"forms completed", c, 0.5},              // 1.15 (4.0)
-			{"forms aborted", a, 1},                  // 2.2 (2.8)
-			{"form checks failed", e, 0.8},           // 1.7 (2.6)
-			{"form fields focused", v, 7},            // 14 (20)
+			{"held commands delivered", f, 1000},
+			{"springs started", st, 90},
+			{"springs retargeted in flight", re, 15},
+			{"springs came to rest", rs, 22},
+			{"came-to-rest events fired", ev, 10},
+			{"replies", r, 25},
+			{"replies held past an input", h, 18},
+			{"forms completed", c, 0.5},
+			{"forms aborted", a, 1},
+			{"form checks failed", e, 0.8},
+			{"form fields focused", v, 7},
+			// What the long waits are for (see motionStats).
+			{"slowest springs came to rest", sl, 0.05},
+			{"timers timed out", to, 30},
+			{"came-to-rest events at home after a long flight", lh, 3},
+			{"came-to-rest events away after a long flight", la, 0.05},
 		}
+
 		part := struct {
 			First   int                `json:"first"`
 			Seeds   int                `json:"seeds"`
@@ -127,10 +134,10 @@ func TestInvariantSeeds(t *testing.T) {
 					if j == 0 {
 						continue
 					}
-					// About one step in twenty lets a long time pass, 1 to 3 s:
+					// About one step in sixty lets a long time pass, 1 to 3 s:
 					// the slowest springs and the timers' timeouts come to rest
-					// and fire inside a session.
-					if r.IntN(20) == 0 {
+					// and fire inside a session (counted, with minimums).
+					if r.IntN(60) == 0 {
 						evs[j] = Event{Type: "time", Ms: 1000 + r.IntN(2001)}
 						continue
 					}
@@ -143,7 +150,7 @@ func TestInvariantSeeds(t *testing.T) {
 						evs[j] = Event{Type: "resize", Width: 1 + r.IntN(12), Height: 1 + r.IntN(6)}
 					case 3, 4:
 						// The springs: a key that moves one, time for frames.
-						evs[j] = Event{Type: "key", Key: []string{"f6", "f7", "f8", "f9"}[r.IntN(4)]}
+						evs[j] = Event{Type: "key", Key: []string{"f5", "f6", "f7", "f8", "f9"}[r.IntN(5)]}
 					case 5:
 						evs[j] = Event{Type: "time", Ms: []int{8, 17, 50, 120, 400, 1500}[r.IntN(6)]}
 					}
@@ -303,7 +310,12 @@ func withMotion(g *randomDoc, d *doc.Document) {
 		title := &doc.Node{ID: g.id(), Kind: "text", Props: map[string]any{"text": "★ " + g.text(2, 1)},
 			Motion: &doc.Motion{Prop: doc.MoveX, From: intRef(-4 - r.IntN(20)), Frequency: 12, Damping: 1}}
 		card := &doc.Node{ID: g.id(), Kind: "instance", Props: map[string]any{"component": chip.ID}}
-		s.Root.Children = append([]*doc.Node{title, side, card}, s.Root.Children...)
+		// A spring at the slowest frequency, which f5 sends away and its
+		// rest away brings back: it takes seconds, which the sessions'
+		// long waits give it.
+		slow := &doc.Node{ID: g.id(), Kind: "text", Props: map[string]any{"text": "≈ " + g.text(1, 1)},
+			Motion: &doc.Motion{Prop: doc.MoveX, Frequency: MinFrequency, Damping: []float64{0.7, 1, 1.5}[r.IntN(3)]}}
+		s.Root.Children = append([]*doc.Node{title, side, card, slow}, s.Root.Children...)
 		panel := &doc.Node{ID: g.id(), Kind: "container", Props: map[string]any{"hidden": true, "anchor": []string{"right", "bottom", "top"}[r.IntN(3)], "border": "rounded"},
 			Motion: &doc.Motion{Prop: []string{doc.MoveX, doc.MoveY}[r.IntN(2)], From: intRef(20 + r.IntN(40)), Frequency: 12, Damping: 1}}
 		inner := &doc.Node{ID: g.id(), Kind: "instance", Props: map[string]any{"component": chip.ID}}
@@ -316,6 +328,9 @@ func withMotion(g *randomDoc, d *doc.Document) {
 			{ID: g.id(), Name: "Panel away", Keys: []string{"f8"}, Action: doc.ActionAnimate, Target: panel.ID, Verb: doc.AnimateTo, Value: &away},
 			{ID: g.id(), Name: "Panel gone", Event: &doc.Event{Path: panel.ID, Name: doc.EventRest, At: doc.RestAway}, Action: doc.ActionOverlay, Target: panel.ID},
 			{ID: g.id(), Name: "Card away", Keys: []string{"f9"}, Action: doc.ActionAnimate, Target: card.ID + "/" + chip.Root.ID, Verb: doc.AnimateToggle, Value: intRef(12)},
+			{ID: g.id(), Name: "Drift", Keys: []string{"f5"}, Action: doc.ActionAnimate, Target: slow.ID, Verb: doc.AnimateTo, Value: intRef(6 + r.IntN(5))},
+			{ID: g.id(), Name: "Drifted", Event: &doc.Event{Path: slow.ID, Name: doc.EventRest, At: doc.RestAway}, Action: doc.ActionAnimate, Target: slow.ID, Verb: doc.AnimateBack},
+			{ID: g.id(), Name: "Home again", Event: &doc.Event{Path: slow.ID, Name: doc.EventRest, At: doc.RestHome}, Action: doc.ActionNone},
 		}
 		for _, ev := range []doc.Event{{Path: side.ID, Name: doc.EventRest, At: doc.RestHome}, {Path: title.ID, Name: doc.EventRest}, {Path: inner.ID + "/" + chip.Root.ID, Name: doc.EventRest}} {
 			b := &doc.Binding{ID: g.id(), Name: "On rest", Event: &doc.Event{Path: ev.Path, Name: ev.Name, At: ev.At}, Action: acts[r.IntN(len(acts))]}

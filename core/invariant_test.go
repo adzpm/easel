@@ -1040,6 +1040,9 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 					stopped = true
 					return
 				}
+				if r.motion != nil && st.Typ == "timer.TimeoutMsg" {
+					r.motion.timeouts.Add(1)
+				}
 				cmd := app.Send(msg)
 				watch()
 				mwatch()
@@ -1476,12 +1479,18 @@ func replyCaseLiteral(code string) bool {
 // flight, motions that came to rest and "came to rest" events fired.
 type motionStats struct {
 	frames, started, retargeted, rested, events atomic.Int64
+	// What long waits are for: springs of the slowest settings (frequency
+	// 3 or less) that came to rest inside a session, timers that timed
+	// out, and came-to-rest events at home and away after a flight of
+	// more than a second.
+	slowStarted, slowRested, timeouts, longHome, longAway atomic.Int64
 }
 
 // springSeen is what a watch last saw of a spring.
 type springSeen struct {
 	moving bool
 	target float64
+	since  time.Duration // when its flight started, on the app's clock
 }
 
 // watchMotion returns a function that, called after each message, counts
@@ -1501,13 +1510,22 @@ func watchMotion(app *App, st *motionStats) func() {
 				if !ok {
 					was = springSeen{target: now.target}
 				}
+				now.since = was.since
 				switch {
 				case now.moving && !was.moving:
 					st.started.Add(1)
+					now.since = app.Now()
+					if mv.node.Motion.Frequency <= 3 {
+						st.slowStarted.Add(1)
+					}
 				case now.moving && now.target != was.target:
 					st.retargeted.Add(1)
 				case !now.moving && was.moving:
 					st.rested.Add(1)
+					if mv.node.Motion.Frequency <= 3 {
+						st.slowRested.Add(1)
+					}
+					long := app.Now()-was.since > time.Second
 					for _, e := range s.events {
 						if e.ev.trigger != onRest || e.b.b.Event.Path != mv.path {
 							continue
@@ -1515,6 +1533,12 @@ func watchMotion(app *App, st *motionStats) func() {
 						at, home := e.b.b.Event.At, mv.spring.AtHome()
 						if at == "" || at == doc.RestHome && home || at == doc.RestAway && !home {
 							st.events.Add(1)
+							switch {
+							case long && home:
+								st.longHome.Add(1)
+							case long:
+								st.longAway.Add(1)
+							}
 						}
 					}
 				}

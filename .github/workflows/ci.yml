@@ -238,6 +238,7 @@ jobs:
           echo "seed base $EASEL_SEED_BASE"
           go test -count=1 -timeout 18m -run '^TestInvariantSeeds$' ./core
       - name: Keep what the part reached
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sweep-part-${{ matrix.part }}
