@@ -229,6 +229,13 @@ func checkRunsWith(t *testing.T, reg *Registry, d *doc.Document, runs []run) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
+	if keep := os.Getenv("EASEL_KEEP"); keep != "" {
+		// EASEL_KEEP=<dir> keeps the generated project there, to read it.
+		dir = filepath.Join(keep, strings.ReplaceAll(t.Name(), "/", "_"))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, f := range ex.Files {
 		if err := os.WriteFile(filepath.Join(dir, f.Path), []byte(f.Content), 0o644); err != nil {
 			t.Fatal(err)

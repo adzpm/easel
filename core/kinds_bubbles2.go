@@ -81,7 +81,7 @@ func registerItemList(r *Registry) {
 		sizeOps:    sizeBoth[T](func(t *T, n int) { t.SetWidth(n) }, func(t *T, n int) { t.SetHeight(n) }),
 		view:       plainView[T](func(t *T) string { return t.View() }),
 		evs: []*eventImpl{{
-			spec:    EventSpec{Name: "chosen", Label: "Item chosen", Keys: []string{"enter"}, Value: "the item", Help: "Enter chooses the item under the cursor while the list has the keyboard (and is not filtering)."},
+			spec:    EventSpec{Name: "chosen", Label: "Item chosen", Keys: []string{"enter"}, Value: "the chosen item", Help: "Enter chooses the item under the cursor while the list has the keyboard (and is not filtering)."},
 			trigger: onKey, param: "item", typ: declTok("listItem"),
 			guard: func(param string) string {
 				if param == "" {
@@ -151,10 +151,6 @@ func listSetup(p Props) []op[list.Model] {
 	if len(codes) > 0 {
 		itemsCode = "[]list.Item{\n" + strings.Join(codes, ",\n") + ",\n}"
 	}
-	ops := []op[T]{{
-		code:  fmt.Sprintf("list.New(%s, list.NewDefaultDelegate(), %d, %d)", itemsCode, listWidth, listHeight),
-		apply: func(t *T) { *t = list.New(items, list.NewDefaultDelegate(), listWidth, listHeight) },
-	}}
 	// The delegate draws the items.
 	var dlines []string
 	var dops []func(*list.DefaultDelegate)
@@ -171,18 +167,22 @@ func listSetup(p Props) []op[list.Model] {
 			d.Styles.SelectedDesc = d.Styles.SelectedDesc.Foreground(lipgloss.Color(c)).BorderForeground(lipgloss.Color(c))
 		})
 	}
+	var ops []op[T]
+	delegate := "list.NewDefaultDelegate()"
 	if len(dlines) > 0 {
-		ops = append(ops, op[T]{
-			code: "d := list.NewDefaultDelegate()\n" + strings.Join(dlines, "\n") + "\n\x00.SetDelegate(d)",
-			apply: func(t *T) {
-				d := list.NewDefaultDelegate()
-				for _, o := range dops {
-					o(&d)
-				}
-				t.SetDelegate(d)
-			},
-		})
+		ops = append(ops, op[T]{pre: true, code: "d := list.NewDefaultDelegate()\n" + strings.Join(dlines, "\n"), apply: func(*T) {}})
+		delegate = "d"
 	}
+	ops = append(ops, op[T]{
+		code: fmt.Sprintf("list.New(%s, %s, %d, %d)", itemsCode, delegate, listWidth, listHeight),
+		apply: func(t *T) {
+			d := list.NewDefaultDelegate()
+			for _, o := range dops {
+				o(&d)
+			}
+			*t = list.New(items, d, listWidth, listHeight)
+		},
+	})
 	if v := p.String("title"); v != "List" {
 		ops = append(ops, opf(func(t *T) { t.Title = v }, "\x00.Title = %s", strconv.Quote(v)))
 	}
@@ -257,7 +257,7 @@ func registerDataTable(r *Registry) {
 		sizeOps:   sizeBoth[T](func(t *T, n int) { t.SetWidth(n) }, func(t *T, n int) { t.SetHeight(n) }),
 		view:      plainView[T](func(t *T) string { return t.View() }),
 		evs: []*eventImpl{{
-			spec:    EventSpec{Name: "chosen", Label: "Row chosen", Keys: []string{"enter"}, Value: "the row", Help: "Enter chooses the row under the cursor while the table has the keyboard."},
+			spec:    EventSpec{Name: "chosen", Label: "Row chosen", Keys: []string{"enter"}, Value: "the chosen row", Help: "Enter chooses the row under the cursor while the table has the keyboard."},
 			trigger: onKey, param: "row", typ: "table.Row",
 			guard: func(param string) string {
 				if param == "" {
@@ -588,7 +588,7 @@ func registerFilePicker(r *Registry) {
 		},
 		view: plainView[T](func(t *T) string { return t.View() }),
 		evs: []*eventImpl{{
-			spec:    EventSpec{Name: "selected", Label: "File selected", Value: "the path", Help: "Enter selects the file under the cursor while the picker has the keyboard."},
+			spec:    EventSpec{Name: "selected", Label: "File selected", Value: "the path of the selected file", Help: "Enter selects the file under the cursor while the picker has the keyboard."},
 			trigger: onAfter, param: "path", typ: "string",
 			guard: func(param string) string {
 				if param == "" {

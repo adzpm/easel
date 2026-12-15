@@ -228,7 +228,13 @@ func fill(code, field, content string) string {
 type op[T any] struct {
 	code  string
 	apply func(*T)
+	// pre ops are statements that come before the constructor (a list's
+	// delegate): their apply does nothing, the constructor's does it.
+	pre bool
 }
+
+// preTok marks the code of an op that comes before the constructor.
+const preTok = "\x04"
 
 func opf[T any](apply func(*T), format string, args ...any) op[T] {
 	return op[T]{code: fmt.Sprintf(format, args...), apply: apply}
@@ -406,6 +412,10 @@ func (w *widgetOf[T]) afterUpdate(p Props) []string {
 func (w *widgetOf[T]) setup(p Props) []string {
 	var out []string
 	for _, o := range w.setupOps(p) {
+		if o.pre {
+			out = append(out, preTok+o.code)
+			continue
+		}
 		out = append(out, o.code)
 	}
 	return out

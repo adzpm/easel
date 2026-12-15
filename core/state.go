@@ -854,11 +854,16 @@ func (app *App) Send(msg tea.Msg) (cmd tea.Cmd) {
 			cmd = app.broadcast(msg)
 		}
 	}
-	if shown {
+	// The app sizes the screen shown after every message, as the generated
+	// one does (sizing can move a widget: a text area scrolls), so a frame
+	// is drawn again unless the message was for another screen and the
+	// screen shown sizes nothing.
+	cur := app.byID[app.current]
+	if shown || cur.sized {
 		app.shownChanged = true
-		if cur := app.byID[app.current]; cur.sized {
-			cur.resize()
-		}
+	}
+	if cur.sized {
+		cur.resize()
 	}
 	return cmd
 }

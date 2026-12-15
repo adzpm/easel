@@ -140,13 +140,20 @@ func (e *Emitter) setupFields(mi *modelInfo) []string {
 		if k.Widget.impl.updates() {
 			mi.updates = append(mi.updates, n)
 		}
-		ops := k.Widget.impl.setup(p)
+		var pre, ops []string
+		for _, o := range k.Widget.impl.setup(p) {
+			if code, ok := strings.CutPrefix(o, preTok); ok {
+				pre = append(pre, code)
+			} else {
+				ops = append(ops, o)
+			}
+		}
 		content := ""
 		if k.Layout != nil {
 			// Laid out at the first sizing.
 			content = "m." + mi.laidWidth[n] + " = -1"
 		}
-		if len(ops) == 1 {
+		if len(ops) == 1 && len(pre) == 0 {
 			lines = append(lines, "m."+f+" = "+ops[0])
 			if content != "" {
 				lines = append(lines, content)
@@ -160,7 +167,7 @@ func (e *Emitter) setupFields(mi *modelInfo) []string {
 			name += upperCamel(word)
 		}
 		fn := e.gen.globalName(name)
-		var body []string
+		body := append([]string(nil), pre...)
 		body = append(body, "t := "+ops[0])
 		for _, o := range ops[1:] {
 			body = append(body, fill(o, "t", ""))
@@ -484,7 +491,8 @@ func (g *generator) keyHelper(k *Kind) string {
 	if name, ok := g.keyHelpers[k.Name]; ok {
 		return name
 	}
-	name := g.globalName(lowerCamel(k.Name, "widget") + "Keys")
+	// Named after the widget's package: listKeys, textinputKeys.
+	name := g.globalName(lowerCamel(strings.SplitN(k.Widget.Type, ".", 2)[0], "widget") + "Keys")
 	g.keyHelpers[k.Name] = name
 	g.keyKinds = append(g.keyKinds, k)
 	return name
