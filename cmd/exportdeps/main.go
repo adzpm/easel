@@ -30,7 +30,11 @@ func main() {
 }
 
 func run() error {
-	versions, err := moduleVersions("charm.land/bubbles/v2", "charm.land/bubbletea/v2", "charm.land/lipgloss/v2", "charm.land/huh/v2", "charm.land/glamour/v2")
+	versions, err := moduleVersions("charm.land/bubbles/v2", "charm.land/bubbletea/v2", "charm.land/lipgloss/v2", "charm.land/huh/v2", "charm.land/glamour/v2",
+		// Glamour's HTML sanitizer needs golang.org/x/net: exports take the
+		// version this repository has, with its security fixes, not the
+		// older one Glamour asks for.
+		"golang.org/x/net")
 	if err != nil {
 		return err
 	}
