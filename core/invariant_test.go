@@ -24,6 +24,7 @@ import (
 	"charm.land/huh/v2"
 
 	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/easel/core/motion"
 )
 
 // invariantSizes are the terminal sizes every screen is checked at.
@@ -65,6 +66,12 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 		a := analyze(Builtin, d)
 		visit := func(n *doc.Node) bool {
 			seen["kind:"+n.Kind] = true
+			if mo := n.Motion; mo != nil {
+				seen["motion:"+mo.Prop] = true
+				if mo.From != nil {
+					seen["motion appears"] = true
+				}
+			}
 			k := Builtin.Kind(n.Kind)
 			p := props{node: n, kind: k}
 			for name := range n.Props {
@@ -90,9 +97,20 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 			doc.Walk(s.Root, visit)
 			for _, o := range s.Overlays {
 				seen["overlay"] = true
+				if o.Motion != nil {
+					seen["motion overlay"] = true
+				}
 				doc.Walk(o, visit)
 			}
 			for _, b := range s.Keys {
+				if b.Action == doc.ActionAnimate {
+					seen["animate:"+b.Verb] = true
+				}
+				if b.Event != nil && b.Event.Name == doc.EventRest {
+					seen["rest at:"+b.Event.At] = true
+					seen["event action:"+b.Action] = true
+					continue
+				}
 				if b.Action == doc.ActionWidget {
 					n, _ := resolveWidget(Builtin, d, s, b.Target)
 					seen["verb:"+n.Kind+"."+b.Verb] = true
@@ -111,6 +129,12 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 		}
 		for _, c := range d.Components {
 			doc.Walk(c.Root, visit)
+			doc.Walk(c.Root, func(n *doc.Node) bool {
+				if n.Motion != nil {
+					seen["motion in component"] = true
+				}
+				return true
+			})
 			stateful, sized := a.compState(c.ID)
 			seen[fmt.Sprintf("component stateful:%t sized:%t", stateful, sized)] = true
 			if stateful {
@@ -143,10 +167,20 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 		want = append(want, "border:"+o.Value)
 	}
 	for _, a := range doc.Actions {
-		if a != doc.ActionOverlay && a != doc.ActionWidget {
+		if a != doc.ActionOverlay && a != doc.ActionWidget && a != doc.ActionAnimate {
 			want = append(want, "app action:"+a)
 		}
 		want = append(want, "screen action:"+a, "event action:"+a)
+	}
+	want = append(want, "motion appears", "motion overlay", "motion in component")
+	for _, p := range []string{doc.MoveX, doc.MoveY, doc.MoveWidth, doc.MoveHeight} {
+		want = append(want, "motion:"+p)
+	}
+	for _, v := range doc.AnimateVerbs {
+		want = append(want, "animate:"+v)
+	}
+	for _, at := range []string{"", doc.RestHome, doc.RestAway} {
+		want = append(want, "rest at:"+at)
 	}
 	for _, w := range want {
 		if !seen[w] {
@@ -838,6 +872,7 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 			stopped := false
 			ending := false
 			watch := watchForms(app, r.forms)
+			mwatch := watchMotion(app, r.motion)
 			// The messages the commands gave, in the order they were given:
 			// wait is how many more inputs pass before a held reply arrives.
 			type pending struct {
@@ -891,9 +926,7 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 				}
 				cmd := app.Send(msg)
 				watch()
-				if r.motion != nil {
-					r.motion.watch(app)
-				}
+				mwatch()
 				if app.Crash != "" {
 					fmt.Fprintf(&cases, "\t\t{%s, crash: true},\n", head)
 					stopped = true
@@ -1306,6 +1339,48 @@ type motionStats struct {
 	frames, started, retargeted, rested, events atomic.Int64
 }
 
-// watch counts, after each message, what the app's springs went through
-// since the last call.
-func (st *motionStats) watch(app *App) {}
+// springSeen is what a watch last saw of a spring.
+type springSeen struct {
+	moving bool
+	target float64
+}
+
+// watchMotion returns a function that, called after each message, counts
+// in st what the app's springs went through since the last call: a spring
+// that starts moving, one given another target while it moves, one that
+// came to rest, and the "came to rest" event bindings that fired with it.
+func watchMotion(app *App, st *motionStats) func() {
+	seen := map[*motion.Motion]springSeen{}
+	return func() {
+		if st == nil {
+			return
+		}
+		for _, s := range app.screens {
+			for _, mv := range s.movers() {
+				now := springSeen{moving: mv.spring.Moving(), target: mv.spring.Target()}
+				was, ok := seen[mv.spring]
+				if !ok {
+					was = springSeen{target: now.target}
+				}
+				switch {
+				case now.moving && !was.moving:
+					st.started.Add(1)
+				case now.moving && now.target != was.target:
+					st.retargeted.Add(1)
+				case !now.moving && was.moving:
+					st.rested.Add(1)
+					for _, e := range s.events {
+						if e.ev.trigger != onRest || e.b.b.Event.Path != mv.path {
+							continue
+						}
+						at, home := e.b.b.Event.At, mv.spring.AtHome()
+						if at == "" || at == doc.RestHome && home || at == doc.RestAway && !home {
+							st.events.Add(1)
+						}
+					}
+				}
+				seen[mv.spring] = now
+			}
+		}
+	}
+}

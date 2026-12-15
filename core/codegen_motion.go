@@ -420,7 +420,7 @@ func (e *Emitter) motionFields(b *strings.Builder, mi *modelInfo) {
 	}
 	b.WriteString("\n")
 	for _, n := range mi.moved {
-		fmt.Fprintf(b, "\t// %s moves %s of the block %s with a spring.\n\t%s %s\n", mi.motion[n], motionWhat(n.Motion.Prop), e.nameOfNode(n), mi.motion[n], e.gen.useMotion("Motion"))
+		fmt.Fprintf(b, "\t// %s moves %s of %s with a spring.\n\t%s %s\n", mi.motion[n], motionWhat(n.Motion.Prop), e.describe(n), mi.motion[n], e.gen.useMotion("Motion"))
 	}
 }
 

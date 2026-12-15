@@ -1,0 +1,115 @@
+{
+  "format": "easel",
+  "version": 5,
+  "name": "Motion",
+  "keys": [
+    {"id": "k_quit", "name": "Quit", "keys": ["ctrl+c"], "help": "quit", "action": "quit"},
+    {"id": "k_go", "name": "Other screen", "keys": ["f9"], "help": "other", "action": "screen", "target": "s_edges"}
+  ],
+  "components": [
+    {
+      "id": "c_chip",
+      "name": "Chip",
+      "root": {
+        "id": "n_chip",
+        "kind": "container",
+        "name": "Chip box",
+        "props": {"direction": "row", "border": "rounded", "borderColor": "#9ece6a", "background": "#292e42", "padding": [0, 1, 0, 1]},
+        "motion": {"prop": "x", "frequency": 9, "damping": 0.35, "from": -8},
+        "children": [
+          {"id": "n_chip_text", "kind": "text", "name": "Chip text", "props": {"text": "日本 chip ✓"}}
+        ]
+      }
+    }
+  ],
+  "screens": [
+    {
+      "id": "s_main",
+      "name": "Springs",
+      "root": {
+        "id": "n_root",
+        "kind": "container",
+        "props": {"width": {"mode": "fill"}, "height": {"mode": "fill"}, "background": "#1a1b26", "padding": [1, 1, 1, 1], "gap": 1},
+        "children": [
+          {
+            "id": "n_row",
+            "kind": "container",
+            "name": "Chips",
+            "props": {"direction": "row", "width": {"mode": "fill"}, "gap": 2},
+            "children": [
+              {"id": "n_chip1", "kind": "instance", "name": "First chip", "props": {"component": "c_chip"}},
+              {"id": "n_chip2", "kind": "instance", "name": "Second chip", "props": {"component": "c_chip"}}
+            ]
+          },
+          {
+            "id": "n_drawer",
+            "kind": "container",
+            "name": "Drawer",
+            "props": {"width": {"mode": "fill"}, "height": {"mode": "fixed", "value": 4}, "border": "double", "borderColor": "#e0af68", "background": "#24283b"},
+            "motion": {"prop": "height", "frequency": 9, "damping": 0.35},
+            "children": [
+              {"id": "n_drawer_text", "kind": "text", "props": {"text": "A drawer whose height a bouncy spring moves: below zero it draws nothing."}}
+            ]
+          },
+          {
+            "id": "n_pane",
+            "kind": "viewport",
+            "name": "Pane",
+            "props": {"width": {"mode": "fixed", "value": 30}, "height": {"mode": "fixed", "value": 5}, "border": "normal"},
+            "motion": {"prop": "width", "frequency": 5, "damping": 1},
+            "children": [
+              {"id": "n_pane_text", "kind": "text", "props": {"text": "Scrolls inside a viewport whose width moves: its text wraps again as it does.", "width": {"mode": "fill"}}}
+            ]
+          },
+          {"id": "n_shake", "kind": "text", "name": "Shake", "props": {"text": "全角 wide runes at the edge", "background": "#f7768e", "foreground": "#1a1b26"},
+            "motion": {"prop": "x", "value": -2, "frequency": 50, "damping": 0.2}}
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_sheet",
+          "kind": "container",
+          "name": "Sheet",
+          "props": {"anchor": "bottom", "width": {"mode": "fixed", "value": 30}, "border": "thick", "background": "#414868", "padding": [0, 1, 0, 1]},
+          "motion": {"prop": "y", "from": 12, "frequency": 12, "damping": 1},
+          "children": [
+            {"id": "n_sheet_text", "kind": "text", "props": {"text": "A sheet slides up"}}
+          ]
+        }
+      ],
+      "keys": [
+        {"id": "k_chip", "name": "Chip away", "keys": ["f2"], "help": "chip", "action": "animate", "target": "n_chip2/n_chip", "verb": "toggle", "value": 40},
+        {"id": "k_drawer", "name": "Drawer", "keys": ["f3"], "help": "drawer", "action": "animate", "target": "n_drawer", "verb": "toggle", "value": 0},
+        {"id": "k_pane", "name": "Pane", "keys": ["f4"], "action": "animate", "target": "n_pane", "verb": "to", "value": 12},
+        {"id": "k_pane_back", "name": "Pane back", "keys": ["f5"], "action": "animate", "target": "n_pane", "verb": "back"},
+        {"id": "k_shake", "name": "Shake", "keys": ["f6"], "help": "shake", "action": "animate", "target": "n_shake", "verb": "to", "value": 2},
+        {"id": "k_sheet", "name": "Sheet", "keys": ["f7"], "help": "sheet", "action": "overlay", "target": "n_sheet"},
+        {"id": "k_sheet_away", "name": "Sheet away", "keys": ["f8"], "action": "animate", "target": "n_sheet", "verb": "toggle", "value": 30},
+        {"id": "e_shook", "name": "Shook", "event": {"path": "n_shake", "name": "rest", "at": "away"}, "action": "animate", "target": "n_shake", "verb": "back"},
+        {"id": "e_chip_home", "name": "Chip home", "event": {"path": "n_chip2/n_chip", "name": "rest", "at": "home"}, "action": "none"},
+        {"id": "e_drawer", "name": "Drawer moved", "event": {"path": "n_drawer", "name": "rest"}, "action": "focusNext"}
+      ]
+    },
+    {
+      "id": "s_edges",
+      "name": "Edges",
+      "root": {
+        "id": "n_edges",
+        "kind": "container",
+        "props": {"direction": "row", "width": {"mode": "fill"}, "height": {"mode": "fill"}},
+        "motion": {"prop": "y", "from": -30, "frequency": 2, "damping": 2},
+        "children": [
+          {"id": "n_far", "kind": "text", "name": "Far", "props": {"text": "far away", "border": "rounded"},
+            "motion": {"prop": "x", "value": 1000, "frequency": 2, "damping": 0.2, "from": -1000}},
+          {"id": "n_thin", "kind": "text", "name": "Thin", "props": {"text": "a b c", "width": {"mode": "fixed", "value": 1}, "background": "#7aa2f7"},
+            "motion": {"prop": "width", "frequency": 50, "damping": 0.2, "from": 0}}
+        ]
+      },
+      "keys": [
+        {"id": "k_back", "name": "Back", "keys": ["esc"], "help": "back", "action": "back"},
+        {"id": "k_far", "name": "Come here", "keys": ["f2"], "action": "animate", "target": "n_far", "verb": "toggle", "value": -1000},
+        {"id": "k_thin", "name": "Thicken", "keys": ["f3"], "action": "animate", "target": "n_thin", "verb": "toggle", "value": 1000}
+      ]
+    }
+  ]
+}

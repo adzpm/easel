@@ -106,6 +106,7 @@ func propValue(k *Kind, p PropSpec) any {
 // of the kind's props, including the overlay props on an overlay of the
 // kind that a binding shows and hides.
 func propsSample() *doc.Document {
+	motionTurn = 0
 	d := &doc.Document{Format: doc.Format, Version: doc.Version, Name: "Every prop"}
 	d.Components = []*doc.Component{{ID: "c_part", Name: "Part", Root: &doc.Node{ID: "n_part", Kind: "text", Props: map[string]any{"text": "part"}}}}
 	d.Keys = []*doc.Binding{{ID: "k_quit", Name: "Quit", Keys: []string{"ctrl+c"}, Help: "quit", Action: doc.ActionQuit}}
@@ -135,7 +136,27 @@ func propsSample() *doc.Document {
 		for _, n := range []*doc.Node{set, over, plain} {
 			withTemplate(Builtin, n)
 		}
+		var keys []*doc.Binding
+		if len(k.Parents) == 0 {
+			// Motion: the block set moves one of its numbers (its width, its
+			// height or its offset, kind after kind), the overlay slides in
+			// from the left as it shows.
+			set.Motion = sampleMotion(k, set, motionTurn)
+			motionTurn++
+			from := -10
+			over.Motion = &doc.Motion{Prop: doc.MoveX, From: &from, Frequency: SpringPresets[0].Frequency, Damping: SpringPresets[0].Damping}
+			to := 3
+			if set.Motion.Prop == doc.MoveWidth || set.Motion.Prop == doc.MoveHeight {
+				to = 1
+			}
+			keys = append(keys,
+				&doc.Binding{ID: "k_" + k.Name + "_move", Name: "Move", Keys: []string{"f2"}, Help: "move", Action: doc.ActionAnimate, Target: set.ID, Verb: doc.AnimateToggle, Value: &to},
+				&doc.Binding{ID: "k_" + k.Name + "_home", Name: "Move back", Keys: []string{"f3"}, Action: doc.ActionAnimate, Target: set.ID, Verb: doc.AnimateBack},
+				&doc.Binding{ID: "e_" + k.Name + "_rest", Name: "Moved", Event: &doc.Event{Path: set.ID, Name: doc.EventRest, At: doc.RestAway}, Action: doc.ActionNone},
+				&doc.Binding{ID: "e_" + k.Name + "_in", Name: "Slid in", Event: &doc.Event{Path: over.ID, Name: doc.EventRest}, Action: doc.ActionNone})
+		}
 		set, over, plain = inOwner(Builtin, set), inOwner(Builtin, over), inOwner(Builtin, plain)
+		keys = append([]*doc.Binding{{ID: "k_" + k.Name + "_show", Name: "Show overlay", Keys: []string{"ctrl+o"}, Help: "overlay", Action: doc.ActionOverlay, Target: over.ID}}, keys...)
 		d.Screens = append(d.Screens, &doc.Screen{
 			ID:   "s_" + k.Name,
 			Name: k.Label + " props",
@@ -143,11 +164,46 @@ func propsSample() *doc.Document {
 				Props:    map[string]any{"width": map[string]any{"mode": Fill}, "height": map[string]any{"mode": Fill}, "gap": 1.0},
 				Children: []*doc.Node{plain, set}},
 			Overlays: []*doc.Node{over},
-			Keys:     []*doc.Binding{{ID: "k_" + k.Name + "_show", Name: "Show overlay", Keys: []string{"ctrl+o"}, Help: "overlay", Action: doc.ActionOverlay, Target: over.ID}},
+			Keys:     keys,
 		})
 	}
 	return d
 }
+
+// sampleMotion is the motion of the props sample's block of a kind: its
+// width, its height or its offset by turns, and a spring of the presets by
+// turns, some appearing from somewhere.
+func sampleMotion(k *Kind, n *doc.Node, turn int) *doc.Motion {
+	preset := SpringPresets[turn%len(SpringPresets)]
+	mo := &doc.Motion{Frequency: preset.Frequency, Damping: preset.Damping}
+	fixed := func(axis string) bool {
+		v, ok := n.Props[axis]
+		if !ok {
+			return k.has(axis) && (props{node: n, kind: k}).Size(axis).Mode == Fixed
+		}
+		s, _ := sizeOf(v)
+		return s.Mode == Fixed
+	}
+	order := []string{doc.MoveWidth, doc.MoveHeight, doc.MoveX, doc.MoveY}
+	for i := range order {
+		axis := order[(turn+i)%len(order)]
+		if axis == doc.MoveX || axis == doc.MoveY || fixed(axis) {
+			mo.Prop = axis
+			break
+		}
+	}
+	if mo.Prop == doc.MoveX || mo.Prop == doc.MoveY {
+		mo.Value = turn%3 - 1
+	}
+	if turn%2 == 0 {
+		from := 2
+		mo.From = &from
+	}
+	return mo
+}
+
+// motionTurn counts the blocks the props sample gives motion to.
+var motionTurn int
 
 // withTemplate gives a node of a kind that owns its parts the children of
 // its kind's template, as the editor does when it adds one.
@@ -214,7 +270,8 @@ func TestBehaviourProps(t *testing.T) {
 	var runs []run
 	for _, s := range d.Screens {
 		runs = append(runs, run{name: s.Name + " overlay", start: s.ID, events: seq(
-			resize(90, 30), keys("ctrl+o"), typed("hi"), []Event{{Type: "tick"}}, keys("tab", "down"), keys("ctrl+o"), typed("x"))})
+			resize(90, 30), keys("ctrl+o"), typed("hi"), []Event{{Type: "tick"}}, keys("tab", "down"), wait(100), keys("f2"), wait(40), keys("ctrl+o"), typed("x"),
+			wait(300), keys("f3", "ctrl+o"), wait(2000))})
 	}
 	checkRuns(t, d, runs)
 }

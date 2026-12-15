@@ -34,3 +34,34 @@ func TestBehaviourLaunch(t *testing.T) {
 	}
 	checkInvariant(t, d, runs...)
 }
+
+// motionRuns drive the motion sample: a component placed twice (each copy
+// its own spring), a drawer whose bouncy height goes below zero, a viewport
+// whose width moves, a block shaken past its edge and back by its own
+// event, a sheet that slides up, and on the other screen springs far off
+// screen and a block thinner than its frame, with 1x1 terminals in flight.
+var motionRuns = []run{
+	{name: "chips", start: "s_main", events: seq(resize(70, 24), wait(200), keys("f2"), wait(120), keys("f2"), wait(40), keys("f2"), wait(2500))},
+	{name: "drawer", start: "s_main", events: seq(resize(60, 22), keys("f3"), ticks(12), keys("f3"), wait(90), keys("f3"), wait(3000), keys("f3"), wait(3000))},
+	{name: "pane and shake", start: "s_main", events: seq(resize(70, 24), keys("f4"), wait(300), keys("down", "f6"), wait(160), keys("f5", "f6"), wait(2500))},
+	{name: "sheet", start: "s_main", events: seq(resize(60, 20), keys("f7"), wait(100), keys("f8"), wait(80), keys("f7"), wait(200), keys("f7"), wait(30), keys("f8"), wait(1500))},
+	{name: "edges", start: "s_main", events: seq(resize(50, 16), wait(50), keys("f9"), wait(200), keys("f2", "f3"), wait(300), resize(1, 1), wait(100), resize(7, 3), keys("f2"), wait(500), keys("esc"), wait(100), keys("f9"), wait(6000))},
+}
+
+// TestBehaviourMotion holds the motion sample to the invariant.
+func TestBehaviourMotion(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds Go projects")
+	}
+	d := loadSamples(t)["motion"]
+	var runs []run
+	for _, r := range motionRuns {
+		runs = append(runs, r)
+		held := r
+		held.name += ", replies held"
+		held.hold = holdSome(uint64(len(r.name)) + 3)
+		held.nodraw = drawSome(uint64(len(r.name)) + 5)
+		runs = append(runs, held)
+	}
+	checkInvariant(t, d, runs...)
+}

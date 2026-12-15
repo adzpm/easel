@@ -1227,6 +1227,17 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 		}
 		ret += ".\n\t\tRender(" + join + ")"
 	}
+	if mo := n.Motion; mo != nil && (mo.Prop == doc.MoveX || mo.Prop == doc.MoveY) && fn == "View" && e.model != nil && e.model.comp {
+		// The root of a component: its View draws it moved (a screen's
+		// root and the other blocks are moved where they are placed).
+		dx, dy := "0", "0"
+		if mo.Prop == doc.MoveX {
+			dx = e.cellsOf(n)
+		} else {
+			dy = e.cellsOf(n)
+		}
+		ret = e.gen.useMotion("Shift") + "(" + ret + ", " + dx + ", " + dy + ", lipgloss.NewStyle())"
+	}
 	lines = append(lines, "return "+ret)
 	guard := ""
 	if !contentOnly {

@@ -49,7 +49,15 @@ func TestInvariantSeeds(t *testing.T) {
 	// It must really reach forms too: forms completed and aborted, checks
 	// failing, fields taking the focus.
 	var forms formStats
+	// And springs: started, given another target in flight, come to rest,
+	// their "came to rest" events fired, and frames delivered.
+	var moves motionStats
 	t.Cleanup(func() {
+		f, st, re, rs, ev := moves.frames.Load(), moves.started.Load(), moves.retargeted.Load(), moves.rested.Load(), moves.events.Load()
+		t.Logf("springs: %d held commands delivered, %d started, %d retargeted in flight, %d came to rest, %d came-to-rest events fired", f, st, re, rs, ev)
+		if f < 100*int64(seeds) || st < 5*int64(seeds) || re < int64(seeds) || rs < 3*int64(seeds) || ev < int64(seeds) {
+			t.Errorf("over %d seeds the springs started %d times, were retargeted in flight %d, came to rest %d and fired %d events, with %d held commands delivered: the sessions no longer move them", seeds, st, re, rs, ev, f)
+		}
 		r, h := stats.replies.Load(), stats.held.Load()
 		t.Logf("replies: %d, held past an input: %d", r, h)
 		if r < 10*int64(seeds) || h < 5*int64(seeds) {
@@ -69,6 +77,7 @@ func TestInvariantSeeds(t *testing.T) {
 			d := g.doc(8)
 			withFilteredLists(g, d)
 			withForms(g, d)
+			withMotion(g, d)
 			var runs []run
 			for _, s := range d.Screens {
 				evs := g.events(d, s, 40)
@@ -84,11 +93,16 @@ func TestInvariantSeeds(t *testing.T) {
 						evs[j] = Event{Type: "key", Key: sweepKeys[r.IntN(len(sweepKeys))]}
 					case 2:
 						evs[j] = Event{Type: "resize", Width: 1 + r.IntN(12), Height: 1 + r.IntN(6)}
+					case 3, 4:
+						// The springs: a key that moves one, time for frames.
+						evs[j] = Event{Type: "key", Key: []string{"f6", "f7", "f8", "f9"}[r.IntN(4)]}
+					case 5:
+						evs[j] = Event{Type: "time", Ms: []int{8, 17, 50, 120, 400, 1500}[r.IntN(6)]}
 					}
 				}
 				// Replies arrive up to three inputs late, as they can in Bubble
 				// Tea, where commands run in goroutines.
-				runs = append(runs, run{name: s.Name + " sweep", start: s.ID, events: evs, hold: holdSome(seed*131 + uint64(len(runs))), stats: &stats, forms: &forms, nodraw: drawSome(seed*17 + uint64(len(runs)))})
+				runs = append(runs, run{name: s.Name + " sweep", start: s.ID, events: evs, hold: holdSome(seed*131 + uint64(len(runs))), stats: &stats, forms: &forms, motion: &moves, nodraw: drawSome(seed*17 + uint64(len(runs)))})
 			}
 			checkRunsLint(t, Builtin, d, runs, seed%uint64(every) == 0)
 		})
@@ -216,3 +230,62 @@ func withForms(g *randomDoc, d *doc.Document) {
 		s.Focus = append([]string{f.ID}, s.Focus...)
 	}
 }
+
+// withMotion gives every screen of a random document springs the sessions
+// reach: a sidebar whose width a key folds away and back (pressed again in
+// flight, it turns round), a title that slides in each time the screen
+// shows, a panel overlay that appears from off screen and closes itself
+// once a key sent it away and it came to rest, and a component with a
+// bouncy spring placed twice, one copy in the panel. Their "came to rest"
+// events run actions at random, the screen changing among them.
+func withMotion(g *randomDoc, d *doc.Document) {
+	r := g.m()
+	chip := &doc.Component{ID: g.id(), Name: "Spring card", Root: &doc.Node{ID: g.id(), Kind: "text", Props: map[string]any{"text": "日本 card", "border": "rounded"},
+		Motion: &doc.Motion{Prop: doc.MoveX, Frequency: 9, Damping: 0.35, From: intRef(-6)}}}
+	d.Components = append(d.Components, chip)
+	acts := []string{doc.ActionNone, doc.ActionScreen, doc.ActionBack, doc.ActionFocusNext, doc.ActionOverlay}
+	for _, s := range d.Screens {
+		if s.Root.Kind != "container" {
+			continue
+		}
+		preset := SpringPresets[r.IntN(len(SpringPresets))]
+		side := &doc.Node{ID: g.id(), Kind: "container", Props: map[string]any{"width": map[string]any{"mode": Fixed, "value": float64(4 + r.IntN(20))}, "background": "#24283b"},
+			Motion:   &doc.Motion{Prop: doc.MoveWidth, Frequency: preset.Frequency, Damping: preset.Damping},
+			Children: []*doc.Node{{ID: g.id(), Kind: "text", Props: map[string]any{"text": g.text(3, 2)}}}}
+		title := &doc.Node{ID: g.id(), Kind: "text", Props: map[string]any{"text": "★ " + g.text(2, 1)},
+			Motion: &doc.Motion{Prop: doc.MoveX, From: intRef(-4 - r.IntN(20)), Frequency: 12, Damping: 1}}
+		card := &doc.Node{ID: g.id(), Kind: "instance", Props: map[string]any{"component": chip.ID}}
+		s.Root.Children = append([]*doc.Node{title, side, card}, s.Root.Children...)
+		panel := &doc.Node{ID: g.id(), Kind: "container", Props: map[string]any{"hidden": true, "anchor": []string{"right", "bottom", "top"}[r.IntN(3)], "border": "rounded"},
+			Motion: &doc.Motion{Prop: []string{doc.MoveX, doc.MoveY}[r.IntN(2)], From: intRef(20 + r.IntN(40)), Frequency: 12, Damping: 1}}
+		inner := &doc.Node{ID: g.id(), Kind: "instance", Props: map[string]any{"component": chip.ID}}
+		panel.Children = []*doc.Node{{ID: g.id(), Kind: "text", Props: map[string]any{"text": g.text(2, 1)}}, inner}
+		s.Overlays = append(s.Overlays, panel)
+		away := 30 + r.IntN(40)
+		keys := []*doc.Binding{
+			{ID: g.id(), Name: "Fold", Keys: []string{"f6"}, Help: "fold", Action: doc.ActionAnimate, Target: side.ID, Verb: doc.AnimateToggle, Value: intRef(0)},
+			{ID: g.id(), Name: "Panel", Keys: []string{"f7"}, Help: "panel", Action: doc.ActionOverlay, Target: panel.ID},
+			{ID: g.id(), Name: "Panel away", Keys: []string{"f8"}, Action: doc.ActionAnimate, Target: panel.ID, Verb: doc.AnimateTo, Value: &away},
+			{ID: g.id(), Name: "Panel gone", Event: &doc.Event{Path: panel.ID, Name: doc.EventRest, At: doc.RestAway}, Action: doc.ActionOverlay, Target: panel.ID},
+			{ID: g.id(), Name: "Card away", Keys: []string{"f9"}, Action: doc.ActionAnimate, Target: card.ID + "/" + chip.Root.ID, Verb: doc.AnimateToggle, Value: intRef(12)},
+		}
+		for _, ev := range []doc.Event{{Path: side.ID, Name: doc.EventRest, At: doc.RestHome}, {Path: title.ID, Name: doc.EventRest}, {Path: inner.ID + "/" + chip.Root.ID, Name: doc.EventRest}} {
+			b := &doc.Binding{ID: g.id(), Name: "On rest", Event: &doc.Event{Path: ev.Path, Name: ev.Name, At: ev.At}, Action: acts[r.IntN(len(acts))]}
+			switch b.Action {
+			case doc.ActionScreen:
+				b.Target = d.Screens[r.IntN(len(d.Screens))].ID
+			case doc.ActionOverlay:
+				b.Target = panel.ID
+			}
+			keys = append(keys, b)
+		}
+		for _, b := range keys {
+			if len(b.Keys) > 0 && (bindsKey(s.Keys, b.Keys[0]) || bindsKey(d.Keys, b.Keys[0])) {
+				continue
+			}
+			s.Keys = append(s.Keys, b)
+		}
+	}
+}
+
+func intRef(n int) *int { return &n }

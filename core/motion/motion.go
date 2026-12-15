@@ -90,6 +90,11 @@ func (m *Motion) Appear(from float64) {
 	m.pos, m.vel, m.target = from, 0, m.home
 }
 
+// Target is where it comes to rest.
+func (m Motion) Target() float64 {
+	return m.target
+}
+
 // AtHome reports whether its target is the designed value.
 func (m Motion) AtHome() bool {
 	return m.target == m.home
