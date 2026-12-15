@@ -15,12 +15,64 @@ concurrency:
 env:
   # The Trivy release the scan runs, as in trivy.yml (see there).
   TRIVY_VERSION: "v0.77.0"
+  # The invariant's sessions allocate fast on a small heap: at the default
+  # (100) a seed spent about a quarter of its CPU in the garbage collector;
+  # at 400 the same seeds took 28% less CPU and 38% less time. The tests,
+  # the exports' tests and the Go tools all get it.
+  GOGC: "400"
 
 jobs:
-  go:
-    name: Go (vet, test, lint)
+  # Documentation alone (Markdown, docs/, images outside web/) runs none of
+  # the Go and web jobs.
+  changes:
+    name: What changed
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "no base to compare with: everything runs"
+            echo code=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --name-only "$BASE" HEAD | tee "$RUNNER_TEMP/changed"
+          # Nothing changed (a run again): everything runs.
+          code=$([ -s "$RUNNER_TEMP/changed" ] && echo false || echo true)
+          while read -r f; do
+            case "$f" in
+              web/*) code=true ;;
+              docs/* | *.md | *.png | *.jpg | *.jpeg | *.gif | *.svg | *.webp) ;;
+              *) code=true ;;
+            esac
+          done < "$RUNNER_TEMP/changed"
+          if [ "$code" = false ]; then
+            echo "documentation only: the Go and web jobs do not run"
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+  # The core's tests with the race detector, in six parts side by side: one
+  # job took 33 minutes. Each test belongs to one part by a hash of its name
+  # (EASEL_SHARD, see core/shard_test.go), the heavy tests' cases each to
+  # one part; "Every test, case and seed ran once" below proves it.
+  core:
+    name: Go core tests with the race detector (part ${{ matrix.part }} of 6)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,39 +80,112 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: go vet
+          cache: false
+      # The modules and the build cache of this job's builds: main's, on a
+      # pull request, until it saves its own.
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-race-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-race-${{ runner.os }}-
+      # The export invariant runs golangci-lint on the exports.
+      - name: Install golangci-lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.16.0
+          install-only: true
+      # The test binary with the race detector, and the packages the exports
+      # build without it, before the tests: the cache saved below then
+      # holds them and not the exports.
+      - name: Build
         run: |
+          go test -race -count=1 -run '^$' ./core
+          go build ./...
+          go test -race -list '.*' ./core > "$RUNNER_TEMP/list.txt"
+      - if: steps.cache.outputs.cache-hit != 'true' && matrix.part == 1
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      # The seed sweep has jobs of its own (below).
+      - name: go test (includes the code export invariant, with go mod tidy and golangci-lint on the exports)
+        shell: bash
+        env:
+          EASEL_LINT: "1"
+          EASEL_SHARD: ${{ matrix.part }}/6
+        run: |
+          go test -race -count=1 -timeout 25m -json -skip '^TestInvariantSeeds$' ./core \
+            | tee "$RUNNER_TEMP/part.json" \
+            | jq -j --unbuffered 'select(.Action == "output" or .Action == "build-output") | .Output'
+      - name: Keep what the part ran
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: core-part-${{ matrix.part }}
+          path: |
+            ${{ runner.temp }}/part.json
+            ${{ runner.temp }}/list.txt
+          retention-days: 7
+
+  # Everything else in Go: vet, lint, the other packages' tests with the
+  # race detector, and the fast measure fuzzed.
+  go:
+    name: Go vet, lint, other packages, fuzz
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-other-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-other-${{ runner.os }}-
+      - name: gofmt and go vet
+        run: |
+          # golangci-lint formats only what it builds: the WebAssembly
+          # commands (js only) too.
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "not gofmt-clean: $unformatted"; exit 1; fi
           go vet ./...
           # The WebAssembly build replaces atotto/clipboard (no js build) by
           # the stub in wasm/clipboard; the modfile adds that replace.
           GOOS=js GOARCH=wasm go vet -modfile="$(node web/scripts/wasm-modfile.mjs)" ./cmd/wasm ./cmd/wasm-glamour
-      # Lints this repository and leaves golangci-lint on the path: the
-      # export invariant runs it on the exports.
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.16.0
-      # The seed sweep has jobs of its own (below): here every other test, with
-      # the race detector.
-      - name: go test (includes the code export invariant, with go mod tidy and golangci-lint on the exports)
-        env:
-          EASEL_LINT: '1'
-        run: go test -race -count=1 -timeout 50m -skip '^TestInvariantSeeds$' ./...
+      - name: go test (every package but the core)
+        run: go list ./... | grep -v '/core$' | xargs go test -race -count=1 -timeout 10m
       # The core's fast measure against Lip Gloss's, over any bytes.
       - name: Fuzz the fast measure (60 s)
         run: go test -run '^$' -fuzz FuzzSize -fuzztime 60s ./core
 
-  # 240 new seeds on every run, in four shards of 60 side by side: one job
-  # of 240 took about 50 minutes on a runner before stage 4, and the springs'
-  # frames made each seed's sessions longer.
+  # 240 new seeds on every run, in twelve parts of 20 side by side.
   sweep:
-    name: Go (seed sweep of the invariant, ${{ matrix.shard }} of 4)
+    name: Go seed sweep of the invariant (part ${{ matrix.part }} of 12)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,23 +193,73 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-sweep-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-sweep-${{ runner.os }}-
       # One seed in eight is linted with golangci-lint's default linters.
       - name: Install golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.16.0
           install-only: true
+      # The test binary, which builds the packages the exports build too.
+      - name: Build
+        run: go test -count=1 -run '^$' ./core
+      - if: steps.cache.outputs.cache-hit != 'true' && matrix.part == 1
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       # New seeds on every run: a failing subtest is named after its seed,
       # and EASEL_SEEDS=1 EASEL_SEED_BASE=<seed> replays it.
       - name: Random documents and sessions held to the invariant
         env:
-          EASEL_SEEDS: '60'
-          EASEL_LINT: '1'
-          SHARD: ${{ matrix.shard }}
+          EASEL_SEEDS: "20"
+          EASEL_LINT: "1"
+          PART: ${{ matrix.part }}
         run: |
-          export EASEL_SEED_BASE=$(( GITHUB_RUN_NUMBER * 1000 + GITHUB_RUN_ATTEMPT * 300 + (SHARD - 1) * 60 ))
+          export EASEL_SEED_BASE=$(( GITHUB_RUN_NUMBER * 1000 + GITHUB_RUN_ATTEMPT * 300 + (PART - 1) * 20 ))
+          export EASEL_SWEEP_STATS="$RUNNER_TEMP/sweep.json"
           echo "seed base $EASEL_SEED_BASE"
-          go test -count=1 -timeout 40m -run TestInvariantSeeds ./core
+          go test -count=1 -timeout 25m -run '^TestInvariantSeeds$' ./core
+      - name: Keep what the part reached
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sweep-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/sweep.json
+          retention-days: 7
+
+  # The parts above together: every test the core declares ran once, each
+  # case of a split test once, and the sweep ran 240 seeds, each once, and
+  # reached its minimums over all of them.
+  parts:
+    name: Every test, case and seed ran once
+    needs: [core, sweep]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/parts
+      - name: The core's parts ran every test and case exactly once
+        run: go run ./cmd/shardcheck tests -list "$RUNNER_TEMP/parts/core-part-1/list.txt" -skip '^TestInvariantSeeds$' "$RUNNER_TEMP"/parts/core-part-*/part.json
+      - name: The sweep's parts ran 240 seeds once each and reached the minimums
+        run: go run ./cmd/shardcheck sweep -seeds 240 "$RUNNER_TEMP"/parts/sweep-part-*/sweep.json
 
   security:
     name: Trivy filesystem scan
@@ -103,6 +278,8 @@ jobs:
 
   web:
     name: Web (check, lint, unit, browser, build, wasm size)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -180,7 +357,7 @@ jobs:
   deploy:
     name: Deploy to GitHub Pages
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [go, sweep, security, web]
+    needs: [core, go, sweep, parts, security, web]
     runs-on: ubuntu-latest
     # The smoke test runs after the site is live: a failure flags the deploy,
     # it does not roll it back.
