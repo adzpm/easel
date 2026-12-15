@@ -30,7 +30,11 @@ var moves = [][2]float64{{0, 24}, {-1000, 1000}, {37, -5}, {3, 0}}
 
 func main() {
 	w := bufio.NewWriterSize(os.Stdout, 1<<20)
-	defer w.Flush()
+	defer func() {
+		if err := w.Flush(); err != nil {
+			os.Exit(1)
+		}
+	}()
 	var buf [13]byte
 	for f := minFrequency; f <= maxFrequency+1e-9; f += frequencyStep {
 		for z := minDamping; z <= maxDamping+1e-9; z += dampingStep {

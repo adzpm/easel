@@ -807,7 +807,7 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 				layers = append(layers, layer)
 				continue
 			}
-			block := append(draw, "layers = append(layers, "+layer+")")
+			block := append(append([]string(nil), draw...), "layers = append(layers, "+layer+")")
 			if f := mi.show[o]; f != "" {
 				lines = append(lines, "if m."+f+" {\n"+strings.Join(block, "\n")+"\n}")
 			} else {
@@ -1243,7 +1243,7 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 					appear = append(appear, mv.expr+"."+e.gen.useMotion("Appear")+"("+strconv.Itoa(*from)+")")
 				}
 			}
-			shown := append(appear, "var next tea.Cmd", "if m.moving() {\n\t\t\tnext = m.animate()\n\t\t}")
+			shown := append(append([]string(nil), appear...), "var next tea.Cmd", "if m.moving() {\n\t\t\tnext = m.animate()\n\t\t}")
 			comment := fmt.Sprintf("// %s shows or hides the overlay %s. Shown, the blocks in it\n// that appear from somewhere start there", f, e.overlayName(o))
 			hide := "return nil"
 			if len(idx) > 0 {

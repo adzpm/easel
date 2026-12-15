@@ -158,11 +158,3 @@ func splitPath(p string) []string {
 	}
 	return append(out, p[start:])
 }
-
-func joinPath(insts []string, id string) string {
-	p := ""
-	for _, in := range insts {
-		p += in + "/"
-	}
-	return p + id
-}

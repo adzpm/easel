@@ -102,7 +102,8 @@ var coreCommands = []struct {
 }{
 	{"github.com/adzpm/easel/core.msgCmd.", cmdRun},
 	{"github.com/adzpm/easel/core.readSamples.", cmdRun},
-	// routeTo wraps only commands that answer at once (see routeTo).
+	// A widget's commands, wrapped so that their replies come back to it (see
+	// routed.wrap): only commands that answer at once are.
 	{"github.com/adzpm/easel/core.(*routed).run-fm", cmdRun},
 	// A form's command whose directory reads go to the sample files (see
 	// redirect).
@@ -232,18 +233,13 @@ type routed struct {
 	cmd          tea.Cmd
 }
 
-// routeTo wraps a widget's command so that its replies come back to it.
-// It is classified here, when it is wrapped: only a command that answers at
-// once can give a reply now, so only such a command is wrapped (and the
-// executor runs the wrapper like any command that answers at once); one
-// that waits for time, reads the environment or is unknown stays as it is,
+// wrap wraps one command of the widget so that its replies come back to it
+// (see route). It is classified here, when it is wrapped: only a command
+// that answers at once can give a reply now, so only such a command is
+// wrapped (and the executor runs the wrapper like any command that answers
+// at once), what it gives wrapped in turn; a tea.Tick is held with the time
+// it waits; one that reads the environment or is unknown stays as it is,
 // for the executor to leave out or report by its own name.
-func routeTo(screen, path string, from any, cmd tea.Cmd) tea.Cmd {
-	return (&routed{screen: screen, path: path, from: from, address: true}).wrap(cmd)
-}
-
-// wrap wraps one command of the widget: one that answers at once so that
-// what it gives is wrapped in turn, a tea.Tick with the time it waits.
 func (r *routed) wrap(cmd tea.Cmd) tea.Cmd {
 	if cmd == nil {
 		return nil

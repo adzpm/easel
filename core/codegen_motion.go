@@ -6,7 +6,6 @@ import (
 	"go/parser"
 	"go/token"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -363,10 +362,8 @@ func (e *Emitter) motionMethods(b *strings.Builder, t string, movers []smover, r
 			appear = append(appear, guarded(e.shownWhen(mv), mv.expr+"."+e.gen.useMotion("Appear")+"("+strconv.Itoa(*from)+")"))
 		}
 	}
-	body := append(appear, "// A loop left running when the screen was left lost its frames: a new\n\t// one takes its place.\n\tm.framing = false", "var cmds []tea.Cmd", "if m.moving() {\n\t\tcmds = append(cmds, m.animate())\n\t}")
-	for _, r := range resume {
-		body = append(body, r)
-	}
+	body := append(append([]string(nil), appear...), "// A loop left running when the screen was left lost its frames: a new\n\t// one takes its place.\n\tm.framing = false", "var cmds []tea.Cmd", "if m.moving() {\n\t\tcmds = append(cmds, m.animate())\n\t}")
+	body = append(body, resume...)
 	body = append(body, "return m, tea.Batch(cmds...)")
 	fmt.Fprintf(b, "// shown runs as the app shows the screen, the program starting included:\n// the blocks that appear from somewhere start there, and what was moving\n// when the screen was left goes on.\nfunc (m %[1]s) shown() (%[1]s, tea.Cmd) {\n\t%[2]s\n}\n\n", t, strings.Join(body, "\n\t"))
 }
@@ -422,16 +419,6 @@ func (e *Emitter) motionFields(b *strings.Builder, mi *modelInfo) {
 	for _, n := range mi.moved {
 		fmt.Fprintf(b, "\t// %s moves %s of %s with a spring.\n\t%s %s\n", mi.motion[n], motionWhat(n.Motion.Prop), e.describe(n), mi.motion[n], e.gen.useMotion("Motion"))
 	}
-}
-
-// sortedKeys returns the keys of a map in order.
-func sortedKeys(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // e0springs reports whether a screen has springs, through its components.

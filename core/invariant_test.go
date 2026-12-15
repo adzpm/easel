@@ -898,7 +898,7 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 			// The fake clock follows the app's: what reads the time (a
 			// stopwatch) reads the same on both sides.
 			align := func() {
-				if lag := began.Add(app.Now()).Sub(time.Now()); lag > 0 {
+				if lag := time.Until(began.Add(app.Now())); lag > 0 {
 					time.Sleep(lag)
 				}
 			}
