@@ -61,8 +61,8 @@ func main() {
 		"migrate":      jsonFunc(migrate),
 		"playStart":    jsonFunc(playStart),
 		"playSend":     jsonFunc(playSend),
-		"springs":    js.FuncOf(func(js.Value, []js.Value) any { return encode(core.SpringInfo(), nil) }),
-		"springPath": jsonFunc(springPath),
+		"springs":      js.FuncOf(func(js.Value, []js.Value) any { return encode(core.SpringInfo(), nil) }),
+		"springPath":   jsonFunc(springPath),
 		"playStop": js.FuncOf(func(_ js.Value, args []js.Value) any {
 			if len(args) == 1 && args[0].Type() == js.TypeNumber {
 				delete(sessions, args[0].Int())
