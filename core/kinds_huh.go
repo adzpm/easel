@@ -202,11 +202,12 @@ func registerHuh(r *Registry) {
 	r.Register(&Kind{
 		Name: "forminput", Label: "Input", Category: "Input", Icon: "⌶", Word: "input", NameProp: "title", Parents: part,
 		Description: "A one-line text field of a form (huh.NewInput).",
+		Warn:        textWarnings,
 		Props: group(fieldText("Input"), []PropSpec{
 			{Name: "placeholder", Label: "Placeholder", Type: TypeString, Group: "Field", Default: ""},
 			{Name: "value", Label: "Value", Type: TypeString, Group: "Field", Default: "", Help: "The text it starts with."},
 			{Name: "prompt", Label: "Prompt", Type: TypeString, Group: "Field", Default: "> "},
-			{Name: "charLimit", Label: "Char limit", Type: TypeInt, Group: "Field", Default: 0.0, Min: intp(0), Max: intp(10000), Help: "The most characters it takes; 0 is Huh's own (400)."},
+			{Name: "charLimit", Label: "Char limit", Type: TypeInt, Group: "Field", Default: 0.0, Min: intp(0), Max: intp(10000), Help: "The most characters it takes; 0 is no limit."},
 			{Name: "echo", Label: "Echo", Type: TypeEnum, Group: "Field", Default: "normal",
 				Options: []Option{{"normal", "Text"}, {"password", "Password"}, {"none", "Hidden"}}},
 			{Name: "inline", Label: "Inline", Type: TypeBool, Group: "Field", Default: false, Help: "The title and the input on one line."},
@@ -218,11 +219,12 @@ func registerHuh(r *Registry) {
 	r.Register(&Kind{
 		Name: "formtext", Label: "Text", Category: "Input", Icon: "¶", Word: "text", NameProp: "title", Parents: part,
 		Description: "A multi-line text field of a form (huh.NewText).",
+		Warn:        textWarnings,
 		Props: group(fieldText("Text"), []PropSpec{
 			{Name: "placeholder", Label: "Placeholder", Type: TypeString, Group: "Field", Default: ""},
 			{Name: "value", Label: "Value", Type: TypeText, Group: "Field", Default: "", Help: "The text it starts with."},
 			{Name: "lines", Label: "Lines", Type: TypeInt, Group: "Field", Default: 5.0, Min: intp(1), Max: intp(maxFormLines)},
-			{Name: "charLimit", Label: "Char limit", Type: TypeInt, Group: "Field", Default: 0.0, Min: intp(0), Max: intp(100000), Help: "The most characters it takes; 0 is Huh's own (400)."},
+			{Name: "charLimit", Label: "Char limit", Type: TypeInt, Group: "Field", Default: 0.0, Min: intp(0), Max: intp(100000), Help: "The most characters it takes; 0 is no limit."},
 			{Name: "lineNumbers", Label: "Line numbers", Type: TypeBool, Group: "Field", Default: false},
 			{Name: "editor", Label: "External editor", Type: TypeBool, Group: "Field", Default: false,
 				Help: "ctrl+e opens $EDITOR in the program. Play cannot open one: there the key does nothing."},
@@ -321,12 +323,13 @@ func optionWarnings(single bool) func(p Props) []PropWarning {
 			out = append(out, PropWarning{Prop: "options", Message: "It has no options: there is nothing to choose."})
 		}
 		seen := map[string]bool{}
-		selected := 0
+		selected, dup := 0, false
 		for _, o := range opts {
 			v, _ := o["value"].(string)
-			if seen[v] {
+			if seen[v] && !dup {
+				// One warning says it; the other options still count.
 				out = append(out, PropWarning{Prop: "options", Message: fmt.Sprintf("Two options have the value %q: choosing either gives your code the same value.", v)})
-				break
+				dup = true
 			}
 			seen[v] = true
 			if s, _ := o["selected"].(bool); s {
@@ -336,8 +339,33 @@ func optionWarnings(single bool) func(p Props) []PropWarning {
 		if single && selected > 1 {
 			out = append(out, PropWarning{Prop: "options", Message: "More than one option is selected: a select starts on the first of them."})
 		}
+		if single {
+			return out
+		}
+		// Checks no choice can pass: the form could never go on.
+		least, limit := p.Int("minSelected"), p.Int("limit")
+		if least > len(opts) {
+			out = append(out, PropWarning{Prop: "minSelected", Message: fmt.Sprintf("At least %d options, but it has %d: the form can never go on.", least, len(opts))})
+		}
+		if limit > 0 && least > limit {
+			out = append(out, PropWarning{Prop: "minSelected", Message: fmt.Sprintf("At least %d options, but its limit takes %d: the form can never go on.", least, limit)})
+		}
 		return out
 	}
+}
+
+// textWarnings are the checks of a text field that no text can pass: the
+// form could never go on.
+func textWarnings(p Props) []PropWarning {
+	var out []PropWarning
+	least, most, limit := p.Int("minLength"), p.Int("maxLength"), p.Int("charLimit")
+	if most > 0 && least > most {
+		out = append(out, PropWarning{Prop: "minLength", Message: fmt.Sprintf("At least %d characters and at most %d: no text passes both, so the form can never go on.", least, most)})
+	}
+	if limit > 0 && least > limit {
+		out = append(out, PropWarning{Prop: "minLength", Message: fmt.Sprintf("At least %d characters, but it takes %d at most (its char limit): the form can never go on.", least, limit)})
+	}
+	return out
 }
 
 // The form.

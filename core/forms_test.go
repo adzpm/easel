@@ -683,3 +683,104 @@ func TestEveryCheckHoldsTheForm(t *testing.T) {
 	}
 	checkRuns(t, d, runs)
 }
+
+// TestWarningsSayWhenNoValuePasses goes through combinations of the checks
+// of text fields and multi-selects, and of a select's options, and compares
+// the warnings with what Huh's own validators, tried on every value the
+// field can hold, say: a check no value passes is warned of, and one some
+// value passes is not. A duplicate value never hides another warning.
+func TestWarningsSayWhenNoValuePasses(t *testing.T) {
+	warns := func(kind string, props map[string]any, prop string) bool {
+		k := Builtin.Kind(kind)
+		n := &doc.Node{ID: "f", Kind: kind, Props: props}
+		for _, w := range k.Warn(props2(n, k)) {
+			if w.Prop == prop {
+				return true
+			}
+		}
+		return false
+	}
+	for _, kind := range []string{"forminput", "formtext"} {
+		for _, least := range []int{0, 1, 3, 5} {
+			for _, most := range []int{0, 2, 3, 5} {
+				for _, limit := range []int{0, 2, 4, 6} {
+					// Huh's validators, on every length the field can hold.
+					top := 12
+					if limit > 0 {
+						top = limit
+					}
+					passes := false
+					for n := 0; n <= top; n++ {
+						s := strings.Repeat("a", n)
+						if (least == 0 || huh.ValidateMinLength(least)(s) == nil) && (most == 0 || huh.ValidateMaxLength(most)(s) == nil) {
+							passes = true
+						}
+					}
+					props := map[string]any{"minLength": float64(least), "maxLength": float64(most), "charLimit": float64(limit)}
+					if got := warns(kind, props, "minLength"); got == passes {
+						t.Errorf("%s at least %d, at most %d, char limit %d: warned %t, but a text passes: %t", kind, least, most, limit, got, passes)
+					}
+				}
+			}
+		}
+	}
+	for options := 0; options <= 3; options++ {
+		for least := 0; least <= 4; least++ {
+			for _, limit := range []int{0, 1, 2, 5} {
+				var opts []any
+				for i := range options {
+					opts = append(opts, map[string]any{"label": fmt.Sprint(i), "value": fmt.Sprint(i)})
+				}
+				most := options
+				if limit > 0 {
+					most = min(most, limit)
+				}
+				passes := least <= most
+				props := map[string]any{"options": opts, "minSelected": float64(least), "limit": float64(limit)}
+				if got := warns("formmultiselect", props, "minSelected"); got == passes {
+					t.Errorf("multi-select of %d options, at least %d, limit %d: warned %t, but a choice passes: %t", options, least, limit, got, passes)
+				}
+			}
+		}
+	}
+	// A duplicate value first, then two selected options: both warnings.
+	opts := []any{
+		map[string]any{"label": "A", "value": "x"}, map[string]any{"label": "B", "value": "x"},
+		map[string]any{"label": "C", "value": "c", "selected": true}, map[string]any{"label": "D", "value": "d", "selected": true},
+	}
+	var msgs []string
+	for _, w := range Builtin.Kind("formselect").Warn(props2(&doc.Node{ID: "s", Kind: "formselect", Props: map[string]any{"options": opts}}, Builtin.Kind("formselect"))) {
+		msgs = append(msgs, w.Message)
+	}
+	if joined := strings.Join(msgs, " | "); !strings.Contains(joined, "Two options") || !strings.Contains(joined, "More than one option is selected") {
+		t.Errorf("a duplicate value hides the other warning: %s", joined)
+	}
+}
+
+func props2(n *doc.Node, k *Kind) Props { return props{node: n, kind: k} }
+
+// TestValidationEdges: the sweep leaves out the checks a random value would
+// fail (see withForms), so their edges are scripted here, on a design whose
+// name can never pass (at least 5 characters, at most 3) and whose bio must
+// be 1 to 10 characters: each check's message shows, the form stays where it
+// is, and the program does the same.
+func TestValidationEdges(t *testing.T) {
+	d := loadDocs(t, "testdata/adversarial/forms_checks.json")["forms_checks"]
+	sessions := map[string][]Event{
+		"empty":     seq(resize(90, 30), keys("enter")),
+		"too short": seq(resize(90, 30), typedKeys("abcd"), keys("enter")),
+		"too long":  seq(resize(90, 30), typedKeys("abcdef"), keys("enter", "tab")),
+	}
+	want := map[string]string{"empty": "input cannot be empty", "too short": "at least 5", "too long": "at most 3"}
+	var runs []run
+	for name, evs := range sessions {
+		app := playCore(t, d, "s_sign", evs)
+		f := formOf(t, app, "s_sign", "f_signup")
+		v := viewOf(t, app)
+		if f.form.State != huh.StateNormal || !strings.Contains(strings.ToLower(v), want[name]) {
+			t.Errorf("%s: the form is %v and shows no %q:\n%s", name, f.form.State, want[name], v)
+		}
+		runs = append(runs, run{name: name, start: "s_sign", events: evs}, run{name: name + " held", start: "s_sign", events: evs, hold: holdAll(1)})
+	}
+	checkRuns(t, d, runs)
+}
