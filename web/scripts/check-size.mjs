@@ -29,8 +29,8 @@ const MiB = 1024 * 1024;
 // is not in the core (see glamourBudget).
 // Stage 4 adds motion (core/motion with Harmonica, which progress already
 // brought in), the app's clock that holds commands waiting for time, the
-// springs' code generation and the frame loop of the screens: 14.36 MiB
-// raw, 3.41 MiB gzip. The budget goes to 14.6 MiB raw, 3.5 MiB gzip.
+// springs' code generation and the frame loop of the screens: 14.39 MiB
+// raw, 3.42 MiB gzip. The budget goes to 14.6 MiB raw, 3.5 MiB gzip.
 export const budget = { raw: 14.6 * MiB, gzip: 3.5 * MiB };
 // The Markdown renderer (Glamour, with its syntax highlighter's lexers and
 // its image support) is its own binary, which the editor loads only for a
