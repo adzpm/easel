@@ -21,8 +21,9 @@ var (
 // document of 8 screens and a 40-event session per screen, sprinkled with
 // hostile pastes, extra keys and tiny terminals, and holds the export to
 // the invariant. EASEL_SEEDS sets how many seeds (CI runs a few hundred in
-// its own job) and EASEL_SEED_BASE where they start; without them, a
-// handful run.
+// its own job, from a base that changes with every run) and
+// EASEL_SEED_BASE where they start; without them, a handful run. Each
+// subtest is named after its seed.
 func TestInvariantSeeds(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds Go projects")
@@ -32,6 +33,7 @@ func TestInvariantSeeds(t *testing.T) {
 		seeds = 4
 	}
 	base, _ := strconv.Atoi(os.Getenv("EASEL_SEED_BASE"))
+	t.Logf("seeds %d to %d: replay one with EASEL_SEEDS=1 EASEL_SEED_BASE=<seed> go test -run TestInvariantSeeds ./core", base, base+seeds-1)
 	for i := range seeds {
 		seed := uint64(base + i)
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {

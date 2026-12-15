@@ -251,6 +251,11 @@ func checkRuns(t *testing.T, d *doc.Document, runs []run) {
 			}
 			ticks = ticks || ev.Type == "tick"
 			next := app.Send(msg)
+			if app.Crash != "" {
+				// A widget panicked: the program must panic at this step too.
+				fmt.Fprintf(&cases, "\t\t{msg: func(a app) tea.Msg { return %s }, crash: true},\n", code)
+				break
+			}
 			res, err := app.Render()
 			if err != nil {
 				t.Fatal(err)
@@ -293,6 +298,18 @@ type easel_step struct {
 	want  string
 	next  tea.Msg // the message the step's command gives, if it moves on
 	after string  // the view once next is handled
+	crash bool    // a widget panics on this step, in the core too
+}
+
+// easel_update runs Update and reports a panic.
+func easel_update(m tea.Model, msg tea.Msg) (_ tea.Model, _ tea.Cmd, crashed bool) {
+	defer func() {
+		if recover() != nil {
+			crashed = true
+		}
+	}()
+	m, cmd := m.Update(msg)
+	return m, cmd, false
 }
 
 var easel_runs = []struct {
@@ -339,7 +356,15 @@ func TestEaselBehaviour(t *testing.T) {
 	steps:
 		for i, s := range r.steps {
 			var cmd tea.Cmd
-			m, cmd = m.Update(s.msg(m.(app)))
+			var crashed bool
+			m, cmd, crashed = easel_update(m, s.msg(m.(app)))
+			if crashed != s.crash {
+				t.Errorf("%s: step %d: the program panicked: %t, the core: %t", r.name, i+1, crashed, s.crash)
+				break
+			}
+			if crashed {
+				break
+			}
 			if s.next == nil {
 				if easel_quits(cmd) {
 					t.Errorf("%s: step %d quit, the core did not", r.name, i+1)

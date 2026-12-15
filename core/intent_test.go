@@ -1,0 +1,274 @@
+package core
+
+import (
+	"encoding/json"
+	"fmt"
+	"math/rand/v2"
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/adzpm/easel/core/doc"
+)
+
+// The invariant compares the canvas with the export, so it cannot see a
+// layout both get wrong the same way. These tests check the design intent
+// against something the generator plays no part in.
+
+// intentDocs are the samples and random documents.
+func intentDocs(t *testing.T) map[string]*doc.Document {
+	docs := loadSamples(t)
+	g := &randomDoc{r: rand.New(rand.NewPCG(21, 22)), reg: Builtin}
+	docs["random"] = g.doc(40)
+	for i := range uint64(4) {
+		g := &randomDoc{r: rand.New(rand.NewPCG(23+i, 24+i)), reg: Builtin}
+		docs[fmt.Sprintf("random-%d", i+2)] = g.doc(40)
+	}
+	return docs
+}
+
+func copyDoc(t *testing.T, d *doc.Document) *doc.Document {
+	b, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := doc.Parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// eachNode calls fn for every node of a document.
+func eachNode(d *doc.Document, fn func(n *doc.Node)) {
+	visit := func(n *doc.Node) bool { fn(n); return true }
+	for _, s := range d.Screens {
+		doc.Walk(s.Root, visit)
+		for _, o := range s.Overlays {
+			doc.Walk(o, visit)
+		}
+	}
+	for _, c := range d.Components {
+		doc.Walk(c.Root, visit)
+	}
+}
+
+// TestViewportShowsItsBlocksLikeAColumn: a viewport tall enough to show
+// all its blocks draws them as a plain column of the same width does, at
+// several terminal sizes and after resizes.
+func TestViewportShowsItsBlocksLikeAColumn(t *testing.T) {
+	vk := Builtin.Kind("viewport")
+	ck := Builtin.Kind("container")
+	sizes := [][2]int{{80, 24}, {44, 14}, {120, 40}, {30, 9}}
+	checked := 0
+	for name, d := range intentDocs(t) {
+		withViewports := copyDoc(t, d)
+		withColumns := copyDoc(t, d)
+		found := false
+		hug := map[string]any{"mode": Hug}
+		eachNode(withViewports, func(n *doc.Node) {
+			if n.Kind == "viewport" {
+				found = true
+				if n.Props == nil {
+					n.Props = map[string]any{}
+				}
+				n.Props["height"] = hug
+			}
+		})
+		if !found {
+			continue
+		}
+		eachNode(withColumns, func(n *doc.Node) {
+			if n.Kind != "viewport" {
+				return
+			}
+			// The same width (the kinds' defaults differ), the other props
+			// the two kinds share.
+			w := (props{node: n, kind: vk}).Size("width")
+			p := map[string]any{"height": hug, "width": map[string]any{"mode": w.Mode, "value": float64(w.Value)}}
+			for k, v := range n.Props {
+				if ck.Prop(k) != nil && k != "height" && k != "width" {
+					p[k] = v
+				}
+			}
+			n.Kind = "container"
+			n.Props = p
+		})
+		// A viewport cuts blocks wider than itself (it scrolls sideways),
+		// where a column grows, and Lip Gloss wraps the lines of a block
+		// wider than its box: compare the screens where everything fits.
+		tooWide := func(r *RenderResult) bool { return len(r.Warnings) > 0 }
+		for _, s := range d.Screens {
+			for _, size := range sizes {
+				a, err := Render(Builtin, withViewports, RenderRequest{Screen: s.ID, Width: size[0], Height: size[1]})
+				if err != nil {
+					t.Fatal(err)
+				}
+				b, err := Render(Builtin, withColumns, RenderRequest{Screen: s.ID, Width: size[0], Height: size[1]})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tooWide(b) {
+					continue
+				}
+				if ansi.Strip(a.View) != ansi.Strip(b.View) {
+					t.Errorf("%s, screen %s at %v: the viewports differ from columns:\n%s", name, s.Name, size, lineDiff(ansi.Strip(a.View), ansi.Strip(b.View)))
+					return
+				}
+				checked++
+			}
+			// After resizes: content laid out again at the new widths.
+			last, err := Render(Builtin, withColumns, RenderRequest{Screen: s.ID, Width: sizes[len(sizes)-1][0], Height: sizes[len(sizes)-1][1]})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tooWide(last) {
+				continue
+			}
+			views := [2]string{}
+			for i, dd := range []*doc.Document{withViewports, withColumns} {
+				app, err := NewApp(Builtin, dd, s.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, size := range sizes {
+					app.Run(tea_resize(size))
+				}
+				r, err := app.Render()
+				if err != nil {
+					t.Fatal(err)
+				}
+				views[i] = ansi.Strip(r.View)
+			}
+			if views[0] != views[1] {
+				t.Errorf("%s, screen %s after resizes: the viewports differ from columns:\n%s", name, s.Name, lineDiff(views[0], views[1]))
+				return
+			}
+		}
+	}
+	if checked < 100 {
+		t.Fatalf("only %d renders with viewports checked", checked)
+	}
+}
+
+func tea_resize(size [2]int) any {
+	msg, _ := (&App{}).Msg(Event{Type: "resize", Width: size[0], Height: size[1]})
+	return msg
+}
+
+// TestFixedWidgetsKeepTheirSize: a widget the layout sizes, whose box has a
+// fixed width or height with room for it (12 cells, 3 lines inside the
+// border and padding), draws a box of exactly that size whatever its
+// content: a text area, a help, a progress bar, an input or a viewport
+// cannot spill over its box. (A smaller box than a widget can be drawn in
+// grows, as Lip Gloss does with a word wider than its box.)
+func TestFixedWidgetsKeepTheirSize(t *testing.T) {
+	checked := 0
+	for name, d := range intentDocs(t) {
+		nodes := map[string]*doc.Node{}
+		eachNode(d, func(n *doc.Node) { nodes[n.ID] = n })
+		for _, s := range d.Screens {
+			for _, size := range [][2]int{{80, 24}, {44, 14}, {150, 50}} {
+				r, err := Render(Builtin, d, RenderRequest{Screen: s.ID, Width: size[0], Height: size[1]})
+				if err != nil {
+					t.Fatal(err)
+				}
+				byID := map[string]Box{}
+				for _, b := range r.Boxes {
+					byID[b.ID] = b
+				}
+				for _, b := range r.Boxes {
+					n := nodes[b.ID]
+					if n == nil || Builtin.Kind(n.Kind).Widget == nil || inViewportBox(byID, b) {
+						continue
+					}
+					k := Builtin.Kind(n.Kind)
+					p := props{node: n, kind: k}
+					bx := resolveBox(n, k, inherit{})
+					if !k.Widget.impl.sized(bx) {
+						continue
+					}
+					for _, axis := range []string{"width", "height"} {
+						if !k.has(axis) {
+							continue
+						}
+						sz := p.Size(axis)
+						if sz.Mode != Fixed {
+							continue
+						}
+						room := sz.Value - bx.border.H() - bx.padding.H()
+						least := 12
+						if axis == "height" {
+							room, least = sz.Value-bx.border.V()-bx.padding.V(), 3
+						}
+						// Lines wrap when the box is narrow (a text area's
+						// placeholder below its prompt and line numbers): the
+						// height holds only with room across.
+						if room < least || (axis == "height" && b.Inner.W < 20) {
+							continue
+						}
+						got := b.W
+						if axis == "height" {
+							got = b.H
+						}
+						if got != sz.Value {
+							t.Errorf("%s, screen %s at %v: the %s %s is %d cells on its %s, not the %d it is set to", name, s.Name, size, n.Kind, n.ID, got, axis, sz.Value)
+						}
+						checked++
+					}
+				}
+			}
+		}
+	}
+	if checked < 60 {
+		t.Fatalf("only %d fixed sizes checked", checked)
+	}
+}
+
+// inViewportBox reports whether a box is inside a viewport, which cuts it.
+func inViewportBox(byID map[string]Box, b Box) bool {
+	for p, ok := byID[b.Parent]; ok; p, ok = byID[p.Parent] {
+		if p.Kind == "viewport" {
+			return true
+		}
+	}
+	return false
+}
+
+// TestSignupTermsWrap: the Terms dialog of the sign-up sample shows its
+// text word-wrapped at the viewport's width, the first lines together.
+func TestSignupTermsWrap(t *testing.T) {
+	d := loadSamples(t)["signup"]
+	app := play(t, d, "s_form", seq(resize(80, 30), keys("f1")))
+	r, err := app.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := ansi.Strip(r.View)
+	for _, want := range []string{"1. Be kind.", "2. Keep your password to", "yourself, and change it when"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("the terms do not show %q:\n%s", want, view)
+		}
+	}
+}
+
+// lineDiff shows the lines where a viewport render and a column render
+// differ.
+func lineDiff(a, b string) string {
+	al, bl := strings.Split(a, "\n"), strings.Split(b, "\n")
+	var out []string
+	for i := range max(len(al), len(bl)) {
+		var x, y string
+		if i < len(al) {
+			x = al[i]
+		}
+		if i < len(bl) {
+			y = bl[i]
+		}
+		if x != y {
+			out = append(out, fmt.Sprintf("line %d\n  viewport %q\n  column   %q", i, x, y))
+		}
+	}
+	return strings.Join(out, "\n")
+}

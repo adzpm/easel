@@ -169,9 +169,11 @@ type frame struct {
 	Screen  string             `json:"screen"`
 	Focus   string             `json:"focus"`
 	// FocusLabel names the widget that has the keyboard.
-	FocusLabel string             `json:"focusLabel"`
-	Quit       bool               `json:"quit"`
-	Spinners   []core.SpinnerInfo `json:"spinners"`
+	FocusLabel string `json:"focusLabel"`
+	Quit       bool   `json:"quit"`
+	// Crash says why the program would crash at this point, or "".
+	Crash    string             `json:"crash,omitempty"`
+	Spinners []core.SpinnerInfo `json:"spinners"`
 }
 
 func frameOf(id int, app *core.App) (any, error) {
@@ -179,7 +181,7 @@ func frameOf(id int, app *core.App) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return frame{Session: id, Result: r, Screen: app.Screen(), Focus: app.Focus(), FocusLabel: app.FocusLabel(), Quit: app.Quit, Spinners: app.Spinners()}, nil
+	return frame{Session: id, Result: r, Screen: app.Screen(), Focus: app.Focus(), FocusLabel: app.FocusLabel(), Quit: app.Quit, Crash: app.Crash, Spinners: app.Spinners()}, nil
 }
 
 func playStart(b []byte) (any, error) {

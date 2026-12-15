@@ -145,7 +145,7 @@ func (r *Registry) Register(k *Kind) {
 			k.Widget.Keys = c.defaults
 		}
 	}
-	if k.Layout != nil && (!k.Container || k.Widget == nil || k.Layout.Set == nil || k.Layout.Code == "") {
+	if k.Layout != nil && (!k.Container || k.Widget == nil || k.Layout.Set == nil || k.Layout.Code == "" || k.Layout.Get == nil || k.Layout.GetCode == "") {
 		panic("easel: layout of a kind that is not a container widget, or half a layout: " + k.Name)
 	}
 	if k.NameProp != "" && k.props[k.NameProp] == nil {

@@ -143,6 +143,8 @@ type live interface {
 	// copy returns an independent copy, as assigning the model's struct
 	// value does in Go.
 	copy() live
+	// laid is the layout state of a container widget's content.
+	laid() *laidOut
 }
 
 // widgetOf implements widgetImpl for a Bubbles model of type T.
@@ -239,7 +241,7 @@ func valueOf[T any](l live) *T {
 }
 
 func (w *widgetOf[T]) newLive(p Props) live {
-	l := &liveOf[T]{w: w}
+	l := &liveOf[T]{w: w, content: laidOut{width: -1}}
 	for _, o := range w.setupOps(p) {
 		o.apply(&l.v)
 	}
@@ -302,9 +304,12 @@ func (w *widgetOf[T]) emit(l *Leaf, width, height dim) ([]string, string) {
 
 // liveOf is a running widget of type T.
 type liveOf[T any] struct {
-	w *widgetOf[T]
-	v T
+	w       *widgetOf[T]
+	v       T
+	content laidOut
 }
+
+func (l *liveOf[T]) laid() *laidOut { return &l.content }
 
 func (l *liveOf[T]) update(msg tea.Msg) {
 	if l.w.update != nil {
@@ -333,17 +338,28 @@ func (l *liveOf[T]) copy() live {
 	return &c
 }
 
-// Layout makes a container kind lay its children out as the initial
-// content of its widget: a viewport scrolls them. The children are laid out
-// in a column at their own size, once, when the model is made; the
-// developer's code can then set other content. They cannot hold widgets.
+// Layout makes a container kind lay its children out as the content of its
+// widget: a viewport scrolls them. The children are laid out in a column at
+// the widget's inner width, again whenever that width changes, as long as
+// the widget still shows them: content the developer's code sets replaces
+// them for good. They cannot hold widgets.
 type Layout struct {
-	// Set gives the running widget its content, and Code is the same
-	// statement in Go, with fieldTok for the widget and contentTok for the
-	// content.
-	Set  func(w live, content string)
-	Code string
+	// Set gives the running widget its content and Get reads it back; Code
+	// and GetCode are the same in Go, with fieldTok for the widget and
+	// contentTok for the content.
+	Set     func(w live, content string)
+	Code    string
+	Get     func(w live) string
+	GetCode string
 	// Offset returns how far the widget scrolled its content, so that the
 	// boxes of the children follow.
 	Offset func(w live) (x, y int)
+}
+
+// laidOut is what a container widget's model keeps about the design
+// content: the width it was laid out at (-1: not yet) and the content as
+// the widget gave it back.
+type laidOut struct {
+	width int
+	shown string
 }

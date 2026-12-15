@@ -406,8 +406,7 @@
               "height": {
                 "mode": "hug"
               },
-              "align": "center",
-              "wrap": false
+              "align": "center"
             },
             "children": [
               {

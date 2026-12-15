@@ -104,8 +104,9 @@ type FocusEntry struct {
 	Kind  string `json:"kind"`
 	// Overlay names the overlay the widget is in, and Hidden tells that the
 	// overlay starts hidden: its widgets take the keyboard only once shown.
-	Overlay string `json:"overlay,omitempty"`
-	Hidden  bool   `json:"hidden,omitempty"`
+	Overlay   string `json:"overlay,omitempty"`
+	OverlayID string `json:"overlayId,omitempty"`
+	Hidden    bool   `json:"hidden,omitempty"`
 }
 
 // RenderContext is the state of one render.
@@ -187,6 +188,7 @@ func Render(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResult, e
 			e := FocusEntry{Path: stop.path, Label: a.focusLabel(stop), Kind: stop.node.Kind}
 			if stop.overlay != nil {
 				e.Overlay = a.label(stop.overlay)
+				e.OverlayID = stop.overlay.ID
 				e.Hidden = st.hidden[stop.overlay.ID]
 			}
 			focus = append(focus, e)
@@ -383,10 +385,22 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 	hd := dim{ok: knownH, n: innerH}
 	switch {
 	case k.Layout != nil:
-		// The widget shows its content; the children it started with are
-		// laid out again only for their boxes, where it scrolled them.
+		// Sizing lays the children out at the widget's inner width when it
+		// changed, while the widget still shows them (the generated code
+		// does the same); the widget then shows its content, and the
+		// children are laid out again for their boxes, where it scrolled
+		// them.
+		if c.sizing {
+			laid := lv.laid()
+			if w := innerW; w != laid.width && k.Layout.Get(lv) == laid.shown {
+				laid.width = w
+				text, _ := c.content(n, b, innerW, knownW, depth)
+				k.Layout.Set(lv, text)
+				laid.shown = k.Layout.Get(lv)
+			}
+		}
 		content = k.Widget.impl.render(l, lv, wd, hd, c.sizing)
-		_, kids = c.content(n, b, depth)
+		_, kids = c.content(n, b, innerW, knownW, depth)
 		dx, dy := k.Layout.Offset(lv)
 		cw, ch := lipgloss.Size(content)
 		kids = clipBoxes(kids, -dx, -dy, cw, ch)
@@ -683,9 +697,26 @@ func (c *RenderContext) layout(n *doc.Node, b *box, innerW, innerH int, knownW, 
 }
 
 // content lays the children of a container widget out as its content: a
-// column of blocks at their own size.
-func (c *RenderContext) content(n *doc.Node, b *box, depth int) (string, []Box) {
-	return c.layout(n, b, 0, 0, false, false, depth, true)
+// column at the widget's inner width (when it has one) that grows as tall
+// as its blocks.
+func (c *RenderContext) content(n *doc.Node, b *box, width int, known bool, depth int) (string, []Box) {
+	if !known {
+		return c.layout(n, b, 0, 0, false, false, depth, true)
+	}
+	text, boxes := c.layout(n, b, width, 0, true, false, depth, true)
+	// The column takes the full width, its blocks aligned in it, as in a
+	// container of that width.
+	return contentStyle(b, width).Render(text), boxes
+}
+
+// contentStyle is the style that sets a container widget's content in its
+// width, with the alignment of its blocks.
+func contentStyle(b *box, width int) lipgloss.Style {
+	st := lipgloss.NewStyle().Width(width)
+	if b.hAlign != "left" {
+		st = st.AlignHorizontal(hAlign[b.hAlign].pos)
+	}
+	return st
 }
 
 // isRow reports whether a container lays its children out in a row.

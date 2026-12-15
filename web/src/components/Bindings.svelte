@@ -61,7 +61,7 @@
   const takers = $derived.by(() => {
     const r = editor.result;
     if (!('ok' in r) || editor.play) return [];
-    return (r.ok.focus ?? []).map((f) => ({ label: f.label, kind: editor.kind(f.kind) }));
+    return (r.ok.focus ?? []).map((f) => ({ label: f.label, kind: editor.kind(f.kind), overlay: f.overlayId }));
   });
 
   /** The widget that keeps one of the binding's keys while it has the keyboard, as a hint. */
@@ -70,7 +70,8 @@
       const typed = k === 'space' || [...k].length === 1;
       for (const t of takers) {
         const w = t.kind?.widget;
-        if (!w) continue;
+        // A key that toggles an overlay closes it whatever its widgets do.
+        if (!w || (b.action === 'overlay' && t.overlay === b.target)) continue;
         if ((w.text && typed) || w.keys?.includes(k)) {
           return `${keyLabel(k)} goes to ${t.label} while it has the keyboard`;
         }

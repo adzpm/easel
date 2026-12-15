@@ -276,3 +276,41 @@ test('a version 1 file opens through Open, migrated', async ({ page }) => {
   await page.keyboard.press('q');
   await expect(page.getByRole('status')).toContainText('quit');
 });
+
+test('a toggle key the widget inside uses still closes its overlay, and the keyboard goes back', async ({ page }) => {
+  await addKind(page, 'textinput');
+  await name(page, 'First');
+  await addKind(page, 'textinput');
+  await name(page, 'Second');
+  await page.getByRole('button', { name: '+ Overlay' }).click();
+  await page.getByRole('switch', { name: 'Hidden at start' }).click();
+  await page.locator('[data-kind=textarea]').click();
+  await name(page, 'Note');
+  await selectNothing(page);
+  await bind(page, 'App keys', 'Next', 'Tab', 'focusNext');
+  const toggle = await bind(page, 'Screen keys', 'Note', 'Control+t', 'overlay');
+  // ctrl+t transposes in a text area, but the toggle of its own overlay wins: no hint.
+  await expect(toggle.locator('.hint')).toHaveCount(0);
+  await page.getByRole('button', { name: '▶ Play' }).click();
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('play-caption')).toContainText('keys go to Second');
+  await page.keyboard.press('Control+t');
+  await expect(page.getByTestId('play-caption')).toContainText('keys go to Note');
+  await page.keyboard.type('remember');
+  await page.keyboard.press('Control+t');
+  await expect(page.getByTestId('play-caption')).toContainText('keys go to Second');
+  await expect.poll(() => screenText(page)).not.toContain('remember');
+});
+
+test('the Terms dialog of the sign-up sample wraps its text at its width in Play', async ({ page }) => {
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Open', exact: true }).click()]);
+  await chooser.setFiles('../core/testdata/samples/signup.json');
+  await expect.poll(() => screenText(page)).toContain('Create an account');
+  await page.getByRole('button', { name: '▶ Play' }).click();
+  await page.keyboard.press('F1');
+  await expect.poll(() => screenText(page)).toContain('2. Keep your password to');
+  const text = await screenText(page);
+  expect(text).toContain('1. Be kind.');
+  expect(text).toContain('yourself, and change it when');
+  await page.screenshot({ path: test.info().outputPath('signup-terms-play.png') });
+});

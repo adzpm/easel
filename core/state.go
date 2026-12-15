@@ -271,24 +271,9 @@ type modelState struct {
 }
 
 // newModel mirrors a generated constructor: the widgets in document order,
-// each set up, a container widget given its content.
+// each set up. A container widget gets its content when it is first sized.
 func (a *analysis) newModel(roots ...*doc.Node) *modelState {
 	m := &modelState{widgets: map[string]live{}, parts: map[string]*modelState{}}
-	inh := map[*doc.Node]inherit{}
-	var colors func(n *doc.Node, in inherit)
-	colors = func(n *doc.Node, in inherit) {
-		inh[n] = in
-		if n.Kind == "instance" {
-			return
-		}
-		b := resolveBox(n, a.reg.Kind(n.Kind), in)
-		for _, ch := range n.Children {
-			colors(ch, b.child())
-		}
-	}
-	for _, r := range roots {
-		colors(r, inherit{})
-	}
 	for _, n := range a.widgetNodes(roots...) {
 		m.order = append(m.order, n)
 		if n.Kind == "instance" {
@@ -296,13 +281,7 @@ func (a *analysis) newModel(roots ...*doc.Node) *modelState {
 			continue
 		}
 		k := a.reg.Kind(n.Kind)
-		w := k.Widget.impl.newLive(props{node: n, kind: k})
-		if k.Layout != nil {
-			c := a.context(nil)
-			content, _ := c.content(n, resolveBox(n, k, inh[n]), 0)
-			k.Layout.Set(w, content)
-		}
-		m.widgets[n.ID] = w
+		m.widgets[n.ID] = k.Widget.impl.newLive(props{node: n, kind: k})
 	}
 	return m
 }
@@ -360,8 +339,11 @@ type screenState struct {
 	focus  int
 	stops  []focusStop
 	hidden map[string]bool // overlay root ID -> hidden
-	keys   []binding
-	sized  bool
+	// returns is, for each overlay that takes the keyboard when shown, the
+	// place the keyboard goes back to when it hides (-1: the next one).
+	returns map[string]int
+	keys    []binding
+	sized   bool
 	// handlesKeys is set when the screen has bindings or widgets that take
 	// the keyboard: the app then passes it key presses and pastes.
 	handlesKeys bool
@@ -369,7 +351,10 @@ type screenState struct {
 
 // newScreen mirrors the generated constructor.
 func (a *analysis) newScreen(s *doc.Screen) *screenState {
-	st := &screenState{a: a, screen: s, width: 80, height: 24, focus: -1, hidden: map[string]bool{}, keys: newBindings(s.Keys)}
+	st := &screenState{a: a, screen: s, width: 80, height: 24, focus: -1, hidden: map[string]bool{}, returns: map[string]int{}, keys: newBindings(s.Keys)}
+	for _, o := range s.Overlays {
+		st.returns[o.ID] = -1
+	}
 	st.model = a.newModel(append([]*doc.Node{s.Root}, s.Overlays...)...)
 	st.stops = a.focusOrder(s)
 	st.sized = a.screenSized(s)
@@ -392,6 +377,10 @@ func (s *screenState) copy() *screenState {
 	c.hidden = make(map[string]bool, len(s.hidden))
 	for k, v := range s.hidden {
 		c.hidden[k] = v
+	}
+	c.returns = make(map[string]int, len(s.returns))
+	for k, v := range s.returns {
+		c.returns[k] = v
 	}
 	return &c
 }
@@ -430,6 +419,16 @@ func (s *screenState) resize() {
 // keyPress mirrors the generated keyPress: the screen's bindings, unless
 // the widget that has the keyboard takes the key, then the widget.
 func (s *screenState) keyPress(k tea.KeyPressMsg) tea.Msg {
+	// The key that toggles the overlay holding the keyboard closes it,
+	// whatever the focused widget does with that key.
+	if o := s.holder(); o != "" {
+		for _, b := range s.keys {
+			if b.b.Action == doc.ActionOverlay && b.b.Target == o && key.Matches(k, b.k) {
+				s.toggle(o)
+				return nil
+			}
+		}
+	}
 	if !s.takesKey(k) {
 		for _, b := range s.keys {
 			if !key.Matches(k, b.k) {
@@ -533,11 +532,25 @@ func (s *screenState) toggle(id string) {
 	if first < 0 {
 		return
 	}
-	if !s.hidden[id] {
+	switch {
+	case !s.hidden[id]:
+		s.returns[id] = s.focus
 		s.setFocus(first, 1)
-	} else if holds {
+	case holds && s.returns[id] < 0:
 		s.setFocus(s.focus+1, 1)
+	case holds:
+		// Back to where the keyboard was when the overlay showed, or the
+		// next stop on screen after it.
+		s.setFocus(s.returns[id], 1)
 	}
+}
+
+// holder returns the overlay that holds the keyboard, or "".
+func (s *screenState) holder() string {
+	if s.focus < 0 || s.stops[s.focus].overlay == nil {
+		return ""
+	}
+	return s.stops[s.focus].overlay.ID
 }
 
 // App mirrors the generated app model: the screens, the screen shown and
@@ -551,6 +564,10 @@ type App struct {
 	keys    []binding
 	// Quit is set when the program quit.
 	Quit bool
+	// Crash is set when a widget panicked: the program crashes there too
+	// (a Bubbles bug, such as a text input accepting a stale suggestion).
+	// The app takes no more messages.
+	Crash string
 }
 
 // NewApp starts a design on a screen, as `go run . -screen` does.
@@ -579,11 +596,16 @@ func (app *App) Screen() string { return app.current }
 // returned, when that command shows a screen, goes back or quits (nil
 // otherwise): Play delivers it at once, the tests check the command gives
 // it and then send it.
-func (app *App) Send(msg tea.Msg) tea.Msg {
-	if app.Quit {
+func (app *App) Send(msg tea.Msg) (next tea.Msg) {
+	if app.Quit || app.Crash != "" {
 		return nil
 	}
-	var next tea.Msg
+	defer func() {
+		if r := recover(); r != nil {
+			app.Crash = fmt.Sprint(r)
+			next = nil
+		}
+	}()
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		next = app.keyPress(msg)

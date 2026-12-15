@@ -22,6 +22,8 @@ type modelInfo struct {
 	helper    map[*doc.Node]string // view methods of containers
 	sizer     map[*doc.Node]string // sizing methods of containers
 	content   map[*doc.Node]string // content methods of container widgets
+	shown     map[*doc.Node]string // container widget -> field with the design content it shows
+	laidWidth map[*doc.Node]string // container widget -> field with the width it was laid out at
 	nodes     []*doc.Node          // the fields, in document order
 	inits     []string             // the commands Init returns
 	updates   []*doc.Node          // the fields that take messages other than keys
@@ -46,6 +48,8 @@ func (e *Emitter) prepareModel(mi *modelInfo, fixed []string, handlers []*doc.Bi
 	mi.helper = map[*doc.Node]string{}
 	mi.sizer = map[*doc.Node]string{}
 	mi.content = map[*doc.Node]string{}
+	mi.shown = map[*doc.Node]string{}
+	mi.laidWidth = map[*doc.Node]string{}
 	mi.show = map[*doc.Node]string{}
 	for _, b := range handlers {
 		handlerName[b] = unique(localName(lowerCamel(b.Name, "key"), "key"), mi.members)
@@ -72,6 +76,26 @@ func (e *Emitter) prepareModel(mi *modelInfo, fixed []string, handlers []*doc.Bi
 	for _, n := range e.gen.a.widgetNodes(roots...) {
 		mi.field[n] = uniqueField(e.fieldIdent(n), mi.members)
 		mi.nodes = append(mi.nodes, n)
+	}
+	for _, n := range mi.nodes {
+		if n.Kind != "instance" && e.gen.reg.Kind(n.Kind).Layout != nil {
+			mi.shown[n] = uniqueField(mi.field[n]+"Shown", mi.members)
+			mi.laidWidth[n] = uniqueField(mi.field[n]+"Width", mi.members)
+		}
+	}
+}
+
+// contentFields declares the fields that follow the design content of the
+// container widgets of a model.
+func (e *Emitter) contentFields(b *strings.Builder, mi *modelInfo) {
+	for _, n := range mi.nodes {
+		shown := mi.shown[n]
+		if shown == "" {
+			continue
+		}
+		f := mi.field[n]
+		fmt.Fprintf(b, "\n\t// %[1]s is the content of %[2]s as designed, laid out at %[3]s\n\t// cells (-1: not yet). While %[2]s still shows it, a change of width\n\t// lays it out again; once your code calls m.%[2]s.SetContent, the\n\t// %[4]s keeps your content.\n\t%[1]s string\n\t%[3]s int\n",
+			shown, f, mi.laidWidth[n], strings.ToLower(e.gen.reg.Kind(n.Kind).Label))
 	}
 }
 
@@ -118,7 +142,8 @@ func (e *Emitter) setupFields(mi *modelInfo) []string {
 		ops := k.Widget.impl.setup(p)
 		content := ""
 		if k.Layout != nil {
-			content = fill(k.Layout.Code, "m."+f, "m."+mi.content[n]+"()")
+			// Laid out at the first sizing.
+			content = "m." + mi.laidWidth[n] + " = -1"
 		}
 		if len(ops) == 1 {
 			lines = append(lines, "m."+f+" = "+ops[0])
@@ -252,6 +277,7 @@ func (e *Emitter) component(c *doc.Component) {
 	for _, n := range mi.nodes {
 		fmt.Fprintf(&b, "\t%s %s\n", mi.field[n], e.fieldType(n))
 	}
+	e.contentFields(&b, mi)
 	b.WriteString("}\n\n")
 	fmt.Fprintf(&b, "// %s returns the component as designed.\nfunc %s() %s {\n\tvar m %s\n\t%s\n\treturn m\n}\n\n", mi.ctor, mi.ctor, mi.typ, mi.typ, strings.Join(ctor, "\n\t"))
 	if f := initFunc(mi, "the component"); f != "" {
@@ -469,9 +495,11 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 			stopsIn[st.overlay] = append(stopsIn[st.overlay], i)
 		}
 	}
+	ret := map[*doc.Node]string{}
 	for _, o := range s.Overlays {
 		if len(stopsIn[o]) > 0 {
 			toggle[o] = unique("toggle"+upperCamel(e.ident(o)), mi.members)
+			ret[o] = uniqueField(e.ident(o)+"Return", mi.members)
 		}
 	}
 	ctor := e.setupFields(mi)
@@ -564,12 +592,16 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		if f := mi.show[o]; f != "" {
 			fmt.Fprintf(&b, "\t// %s tells whether the overlay %s is shown.\n\t%s bool\n", f, e.overlayName(o), f)
 		}
+		if f := ret[o]; f != "" {
+			fmt.Fprintf(&b, "\t// %s is the place in the focus order the keyboard goes back to when\n\t// the overlay %s hides (-1: the next widget on screen).\n\t%s int\n", f, e.overlayName(o), f)
+		}
 	}
 	if len(mi.nodes) > 0 {
 		b.WriteString("\n")
 		for _, n := range mi.nodes {
 			fmt.Fprintf(&b, "\t%s %s\n", mi.field[n], e.fieldType(n))
 		}
+		e.contentFields(&b, mi)
 	}
 	b.WriteString("}\n\n")
 
@@ -601,6 +633,11 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		fmt.Fprintf(&b, "\tm := %s\n", lit)
 		for _, l := range ctor {
 			b.WriteString("\t" + l + "\n")
+		}
+		for _, o := range s.Overlays {
+			if f := ret[o]; f != "" {
+				b.WriteString("\tm." + f + " = -1\n")
+			}
 		}
 		if len(stops) > 0 {
 			b.WriteString("\t" + setFocus("0", "1") + "\n")
@@ -696,6 +733,28 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 			}
 			bcases = append(bcases, c)
 		}
+		// The key that toggles the overlay holding the keyboard closes it,
+		// whatever the focused widget does with that key.
+		for _, k := range s.Keys {
+			if k.Action != doc.ActionOverlay {
+				continue
+			}
+			for _, o := range s.Overlays {
+				if o.ID != k.Target || toggle[o] == "" {
+					continue
+				}
+				var holds []string
+				for _, i := range stopsIn[o] {
+					holds = append(holds, "m.focus == "+strconv.Itoa(i))
+				}
+				cond := strings.Join(holds, " || ")
+				if len(holds) > 1 {
+					cond = "(" + cond + ")"
+				}
+				body = append(body, fmt.Sprintf("// %s closes the overlay %s even while one of its widgets has the keyboard.\n\tif %s && key.Matches(msg, %s.%s) {\n\t\tcmd := m.%s()\n\t\treturn m, cmd\n\t}",
+					strings.Join(k.Keys, ", "), e.overlayName(o), cond, keys.name, keys.field[k], toggle[o]))
+			}
+		}
 		if len(bcases) > 0 {
 			sw := "switch {\n\t\t" + strings.Join(bcases, "\n\t\t") + "\n\t\t}"
 			if len(stops) > 0 {
@@ -785,8 +844,8 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		for _, i := range idx {
 			cases = append(cases, strconv.Itoa(i))
 		}
-		fmt.Fprintf(&b, "// %s shows or hides the overlay %s. Shown, it takes the keyboard;\n// hidden, it passes the keyboard on.\nfunc (m *%s) %s() tea.Cmd {\n\tm.%[5]s = !m.%[5]s\n\tif m.%[5]s {\n\t\treturn m.setFocus(%[6]d, 1)\n\t}\n\tswitch m.focus {\n\tcase %[7]s:\n\t\treturn m.setFocus(m.focus+1, 1)\n\t}\n\treturn nil\n}\n\n",
-			f, e.overlayName(o), t, f, mi.show[o], idx[0], strings.Join(cases, ", "))
+		fmt.Fprintf(&b, "// %s shows or hides the overlay %s. Shown, it takes the keyboard;\n// hidden, it gives the keyboard back to the widget that had it before, or\n// to the next one on screen.\nfunc (m *%s) %s() tea.Cmd {\n\tm.%[5]s = !m.%[5]s\n\tif m.%[5]s {\n\t\tm.%[8]s = m.focus\n\t\treturn m.setFocus(%[6]d, 1)\n\t}\n\tswitch m.focus {\n\tcase %[7]s:\n\t\tif m.%[8]s < 0 {\n\t\t\treturn m.setFocus(m.focus+1, 1)\n\t\t}\n\t\treturn m.setFocus(m.%[8]s, 1)\n\t}\n\treturn nil\n}\n\n",
+			f, e.overlayName(o), t, f, mi.show[o], idx[0], strings.Join(cases, ", "), ret[o])
 	}
 	for _, k := range handlers {
 		fn := handlerName[k]

@@ -47,10 +47,15 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # New seeds on every run: a failing subtest is named after its seed,
+      # and EASEL_SEEDS=1 EASEL_SEED_BASE=<seed> replays it.
       - name: Random documents and sessions held to the invariant
         env:
           EASEL_SEEDS: '300'
-        run: go test -count=1 -timeout 35m -run TestInvariantSeeds ./core
+        run: |
+          export EASEL_SEED_BASE=$(( GITHUB_RUN_NUMBER * 1000 + GITHUB_RUN_ATTEMPT * 300 ))
+          echo "seed base $EASEL_SEED_BASE"
+          go test -count=1 -timeout 35m -run TestInvariantSeeds ./core
 
   security:
     name: Trivy filesystem scan

@@ -744,16 +744,30 @@ func (e *Emitter) node(n *doc.Node, aw, ah string, inh inherit, root bool) strin
 	var content string
 	if k.Widget != nil {
 		field := "m." + e.model.field[n]
+		if k.Layout != nil {
+			// Its children are its content, laid out at its inner width by
+			// a helper: the sizing pass lays them out again when the width
+			// changes, while the widget still shows them.
+			fn := e.model.content[n]
+			var params []string
+			width, call := "0", "m."+fn+"()"
+			if l.W != "" {
+				params = []string{"width"}
+				width, call = l.W, "m."+fn+"("+l.W+")"
+			}
+			e.containerFunc(n, b, fn, params, "", false, false, true)
+			shown, laid := "m."+e.model.shown[n], "m."+e.model.laidWidth[n]
+			get := fill(k.Layout.GetCode, field, "")
+			e.sizes = append(e.sizes, "if "+laid+" != "+width+" && "+get+" == "+shown+" {\n"+
+				laid+" = "+width+"\n"+
+				fill(k.Layout.Code, field, call)+"\n"+
+				shown+" = "+get+"\n}")
+		}
 		stmts, expr := k.Widget.impl.emit(l, dim{ok: l.W != "", code: l.W}, dim{ok: l.H != "", code: l.H})
 		for _, st := range stmts {
 			e.sizes = append(e.sizes, fill(st, field, ""))
 		}
 		content = fill(expr, field, "")
-		if k.Layout != nil {
-			// Its children are the content it starts with: a helper renders
-			// them for the constructor.
-			e.containerFunc(n, b, e.model.content[n], nil, "", false, false, true)
-		}
 		if b.focusStyle != nil {
 			// The widget looks different while it has the keyboard.
 			focused := e.declareStyle(n, e.styleBase(n, root)+"FocusedStyle", b.focusStyle)
@@ -800,7 +814,11 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 	declW, declH := "", ""
 	switch {
 	case contentOnly:
-		// The children of a container widget, at their own size.
+		// The children of a container widget, at its inner width when it
+		// has one, growing as tall as they are.
+		if len(params) > 0 {
+			innerW = "width"
+		}
 	case b.width.Mode == Fixed:
 		innerW = strconv.Itoa(max(0, b.width.Value-b.border.H()-b.padding.H()))
 	case fillW:
@@ -976,6 +994,13 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 	}
 	var ret string
 	switch {
+	case contentOnly && innerW != "":
+		// The column takes the full width, its blocks aligned in it.
+		ret = "lipgloss.NewStyle().Width(width)"
+		if b.hAlign != "left" {
+			ret += ".AlignHorizontal(" + hAlign[b.hAlign].code + ")"
+		}
+		ret += ".Render(" + join + ")"
 	case contentOnly || (style == "" && !fillW && !fillH):
 		ret = join
 	case !fillW && !fillH:
@@ -1013,7 +1038,7 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 		what = "the component " + strconv.Quote(e.gen.doc.Component(e.currentComp).Name)
 	}
 	if contentOnly {
-		what = "the blocks the " + strings.ToLower(b.kind.Label) + " " + e.nameOfNode(n) + " starts with"
+		what = "the blocks of the " + strings.ToLower(b.kind.Label) + " " + e.nameOfNode(n) + ", its content as designed,"
 	}
 	comment := fmt.Sprintf("// %s renders %s", fn, what)
 	if len(params) > 0 {
@@ -1027,7 +1052,10 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 	}
 	sfn := e.sizeFn(n)
 	var body []string
-	for _, u := range pruneUnits(units) {
+	// The units still hold the placeholders of the inner size: read them
+	// as the w and h they become.
+	sizeNames := strings.NewReplacer(wTok, "w", hTok, "h")
+	for _, u := range pruneUnits(units, sizeNames.Replace) {
 		body = append(body, u.code)
 	}
 	sb := decls(strings.Join(body, "\n\t"))
@@ -1049,7 +1077,7 @@ type sizeUnit struct {
 // pruneUnits keeps the effects and the declarations they need, directly or
 // through other declarations, in order: a sizing helper renders a block
 // only when the size of a widget depends on it.
-func pruneUnits(units []sizeUnit) []sizeUnit {
+func pruneUnits(units []sizeUnit, read func(string) string) []sizeUnit {
 	needed := map[string]bool{}
 	keep := make([]bool, len(units))
 	for i := len(units) - 1; i >= 0; i-- {
@@ -1058,7 +1086,7 @@ func pruneUnits(units []sizeUnit) []sizeUnit {
 			continue
 		}
 		keep[i] = true
-		for id := range identsOf(u.code) {
+		for id := range identsOf(read(u.code)) {
 			needed[id] = true
 		}
 	}
@@ -1077,12 +1105,8 @@ func identsOf(code string) map[string]bool {
 	out := map[string]bool{}
 	f, err := parser.ParseFile(token.NewFileSet(), "", "package p\nfunc _() {\n"+code+"\n}", parser.SkipObjectResolution)
 	if err != nil {
-		// Keep everything rather than drop a needed step; the file's own
-		// parse reports the error.
-		for _, w := range strings.FieldsFunc(code, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' }) {
-			out[w] = true
-		}
-		return out
+		// Generated statements always parse: this is a bug in easel.
+		panic(fmt.Sprintf("easel: a sizing step does not parse: %v\n%s", err, code))
 	}
 	var visit func(n ast.Node) bool
 	visit = func(n ast.Node) bool {

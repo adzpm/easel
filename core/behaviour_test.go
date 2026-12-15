@@ -222,3 +222,50 @@ func TestShowingTheCurrentScreenKeepsTheHistory(t *testing.T) {
 		t.Fatalf("back after showing the form twice: %s %v", app.Screen(), app.history)
 	}
 }
+
+// TestOverlayGivesTheKeyboardBack: an overlay that took the keyboard gives
+// it back, when it hides, to the widget that had it; its toggle key closes
+// it even when the widget inside also uses that key (ctrl+t transposes in
+// a text area).
+func TestOverlayGivesTheKeyboardBack(t *testing.T) {
+	d := mustDoc(t, `{"format":"easel","version":2,"name":"t","keys":[{"id":"kn","name":"Next","keys":["tab"],"action":"focusNext"}],"screens":[
+		{"id":"s","name":"S","keys":[{"id":"ko","name":"Note","keys":["ctrl+t"],"action":"overlay","target":"o"}],
+		 "root":{"id":"r","kind":"container","children":[{"id":"a","kind":"textinput","name":"A"},{"id":"b","kind":"textinput","name":"B"},{"id":"c","kind":"textinput","name":"C"}]},
+		 "overlays":[{"id":"o","kind":"container","props":{"hidden":true,"border":"rounded"},"children":[{"id":"x","kind":"textarea","name":"X","props":{"width":{"mode":"fixed","value":20}}}]}]}]}`)
+	open := seq(resize(60, 16), keys("tab"), typed("b"), keys("ctrl+t"))
+	app := play(t, d, "s", open)
+	if app.Focus() != "x" {
+		t.Fatalf("showing the overlay: focus %q", app.Focus())
+	}
+	app = play(t, d, "s", seq(open, typed("note"), keys("ctrl+t")))
+	if app.Focus() != "b" || !app.byID["s"].hidden["o"] {
+		t.Fatalf("closing with ctrl+t inside the text area: focus %q, hidden %v", app.Focus(), app.byID["s"].hidden["o"])
+	}
+	// Once the keyboard left the overlay, hiding it leaves the keyboard
+	// where it is.
+	app = play(t, d, "s", seq(open, keys("tab", "ctrl+t")))
+	if app.Focus() != "a" || !app.byID["s"].hidden["o"] {
+		t.Fatalf("tab out of the overlay then ctrl+t: focus %q", app.Focus())
+	}
+	if testing.Short() {
+		return
+	}
+	checkInvariant(t, d, run{name: "overlay focus returns", start: "s", events: seq(open, typed("note"), keys("ctrl+t"), typed("z"), keys("ctrl+t", "tab", "ctrl+t", "ctrl+t"))})
+}
+
+// TestCrashesAreFaithful: a Bubbles bug that panics (a text input with
+// suggestions accepts a stale one after a paste) stops the core at the
+// same step as the program, which panics too.
+func TestCrashesAreFaithful(t *testing.T) {
+	d := mustDoc(t, `{"format":"easel","version":2,"name":"t","screens":[
+		{"id":"s","name":"S","root":{"id":"i","kind":"textinput","props":{"suggestions":[{"text":"ab"}]}}}]}`)
+	events := seq(resize(30, 3), typed("a"), []Event{{Type: "paste", Text: "aaaaaaaa"}}, keys("tab"))
+	app := play(t, d, "s", events)
+	if app.Crash == "" {
+		t.Skip("the Bubbles text input no longer panics here: drop this test")
+	}
+	if testing.Short() {
+		return
+	}
+	checkInvariant(t, d, run{name: "stale suggestion", start: "s", events: events})
+}

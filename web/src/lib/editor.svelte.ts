@@ -259,6 +259,9 @@ export class Editor {
       if (frame.quit) {
         this.stopPlay();
         this.say('The program quit: Play stopped');
+      } else if (frame.crash) {
+        this.stopPlay();
+        this.say(`The program would crash here (${frame.crash}): Play stopped`, 'error');
       }
     } catch (e) {
       this.stopPlay();
@@ -772,18 +775,17 @@ export class Editor {
   openBinding = $state<string | null>(null);
 
   /**
-   * Keys a new binding can start with: function keys, then ctrl and alt
-   * with letters that no terminal remaps (ctrl+i is tab, ctrl+m and ctrl+j
-   * enter, ctrl+h backspace in some) and that no Bubbles widget uses.
+   * Keys a new binding can start with: function keys that terminals and
+   * desktops leave alone (f1 is often help, f10 a menu, f11 full screen),
+   * then ctrl with letters that no terminal remaps (ctrl+i is tab, ctrl+m
+   * and ctrl+j enter, ctrl+h backspace in some) and that no Bubbles widget
+   * uses. Never alt: macOS terminals type a character with Option unless
+   * told otherwise.
    */
   safeKeys(): string[] {
     const widgetKeys = this.core.kinds.flatMap((k) => k.widget?.keys ?? []);
     const letters = 'abcdefghijklmnopqrstuvwxyz'.split('').filter((c) => !'cijmh'.includes(c));
-    const pool = [
-      ...['f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'f9', 'f10', 'f11', 'f12', 'f1'],
-      ...letters.map((c) => 'ctrl+' + c),
-      ...letters.map((c) => 'alt+' + c),
-    ];
+    const pool = [...['f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'f9', 'f12'], ...letters.map((c) => 'ctrl+' + c)];
     return pool.filter((k) => !widgetKeys.includes(k));
   }
 

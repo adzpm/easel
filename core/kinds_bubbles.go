@@ -615,12 +615,8 @@ func helpStyle(s *help.Styles, name string) *lipgloss.Style {
 func registerViewport(r *Registry) {
 	type T = viewport.Model
 	w := &widgetOf[T]{
-		setupOps: func(p Props) []op[T] {
-			ops := []op[T]{{code: "viewport.New()", apply: func(t *T) { *t = viewport.New() }}}
-			if p.Bool("wrap") {
-				ops = append(ops, opf(func(t *T) { t.SoftWrap = true }, "\x00.SoftWrap = true"))
-			}
-			return ops
+		setupOps: func(Props) []op[T] {
+			return []op[T]{{code: "viewport.New()", apply: func(t *T) { *t = viewport.New() }}}
 		},
 		update: func(t *T, msg tea.Msg) { *t, _ = t.Update(msg) },
 		keys:   &ownKeys[T]{typ: "viewport.KeyMap", get: func(t *T) any { return t.KeyMap }, fresh: func() T { return viewport.New() }},
@@ -646,16 +642,17 @@ func registerViewport(r *Registry) {
 	}
 	r.Register(&Kind{
 		Name: "viewport", Label: "Viewport", Category: "Bubbles", Icon: "⇕", Palette: true, Container: true, Word: "scroller",
-		Description: "A scrolling area (bubbles/viewport). Its blocks are the content it starts with; it scrolls with the arrow and page keys when it has the keyboard.",
+		Description: "A scrolling area (bubbles/viewport). Its blocks are the content it starts with, laid out at its width; it scrolls with the arrow and page keys when it has the keyboard.",
 		Props: group([]PropSpec{
 			{Name: "gap", Label: "Gap", Type: TypeInt, Group: "Layout", Default: 0.0, Min: intp(0), Max: intp(100), Help: "Lines between blocks."},
-			{Name: "wrap", Label: "Wrap lines", Type: TypeBool, Group: "Content", Default: true, Help: "Wrap lines longer than the viewport is wide."},
 			widthProp(Fill), heightProp(map[string]any{"mode": Fill}),
 			alignProps[0],
 		}, focusProps(false), spacingProps, borderProps, colorProps, overlayProps),
 		Layout: &Layout{
-			Set:  func(l live, content string) { valueOf[T](l).SetContent(content) },
-			Code: "\x00.SetContent(\x01)",
+			Set:     func(l live, content string) { valueOf[T](l).SetContent(content) },
+			Code:    "\x00.SetContent(\x01)",
+			Get:     func(l live) string { return valueOf[T](l).GetContent() },
+			GetCode: "\x00.GetContent()",
 			Offset: func(l live) (int, int) {
 				t := valueOf[T](l)
 				return t.XOffset(), t.YOffset()

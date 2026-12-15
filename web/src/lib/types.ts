@@ -153,6 +153,7 @@ export interface FocusEntry {
   kind: string;
   /** The overlay the widget is in, and whether it starts hidden. */
   overlay?: string;
+  overlayId?: string;
   hidden?: boolean;
 }
 
@@ -171,6 +172,8 @@ export interface Frame {
   focus: string;
   focusLabel: string;
   quit: boolean;
+  /** Why the program would crash here (a Bubbles panic), if it would. */
+  crash?: string;
   spinners: { screen: string; path: string; interval: number }[] | null;
 }
 
