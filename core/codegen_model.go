@@ -999,15 +999,6 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 	return sg
 }
 
-func screenConst(screens []screenBase, id string) string {
-	for _, s := range screens {
-		if s.info.ID == id {
-			return s.info.Const
-		}
-	}
-	return ""
-}
-
 // overlayName names an overlay for comments.
 func (e *Emitter) overlayName(o *doc.Node) string {
 	if o.Name != "" {

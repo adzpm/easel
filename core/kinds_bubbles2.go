@@ -599,7 +599,10 @@ func registerFilePicker(r *Registry) {
 					// a directory or gets a window size, not in SetHeight: a size
 					// (which it ignores, AutoHeight being off) makes it show as
 					// many rows as its new height. Drop this once fixed.
-					code:  "\x00, _ = \x00.Update(tea.WindowSizeMsg{})",
+					code: "// Bubbles v2.2.2's picker shows as many rows as its height only once it\n" +
+						"// reads a directory or gets a window size: an empty size (AutoHeight is\n" +
+						"// off) makes it follow SetHeight now. Drop this once fixed.\n" +
+						"\x00, _ = \x00.Update(tea.WindowSizeMsg{})",
 					apply: func(t *T) { *t, _ = t.Update(tea.WindowSizeMsg{}) },
 				},
 			}

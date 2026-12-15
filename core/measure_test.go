@@ -12,7 +12,7 @@ import (
 // lipgloss.Size gives, for styled text, wide runes, control bytes and
 // escape sequences of every kind.
 func TestSizeMeasuresLikeLipGloss(t *testing.T) {
-	parts := []string{"a", "Z", " ", "~", "é", "日", "👍🏽", "\t", "\x1b[31m", "\x1b[1;38;2;1;2;3m", "\x1b[m", "\x1b]8;;x\x07", "\x1b[", "\x1b", "\x7f", "\x00", "\n", "\r", "​"}
+	parts := []string{"a", "Z", " ", "~", "é", "日", "👍🏽", "\t", "\x1b[31m", "\x1b[1;38;2;1;2;3m", "\x1b[m", "\x1b]8;;x\x07", "\x1b[", "\x1b", "\x7f", "\x00", "\n", "\r", "\u200b"}
 	r := rand.New(rand.NewPCG(1, 2))
 	for range 20000 {
 		var b strings.Builder

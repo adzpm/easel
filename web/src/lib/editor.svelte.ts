@@ -914,11 +914,11 @@ export class Editor {
     const r = this.result;
     const s = this.doc.screens.find((x) => x.id === scope);
     if (!s || !('ok' in r)) return;
-    const taken = new Set((s.keys ?? []).filter((b) => b.event).map((b) => b.event!.path + ' ' + b.event!.name));
+    const taken = (s.keys ?? []).filter((b) => b.event).map((b) => b.event!.path + ' ' + b.event!.name);
     let free: { path: string; name: string; label: string } | undefined;
     for (const src of r.ok.events ?? []) {
       for (const ev of this.kind(src.kind)?.widget?.events ?? []) {
-        if (!free && !taken.has(src.path + ' ' + ev.name)) free = { path: src.path, name: ev.name, label: ev.label };
+        if (!free && !taken.includes(src.path + ' ' + ev.name)) free = { path: src.path, name: ev.name, label: ev.label };
       }
     }
     if (!free) return this.say('Every event of the widgets on this screen has a binding', 'error');
@@ -1027,7 +1027,7 @@ export class Editor {
    */
   open(text: string, fileName = 'the file') {
     let doc: EaselDocument;
-    let version = 0;
+    let version: number;
     try {
       const raw = documentOf(JSON.parse(text));
       version = Number((raw as { version?: unknown })?.version) || 0;

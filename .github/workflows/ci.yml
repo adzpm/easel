@@ -106,6 +106,12 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npm run test:e2e
+      # Designs of 5000 to 19500 blocks: a key typed in a field, the canvas
+      # after it, and duplicating a group must stay within limits several
+      # times what a laptop measures, so a slow runner passes and a large
+      # regression fails.
+      - name: Performance on large designs (headless Chromium)
+        run: npm run perf
       - name: Smoke test against the local preview
         run: |
           npm run preview &

@@ -272,3 +272,49 @@ describe('focus paths under structural edits', () => {
     }
   });
 });
+
+describe('event bindings and following lists', () => {
+  function withList(): EaselDocument {
+    const d = doc();
+    d.screens[0].root.children!.push({ id: 'n_list', kind: 'itemlist' });
+    d.screens[0].keys = [{ id: 'k_open', name: 'Open', event: { path: 'n_list', name: 'chosen' }, action: 'quit' }];
+    return d;
+  }
+  const hasEvent = (kind: string, ev: string) => kind === 'itemlist' && ev === 'chosen';
+
+  it('follow their widget into a component and back out', () => {
+    const d = withList();
+    const comp = D.makeComponent(d, 'n_list', 'Picker')!;
+    const inst = D.instancesOf(d, comp.id)[0];
+    expect(d.screens[0].keys![0].event!.path).toBe(`${inst.id}/n_list`);
+    expect(D.pruneEvents(d, hasEvent)).toBe(0);
+    const copy = D.detachInstance(d, inst.id)!;
+    expect(d.screens[0].keys![0].event!.path).toBe(copy.id);
+    expect(D.pruneEvents(d, hasEvent)).toBe(0);
+  });
+
+  it('go with their widget, or when its kind has no such event', () => {
+    const d = withList();
+    expect(D.pruneEvents(d, () => false)).toBe(1);
+    const e = withList();
+    D.removeNode(e, 'n_list');
+    expect(D.pruneEvents(e, hasEvent)).toBe(1);
+    expect(e.screens[0].keys).toBeUndefined();
+  });
+
+  it('rows drop the cells of a removed column', () => {
+    const n: EaselNode = {
+      id: 't',
+      kind: 'datatable',
+      props: {
+        columns: [{ id: 'c1', title: 'A' }],
+        rows: [
+          { c1: 'x', c2: 'gone' },
+          { c2: 'gone' },
+        ],
+      },
+    };
+    D.pruneFollowing(n, 'rows', 'columns');
+    expect(n.props!.rows).toEqual([{ c1: 'x' }, {}]);
+  });
+});
