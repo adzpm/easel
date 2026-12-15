@@ -505,8 +505,12 @@ func strconvQuote(s string) string { return fmt.Sprintf("%q", s) }
 // widgets, directly or through components.
 func (r *Registry) checkContent(d *doc.Document) []string {
 	holds := map[string]bool{}
-	var holdsWidgets func(n *doc.Node) bool
-	holdsWidgets = func(n *doc.Node) bool {
+	// holdsWidgets reports whether the block holds widgets: a component's
+	// any (it becomes a model, which content cannot hold), the content's
+	// own blocks but those the content can render itself (Markdown, which
+	// it renders when it is laid out).
+	var holdsWidgets func(n *doc.Node, inComponent bool) bool
+	holdsWidgets = func(n *doc.Node, inComponent bool) bool {
 		if n.Kind == "instance" {
 			id := instanceRef(n)
 			if v, ok := holds[id]; ok {
@@ -514,17 +518,15 @@ func (r *Registry) checkContent(d *doc.Document) []string {
 			}
 			holds[id] = false // no cycles here: Check ran first
 			c := d.Component(id)
-			v := c != nil && holdsWidgets(c.Root)
+			v := c != nil && holdsWidgets(c.Root, true)
 			holds[id] = v
 			return v
 		}
-		// A kind the content can render itself (Markdown) is not a widget
-		// there: the content renders it when it is laid out.
-		if k := r.Kind(n.Kind); k != nil && k.Widget != nil && k.Emit == nil {
+		if k := r.Kind(n.Kind); k != nil && k.Widget != nil && (inComponent || k.Emit == nil) {
 			return true
 		}
 		for _, ch := range n.Children {
-			if holdsWidgets(ch) {
+			if holdsWidgets(ch, inComponent) {
 				return true
 			}
 		}
@@ -538,7 +540,7 @@ func (r *Registry) checkContent(d *doc.Document) []string {
 				return true
 			}
 			for _, ch := range n.Children {
-				if holdsWidgets(ch) {
+				if holdsWidgets(ch, false) {
 					errs = append(errs, fmt.Sprintf("%s: %s scrolls the blocks it starts with, which cannot hold widgets", where, nodeLabel(k, n)))
 					break
 				}

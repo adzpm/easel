@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -144,6 +145,26 @@ func TestBrowserPathRendersLikeNative(t *testing.T) {
 		}
 		if asked == 0 {
 			t.Errorf("%s: the browser's path never missed Markdown: the session did not test it", name)
+		}
+	}
+}
+
+// TestViewportContentTakesMarkdown: a viewport's content can hold a
+// Markdown block, which the content renders when it is laid out, but not a
+// component holding one, which would become a model the content cannot
+// hold.
+func TestViewportContentTakesMarkdown(t *testing.T) {
+	base := `{"format":"easel","version":3,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"container","children":[
+		{"id":"v","kind":"viewport","children":[%s]}]}}],
+		"components":[{"id":"c","name":"C","root":{"id":"m","kind":"markdown"}}]}`
+	for content, ok := range map[string]bool{
+		`{"id":"m2","kind":"markdown"}`:                                            true,
+		`{"id":"i","kind":"instance","props":{"component":"c"}}`:                   false,
+		`{"id":"k","kind":"container","children":[{"id":"m3","kind":"markdown"}]}`: true,
+	} {
+		d := mustDoc(t, strings.Replace(base, "%s", content, 1))
+		if err := Builtin.Validate(d); (err == nil) != ok {
+			t.Errorf("%s: %v", content, err)
 		}
 	}
 }
