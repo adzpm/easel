@@ -276,3 +276,27 @@ test('a version 2 project in this browser opens as version 3, its text kept', as
     .toBe(3);
   expect(await page.evaluate(() => localStorage.getItem('easel.document.v1.before-version-2'))).toContain('"version":2');
 });
+
+test('an event binding follows its widget: change its event, delete the widget, undo', async ({ page }) => {
+  await addKind(page, 'itemlist');
+  await addKind(page, 'timer');
+  await selectNothing(page);
+  await page.getByRole('region', { name: 'Screen keys' }).getByRole('button', { name: '+ Event' }).click();
+  const b = screenKeys(page).locator('.binding').last();
+  await expect(b).toContainText('List: item chosen');
+  await b.getByLabel(/^Event of/).selectOption({ label: 'Timer: time is up' });
+  await expect(b).toContainText('Timer: time is up');
+  // The help text is for events fired by a key: a timer's has none.
+  await expect(b.getByLabel(/^Help text of/)).toHaveCount(0);
+  await layer(page, 'Timer').click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Removed 1 key binding');
+  await selectNothing(page);
+  await expect(screenKeys(page).locator('.binding')).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+Z');
+  // Undo selects the timer again, as it was.
+  await expect(page.locator('[role=treeitem][aria-selected=true] .label')).toHaveText('Timer');
+  await selectNothing(page);
+  await expect(screenKeys(page).locator('.binding')).toHaveCount(1);
+  await expect(screenKeys(page)).toContainText('Timer: time is up');
+});
