@@ -264,8 +264,8 @@ func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Expor
 			shared = append(shared, sd.code)
 		}
 	}
-	if len(g.replyConsts) > 0 && g.declUsed["replyTo"] {
-		shared = append(shared, "// The addresses replyTo gives replies: a widget's, through the instances\n// that hold it, made of the address each model wraps its replies with.\n// Each screen's takeReply has a case for the addresses of its widgets; a\n// reply whose address matches no case is dropped.\nconst (\n\t"+strings.Join(g.replyConsts, "\n\t")+"\n)\n")
+	if len(g.replyConsts) > 0 && g.declUsed["routed"] {
+		shared = append(shared, "// The addresses of replies: a widget's, through the instances that hold\n// it, made of the address each model wraps its replies with.\n// Each screen's takeReply has a case for the addresses of its widgets; a\n// reply whose address matches no case is dropped.\nconst (\n\t"+strings.Join(g.replyConsts, "\n\t")+"\n)\n")
 	}
 	if len(shared) > 0 {
 		src, err := goFile(d.Name, g.resolveDecls("// The types the widgets of the screens share.\n\n"+strings.Join(shared, "\n")))
@@ -1455,40 +1455,32 @@ func fillSource(fn, name string) string {
 	panic("easel: core/fill has no " + fn)
 }
 
-// useReplies declares, once, what routes the replies of widgets back to
-// them (see routed in executor.go): the reply type, the routed command and
-// replyTo, which it returns the token of.
-func (g *generator) useReplies() string {
-	if _, done := g.declNames["replyTo"]; done {
-		return declTok("replyTo")
+// useRoutes declares, once, what routes the replies of widgets back to them
+// (see routed in executor.go): the reply type and the routed command. Each
+// way to wrap a command in it is declared when used: replyTo, replyFrom and
+// replyThrough.
+func (g *generator) useRoutes() {
+	if _, done := g.declNames["routed"]; done {
+		return
 	}
-	reply, routed, replyTo := g.globalName("reply"), g.globalName("routed"), g.globalName("replyTo")
-	g.declNames["reply"], g.declNames["routed"], g.declNames["replyTo"] = reply, routed, replyTo
-	g.shared = append(g.shared, sharedDecl{keys: []string{"reply", "routed", "replyTo"}, code: fmt.Sprintf(`// %[1]s is a message a widget's command answered with, sent back to that
+	reply, routed := g.globalName("reply"), g.globalName("routed")
+	g.declNames["reply"], g.declNames["routed"] = reply, routed
+	g.shared = append(g.shared, sharedDecl{keys: []string{"reply", "routed"}, code: fmt.Sprintf(`// %[1]s is a message a widget's command answered with, sent back to that
 // widget alone: to is its screen and its field, through the components that
-// hold it.
+// hold it; from, for a widget a verb can replace, is the one that asked.
 type %[1]s struct {
-	to  string
-	msg tea.Msg
+	to   string
+	from any
+	msg  tea.Msg
 }
 
 // %[2]s is a command whose replies go back to one widget. through: the
 // command of a component, whose widgets address their own replies.
 type %[2]s struct {
 	to      string
+	from    any
 	cmd     tea.Cmd
 	through bool
-}
-
-// %[3]s wraps a widget's command so that its replies come back to it, however
-// late they arrive: by then the keyboard, or the screen shown, may have moved
-// on. Wrap the commands of the widget's own methods (SetItems, InsertItem)
-// the same way.
-func %[3]s(to string, cmd tea.Cmd) tea.Cmd {
-	if cmd == nil {
-		return nil
-	}
-	return %[2]s{to: to, cmd: cmd}.run
 }
 
 // run runs the command and addresses its message to the widget. Every
@@ -1515,7 +1507,7 @@ func (r %[2]s) run() tea.Msg {
 		for i := range v.Len() {
 			cmd, _ := v.Index(i).Interface().(tea.Cmd)
 			if cmd != nil {
-				cmd = %[2]s{to: r.to, cmd: cmd, through: r.through}.run
+				cmd = %[2]s{to: r.to, from: r.from, cmd: cmd, through: r.through}.run
 			}
 			out.Index(i).Set(reflect.ValueOf(cmd))
 		}
@@ -1533,16 +1525,61 @@ func (r %[2]s) run() tea.Msg {
 	if t.PkgPath() == "charm.land/bubbletea/v2" {
 		return msg
 	}
-	return %[1]s{to: r.to, msg: msg}
+	return %[1]s{to: r.to, from: r.from, msg: msg}
 }
-`, reply, routed, replyTo)})
+`, reply, routed)})
+}
+
+// useReplies declares, once, replyTo, which wraps the command of a widget,
+// and returns its token.
+func (g *generator) useReplies() string {
+	g.useRoutes()
+	if _, done := g.declNames["replyTo"]; done {
+		return declTok("replyTo")
+	}
+	name := g.globalName("replyTo")
+	g.declNames["replyTo"] = name
+	g.shared = append(g.shared, sharedDecl{keys: []string{"replyTo"}, code: fmt.Sprintf(`// %[1]s wraps a widget's command so that its replies come back to it, however
+// late they arrive: by then the keyboard, or the screen shown, may have moved
+// on. Wrap the commands of the widget's own methods (SetItems, InsertItem)
+// the same way.
+func %[1]s(to string, cmd tea.Cmd) tea.Cmd {
+	if cmd == nil {
+		return nil
+	}
+	return %[2]s{to: to, cmd: cmd}.run
+}
+`, name, declTok("routed"))})
 	return declTok("replyTo")
+}
+
+// useReplyFrom declares, once, replyFrom, which wraps the command of a
+// widget a verb can replace, and returns its token.
+func (g *generator) useReplyFrom() string {
+	g.useRoutes()
+	if _, done := g.declNames["replyFrom"]; done {
+		return declTok("replyFrom")
+	}
+	name := g.globalName("replyFrom")
+	g.declNames["replyFrom"] = name
+	g.shared = append(g.shared, sharedDecl{keys: []string{"replyFrom"}, code: fmt.Sprintf(`// %[1]s wraps the command of a widget that a verb can put a new one in
+// place of (a form's Start again) so that its replies come back to it:
+// from is the one whose command this is, and its replies carry it, so that
+// the new one can drop those it did not ask for.
+func %[1]s(to string, from any, cmd tea.Cmd) tea.Cmd {
+	if cmd == nil {
+		return nil
+	}
+	return %[2]s{to: to, from: from, cmd: cmd}.run
+}
+`, name, declTok("routed"))})
+	return declTok("replyFrom")
 }
 
 // useReplyThrough declares, once, replyThrough, which wraps the command of
 // a component placed by an instance, and returns its token.
 func (g *generator) useReplyThrough() string {
-	g.useReplies()
+	g.useRoutes()
 	if _, done := g.declNames["replyThrough"]; done {
 		return declTok("replyThrough")
 	}

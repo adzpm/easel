@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -569,4 +570,116 @@ func TestPickerFieldReadsLikeHuh(t *testing.T) {
 	if len(before) == 0 || before[0] != "a" {
 		t.Errorf("the picker lists %v, not the sample files", before)
 	}
+}
+
+// TestStartAgainDropsTheOldFormsReplies: enter queues Huh's move to the
+// next field as a reply of the form; "Start again" (ctrl+r) is handled
+// before it arrives, as Bubble Tea may do. The reply was for the form that
+// was replaced, so the new form stays on its first field, as the verb says,
+// and z goes into the email.
+func TestStartAgainDropsTheOldFormsReplies(t *testing.T) {
+	d := formsSample(t)
+	app := playCore(t, d, "s_signup", seq(resize(80, 24), typedKeys("a@b.co")))
+	send := func(k string) []tea.Msg {
+		msgs, err := app.Msgs(Event{Type: "key", Key: k})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []tea.Msg
+		for _, m := range msgs {
+			out = app.expand(app.Send(m), out)
+		}
+		return out
+	}
+	held := send("enter")
+	replies := 0
+	for _, m := range held {
+		if _, ok := m.(replyMsg); ok {
+			replies++
+		}
+	}
+	if replies == 0 {
+		t.Fatalf("enter gave no reply to hold: %#v", held)
+	}
+	app.Run(tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
+	if f := formOf(t, app, "s_signup", "n_form"); *f.values[0].(*string) != "" {
+		t.Fatalf("ctrl+r did not start the form again: the email holds %q", *f.values[0].(*string))
+	}
+	for _, m := range held {
+		app.Run(m)
+	}
+	f := formOf(t, app, "s_signup", "n_form")
+	if v := viewOf(t, app); !strings.Contains(v, "┃ Email") {
+		t.Errorf("after the old form's reply the new form is not on its email:\n%s", v)
+	}
+	app.Run(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	if got := *f.values[0].(*string); got != "z" {
+		t.Errorf("z after the old form's reply went elsewhere: the email holds %q", got)
+	}
+}
+
+// TestEveryCheckHoldsTheForm: every check that a field kind of a form offers
+// (each prop of its Checks group, read from the registry, so that a check
+// added later is held to it too) keeps the form from completing when the
+// field does not pass it, in the core and in the exported program: tab and
+// enter try to move past it to an input after it, and complete the form
+// there. Own
+// checks are a place for the owner's code, which passes anything until it
+// is written.
+func TestEveryCheckHoldsTheForm(t *testing.T) {
+	// failing sets up a field that fails a check: the check's value, and
+	// the field's other props.
+	failing := map[string]struct {
+		on    any
+		props map[string]any
+	}{
+		"required":    {true, nil},
+		"minLength":   {5.0, map[string]any{"value": "abc"}},
+		"maxLength":   {3.0, map[string]any{"value": "abcdef"}},
+		"minSelected": {1.0, map[string]any{"options": []any{map[string]any{"label": "A", "value": "a"}, map[string]any{"label": "B", "value": "b"}}}},
+		"mustAccept":  {true, nil},
+	}
+	var screens []string
+	var runs []run
+	checked := 0
+	for _, k := range Builtin.Kinds() {
+		if !slices.Contains(k.Parents, "formgroup") {
+			continue
+		}
+		for _, p := range k.Props {
+			if p.Group != "Checks" || p.Name == "ownCheck" {
+				continue
+			}
+			f, ok := failing[p.Name]
+			if !ok {
+				t.Errorf("%s: no failing field for its check %q", k.Name, p.Name)
+				continue
+			}
+			props := map[string]any{p.Name: f.on}
+			for name, v := range f.props {
+				props[name] = v
+			}
+			field, err := json.Marshal(map[string]any{"id": "f", "kind": k.Name, "props": props})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := "s_" + k.Name + "_" + p.Name
+			screens = append(screens, fmt.Sprintf(`{"id": %q, "name": %q, "root": {"id": "r_%[1]s", "kind": "form", "props": {"width": {"mode": "fill"}}, "children": [
+				{"id": "g_%[1]s", "kind": "formgroup", "children": [%[3]s, {"id": "after_%[1]s", "kind": "forminput", "props": {"title": "After"}}]}]}}`, id, k.Name+" "+p.Name, strings.Replace(string(field), `"id":"f"`, `"id":"f_`+id+`"`, 1)))
+			runs = append(runs, run{name: k.Name + " " + p.Name, start: id, events: seq(resize(60, 16), keys("tab", "enter", "tab", "enter"))})
+			checked++
+		}
+	}
+	d := mustDoc(t, `{"format": "easel", "version": 3, "name": "Checks", "screens": [`+strings.Join(screens, ",\n")+`]}`)
+	for _, r := range runs {
+		app := playCore(t, d, r.start, r.events)
+		f := formOf(t, app, r.start, "r_"+r.start)
+		if f.form.State != huh.StateNormal {
+			t.Errorf("%s: the form is %v with the check failing, not held", r.name, f.form.State)
+		}
+	}
+	if checked < 5 {
+		t.Errorf("only %d checks found", checked)
+	}
+	checkRuns(t, d, runs)
 }

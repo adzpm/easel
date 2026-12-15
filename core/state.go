@@ -434,7 +434,8 @@ func (m *modelState) updateAll(a *analysis, msg tea.Msg, screen string, insts []
 			continue
 		}
 		if k := a.reg.Kind(n.Kind); k.Widget.impl.updates() {
-			cmds = append(cmds, route(k, screen, doc.FocusPath(insts, n.ID), m.widgets[n.ID].update(msg)))
+			w := m.widgets[n.ID]
+			cmds = append(cmds, route(k, screen, doc.FocusPath(insts, n.ID), w, w.update(msg)))
 		}
 	}
 	return tea.Batch(cmds...)
@@ -456,11 +457,11 @@ func (a *analysis) claimsQuit(s *doc.Screen) bool {
 
 // route wraps a widget's command so that its replies come back to it (see
 // routed), for kinds that have replies.
-func route(k *Kind, screen, path string, cmd tea.Cmd) tea.Cmd {
+func route(k *Kind, screen, path string, w live, cmd tea.Cmd) tea.Cmd {
 	if !k.Widget.impl.replies() {
 		return cmd
 	}
-	return routeTo(screen, path, cmd)
+	return routeTo(screen, path, k.Widget.impl.instance(w), cmd)
 }
 
 // widget finds the running widget of a focus stop.
@@ -709,7 +710,13 @@ func (s *screenState) handle(msg tea.Msg) tea.Cmd {
 		if w == nil {
 			return nil
 		}
-		return route(s.a.reg.Kind(n.Kind), r.screen, r.path, w.update(r.msg))
+		k := s.a.reg.Kind(n.Kind)
+		if r.from != nil && r.from != k.Widget.impl.instance(w) {
+			// A reply for the widget a verb replaced ("Start again"): the
+			// one in its place did not ask for it.
+			return nil
+		}
+		return route(k, r.screen, r.path, w, w.update(r.msg))
 	}
 	if evs := s.eventsOf(msg); evs != nil {
 		// The message of an event (a timer's timeout) runs its binding; the
@@ -798,8 +805,9 @@ func (s *screenState) run(b *doc.Binding) tea.Cmd {
 	case doc.ActionWidget:
 		n, insts := resolveWidget(s.a.reg, s.a.doc, s.screen, b.Target)
 		k := s.a.reg.Kind(n.Kind)
-		cmd := k.Widget.verb(b.Verb).run(s.model.widgetOn(insts, n), props{node: n, kind: k}, b)
-		return route(k, s.screen.ID, b.Target, cmd)
+		w := s.model.widgetOn(insts, n)
+		cmd := k.Widget.verb(b.Verb).run(w, props{node: n, kind: k}, b)
+		return route(k, s.screen.ID, b.Target, w, cmd)
 	}
 	return nil
 }
@@ -868,7 +876,7 @@ func (s *screenState) updateFocused(msg tea.Msg) tea.Cmd {
 	}
 	st := s.stops[s.focus]
 	w := s.model.widget(st)
-	cmd := route(st.kind, s.screen.ID, st.path, w.update(msg))
+	cmd := route(st.kind, s.screen.ID, st.path, w, w.update(msg))
 	for _, e := range s.events {
 		if e.ev.trigger == onAfter && e.stop == s.focus && e.ev.fires(w, msg) {
 			return tea.Batch(cmd, s.run(e.b.b))

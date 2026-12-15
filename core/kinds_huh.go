@@ -288,7 +288,11 @@ func registerHuh(r *Registry) {
 			{Name: "showPermissions", Label: "Permissions", Type: TypeBool, Group: "Field", Default: true},
 			{Name: "showSize", Label: "Sizes", Type: TypeBool, Group: "Field", Default: false},
 			{Name: "height", Label: "Height", Type: TypeInt, Group: "Field", Default: 0.0, Min: intp(0), Max: intp(maxFormLines), Help: "Lines the picker takes while open; 0 is Huh's own."},
-		}, []PropSpec{textChecks[0], ownCheck}),
+			// No checks: Huh clears a file picker's error on every message, so
+			// no check of it holds the form (charmbracelet/huh#859, fixed by
+			// charmbracelet/huh#863). They come back once a release has the
+			// fix; TestEveryCheckHoldsTheForm holds them to it.
+		}),
 		Create: map[string]any{"files": "docs/\n  guide.md 2048\n  notes.txt 512\nREADME.md 4100\ngo.mod 120"},
 	})
 }
@@ -419,6 +423,8 @@ func registerForm(r *Registry) {
 			},
 		}},
 		declsOf: func(p Props) []decl { return formDecls(r, p) },
+		// "Start again" puts a new Huh form in its place.
+		instanceOf: &instanceOp[T]{code: "\x00.form", fn: func(t *T) any { return t.form }},
 	}
 	r.Register(&Kind{
 		Name: "form", Label: "Form", Category: "Input", Icon: "☷", Palette: true, Word: "form", Owns: true,
@@ -1006,11 +1012,6 @@ func planField(p Props, names map[string]bool) *fieldPlan {
 		}
 		if n := p.Int("height"); n > 0 {
 			c.add(fmt.Sprintf("Height(%d)", n), func(x F) F { return x.Height(n) })
-		}
-		f.check = textCheckPlan(p)
-		if f.check != nil {
-			ck := f.check
-			c.add("Validate("+checkCode()+")", func(x F) F { return x.Validate(func(s string) error { return ck.run(s) }) })
 		}
 		value("string", "", "the path of the file chosen", stringCell(""))
 		vn := f.value.name

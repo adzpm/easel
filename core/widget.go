@@ -198,6 +198,12 @@ type widgetImpl interface {
 	// clipboard paste, Huh's moves between fields) would otherwise reach
 	// every widget that takes it, on every screen.
 	replies() bool
+	// instance is what tells a running widget from one a verb put in its
+	// place (a form's "Start again" makes a new Huh form), or nil for a kind
+	// no verb replaces: a reply for the one replaced is dropped (see
+	// routed). instanceCode is the same in Go, with fieldTok for the widget.
+	instance(l live) any
+	instanceCode() string
 	// events are the widget's events, and verbs what a binding can tell it
 	// to do.
 	events() []*eventImpl
@@ -390,6 +396,9 @@ type widgetOf[T any] struct {
 	// spinner's ticks, a file picker's listing), or it gives none (a
 	// viewport). Every other kind's are addressed (see widgetImpl.replies).
 	selfAddressed bool
+	// instanceOf, for a kind a verb replaces, is what tells one running
+	// widget from the next (see widgetImpl.instance).
+	instanceOf *instanceOp[T]
 	// evs are the widget's events, verbList its verbs and declsOf its
 	// declarations.
 	evs      []*eventImpl
@@ -561,6 +570,27 @@ func (w *widgetOf[T]) textWhen() *textCond {
 }
 
 func (w *widgetOf[T]) replies() bool { return !w.selfAddressed }
+
+func (w *widgetOf[T]) instance(l live) any {
+	if w.instanceOf == nil || l == nil {
+		return nil
+	}
+	return w.instanceOf.fn(&l.(*liveOf[T]).v)
+}
+
+func (w *widgetOf[T]) instanceCode() string {
+	if w.instanceOf == nil {
+		return ""
+	}
+	return w.instanceOf.code
+}
+
+// instanceOp is what tells one running widget from another: Go code with
+// fieldTok for the widget, and the same at run time.
+type instanceOp[T any] struct {
+	code string
+	fn   func(t *T) any
+}
 
 func (w *widgetOf[T]) keyTest() *keyCond {
 	if w.keysWhen == nil {

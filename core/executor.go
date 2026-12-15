@@ -186,12 +186,14 @@ const maxFollowUps = 1000
 // screen, then the focus path of the widget.
 type replyMsg struct {
 	screen, path string
+	from         any // the widget's instance (see widgetImpl.instance)
 	msg          tea.Msg
 }
 
 // routed is a command whose replies go back to one widget.
 type routed struct {
 	screen, path string
+	from         any
 	cmd          tea.Cmd
 }
 
@@ -201,11 +203,11 @@ type routed struct {
 // executor runs the wrapper like any command that answers at once); one
 // that waits for time, reads the environment or is unknown stays as it is,
 // for the executor to leave out or report by its own name.
-func routeTo(screen, path string, cmd tea.Cmd) tea.Cmd {
+func routeTo(screen, path string, from any, cmd tea.Cmd) tea.Cmd {
 	if cmd == nil || classify(cmd) != cmdRun {
 		return cmd
 	}
-	return (&routed{screen: screen, path: path, cmd: cmd}).run
+	return (&routed{screen: screen, path: path, from: from, cmd: cmd}).run
 }
 
 // run is what the generated routed.run does: it runs the command, wraps the
@@ -217,12 +219,12 @@ func (r *routed) run() tea.Msg {
 		v := reflect.ValueOf(msg)
 		out := reflect.MakeSlice(v.Type(), len(cmds), len(cmds))
 		for i, c := range cmds {
-			out.Index(i).Set(reflect.ValueOf(routeTo(r.screen, r.path, c)))
+			out.Index(i).Set(reflect.ValueOf(routeTo(r.screen, r.path, r.from, c)))
 		}
 		return out.Interface()
 	}
 	if isReply(msg) {
-		return replyMsg{screen: r.screen, path: r.path, msg: msg}
+		return replyMsg{screen: r.screen, path: r.path, from: r.from, msg: msg}
 	}
 	return msg
 }

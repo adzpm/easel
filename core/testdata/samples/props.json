@@ -2727,8 +2727,6 @@
                       "directory": "work/files",
                       "files": "docs/\n  guide.md 2048\n  .hidden 3\nsrc/\n  main.go 1300\n  util.go 15\nREADME.md 4100\n.env 12",
                       "height": 3,
-                      "ownCheck": true,
-                      "required": true,
                       "showHidden": true,
                       "showPermissions": false,
                       "showSize": true,

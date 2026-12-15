@@ -636,12 +636,18 @@ func checkExportTools(t *testing.T, ex *Export, lint bool) {
 	checkCommentNames(t, ex)
 	// Reply addresses are constants on both sides: a string literal in a
 	// wrap or a takeReply case could drift from the other side.
-	if to := ex.decls["replyTo"]; to != "" {
+	if ex.decls["routed"] != "" {
 		for _, f := range ex.Files {
 			if !strings.HasSuffix(f.Path, ".go") || strings.HasSuffix(f.Path, "_test.go") {
 				continue
 			}
-			if strings.Contains(f.Content, to+`("`) || replyCaseLiteral(f.Content) {
+			literal := replyCaseLiteral(f.Content)
+			for _, wrap := range []string{"replyTo", "replyFrom", "replyThrough"} {
+				if name := ex.decls[wrap]; name != "" && strings.Contains(f.Content, name+`("`) {
+					literal = true
+				}
+			}
+			if literal {
 				t.Errorf("%s: a reply address is a string literal, not a constant", f.Path)
 			}
 		}
