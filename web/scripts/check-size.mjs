@@ -10,6 +10,11 @@ const MiB = 1024 * 1024;
 // progress, viewport, help, key) with Harmonica, which progress imports,
 // and the runtime that runs designs in Play mode: 10.07 MiB raw, 2.61 MiB
 // gzip. The budget leaves room for the rest of Bubbles in stage 2b.
+// Stage 2b adds list (with sahilm/fuzzy), table, paginator, timer,
+// stopwatch and file picker (with dustin/go-humanize), the command executor
+// and the background joins: 11.84 MiB raw, 2.91 MiB gzip, within the same
+// budget. Huh in stage 3 will need it raised; Glamour goes to its own
+// binary.
 export const budget = { raw: 12 * MiB, gzip: 3.1 * MiB };
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');
