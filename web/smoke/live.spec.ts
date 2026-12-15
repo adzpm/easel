@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test';
 
 // Smoke test of a published site: it loads the core, renders the starter
-// screen, exports Go, and Play starts and quits. CI runs it against the
+// screen, exports Go, Play starts and quits, and a Markdown block loads the
+// Markdown renderer. CI runs it against the
 // local preview in the web job, and against SMOKE_URL after every deploy,
 // so a broken deploy fails CI (the site is live by then: it flags the
 // deploy, it does not roll it back). With SMOKE_SHA set, it waits until the
@@ -43,5 +44,9 @@ test('the published editor loads, renders, exports and plays', async ({ page }) 
   await page.keyboard.press('q');
   await expect(play).toBeVisible();
   await expect(page.getByRole('status')).toContainText('quit');
+  // A Markdown block loads the second binary, which the deploy must serve.
+  await page.locator('[role=treeitem]', { hasText: 'App' }).first().click();
+  await page.locator('[data-kind=markdown]').click();
+  await expect.poll(async () => (await page.getByTestId('screen-text').textContent()) ?? '', { timeout: 60_000 }).toContain('Title');
   expect(errors).toEqual([]);
 });

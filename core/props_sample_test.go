@@ -63,6 +63,8 @@ func propValue(k *Kind, p PropSpec) any {
 					item["id"] = fmt.Sprintf("c%d", i+1)
 				case f.Type == TypeInt:
 					item[f.Name] = float64(8 + i)
+				case f.Type == TypeBool:
+					item[f.Name] = i == 1
 				default:
 					item[f.Name] = word + " " + f.Name
 				}
@@ -128,6 +130,12 @@ func propsSample() *doc.Document {
 		if k.Name == "instance" {
 			plain.Props = map[string]any{"component": "c_part"}
 		}
+		// The parts of a widget (a form's groups and fields) sit in their
+		// owners; a kind that owns parts gets those of its template.
+		for _, n := range []*doc.Node{set, over, plain} {
+			withTemplate(Builtin, n)
+		}
+		set, over, plain = inOwner(Builtin, set), inOwner(Builtin, over), inOwner(Builtin, plain)
 		d.Screens = append(d.Screens, &doc.Screen{
 			ID:   "s_" + k.Name,
 			Name: k.Label + " props",
@@ -139,6 +147,43 @@ func propsSample() *doc.Document {
 		})
 	}
 	return d
+}
+
+// withTemplate gives a node of a kind that owns its parts the children of
+// its kind's template, as the editor does when it adds one.
+func withTemplate(reg *Registry, n *doc.Node) {
+	k := reg.Kind(n.Kind)
+	if !k.Owns || len(n.Children) > 0 {
+		return
+	}
+	var build func(id string, ts []Template) []*doc.Node
+	build = func(id string, ts []Template) []*doc.Node {
+		var out []*doc.Node
+		for i, t := range ts {
+			c := &doc.Node{ID: fmt.Sprintf("%s_t%d", id, i), Kind: t.Kind, Props: map[string]any{}}
+			for k, v := range t.Props {
+				c.Props[k] = v
+			}
+			c.Children = build(c.ID, t.Children)
+			if len(c.Children) == 0 {
+				c.Children = build(c.ID, reg.Kind(t.Kind).Template)
+			}
+			out = append(out, c)
+		}
+		return out
+	}
+	n.Children = build(n.ID, k.Template)
+}
+
+// inOwner puts a part (a field, a group) in the owners it needs, each made
+// from its template, and returns the outermost.
+func inOwner(reg *Registry, n *doc.Node) *doc.Node {
+	k := reg.Kind(n.Kind)
+	for len(k.Parents) > 0 {
+		owner := &doc.Node{ID: n.ID + "_in", Kind: k.Parents[0], Children: []*doc.Node{n}}
+		n, k = owner, reg.Kind(owner.Kind)
+	}
+	return n
 }
 
 func TestPropsSampleIsCurrent(t *testing.T) {

@@ -115,6 +115,10 @@ func (g *randomDoc) value(k *Kind, spec PropSpec, n *doc.Node) any {
 						item["id"] = fmt.Sprintf("c%d", i)
 					case f.Type == TypeInt:
 						item[f.Name] = float64(1 + r.IntN(14))
+					case f.Type == TypeBool:
+						item[f.Name] = r.IntN(3) == 0
+					case f.Name == "value" && r.IntN(3) > 0:
+						item[f.Name] = fmt.Sprintf("v%d", i)
 					case r.IntN(4) > 0:
 						item[f.Name] = g.text(2, 1)
 					}
@@ -145,7 +149,9 @@ func (g *randomDoc) value(k *Kind, spec PropSpec, n *doc.Node) any {
 	case "pages", "page":
 		return float64(1 + r.IntN(6))
 	case "rows":
-		return g.rows()
+		if spec.Type == TypeText {
+			return g.rows()
+		}
 	case "root":
 		return g.text(2, 1)
 	case "percent":
@@ -155,20 +161,41 @@ func (g *randomDoc) value(k *Kind, spec PropSpec, n *doc.Node) any {
 	case "prompt", "separator":
 		return []string{"", "> ", "┃ ", "› ", "Name: ", "日本 ", " • "}[r.IntN(7)]
 	case "value":
-		if k.Prop("value").Type == TypeText {
+		switch spec.Type {
+		case TypeText:
 			return g.text(3, 3)
+		case TypeString:
+			return g.text(2, 1)
 		}
-		return g.text(2, 1)
 	case "offsetX", "offsetY":
 		return float64(r.IntN(9) - 4)
 	case "gap":
 		return float64(r.IntN(3))
+	case "source":
+		return g.markdown()
+	case "minLength", "maxLength", "minSelected", "limit", "lines", "height":
+		if spec.Type == TypeInt {
+			n := r.IntN(3) * r.IntN(5)
+			if spec.Min != nil {
+				n = max(n, *spec.Min)
+			}
+			return float64(n)
+		}
 	}
 	switch spec.Type {
 	case TypeString:
 		return g.text(2, 1)
+	case TypeText:
+		return g.text(3, 2)
 	case TypeInt:
-		return float64(r.IntN(4))
+		n := r.IntN(4)
+		if spec.Min != nil {
+			n = max(n, *spec.Min)
+		}
+		if spec.Max != nil {
+			n = min(n, *spec.Max)
+		}
+		return float64(n)
 	case TypeBool:
 		return r.IntN(2) == 0
 	case TypeEnum:
@@ -229,10 +256,10 @@ func holdsWidget(reg *Registry, comps []*doc.Component, n *doc.Node) bool {
 func (g *randomDoc) nodeIn(depth int, overlay, content bool) *doc.Node {
 	kinds := []string{"container", "container", "text", "text", "spacer", "divider", "list", "tree", "table",
 		"textinput", "textinput", "textarea", "spinner", "progress", "viewport", "help",
-		"itemlist", "datatable", "paginator", "timer", "stopwatch", "filepicker"}
+		"itemlist", "datatable", "paginator", "timer", "stopwatch", "filepicker", "form", "markdown"}
 	comps := g.comps
 	if content {
-		kinds = []string{"container", "text", "text", "spacer", "divider", "list", "tree", "table"}
+		kinds = []string{"container", "text", "text", "spacer", "divider", "list", "tree", "table", "markdown"}
 		comps = g.plainComps()
 	}
 	if len(comps) > 0 {
@@ -272,7 +299,68 @@ func (g *randomDoc) nodeIn(depth int, overlay, content bool) *doc.Node {
 			n.Children = append(n.Children, g.nodeIn(depth+1, false, content || kd.Layout != nil))
 		}
 	}
+	if kd.Owns {
+		n.Children = g.parts(kd)
+	}
 	return n
+}
+
+// fieldKinds are the kinds of a form's fields.
+var fieldKinds = []string{"forminput", "forminput", "formtext", "formselect", "formselect", "formmultiselect", "formconfirm", "formnote", "formfilepicker"}
+
+// parts makes the parts of a kind that owns them: a form's groups, a
+// group's fields, with random props.
+func (g *randomDoc) parts(k *Kind) []*doc.Node {
+	var out []*doc.Node
+	switch k.Name {
+	case "form":
+		for range 1 + g.r.IntN(3) {
+			out = append(out, g.part("formgroup"))
+		}
+	case "formgroup":
+		for range 1 + g.r.IntN(3) {
+			out = append(out, g.part(fieldKinds[g.r.IntN(len(fieldKinds))]))
+		}
+	}
+	return out
+}
+
+func (g *randomDoc) part(kind string) *doc.Node {
+	kd := g.reg.Kind(kind)
+	n := &doc.Node{ID: g.id(), Kind: kind, Props: map[string]any{}}
+	if g.r.IntN(3) == 0 {
+		n.Name = g.name()
+	}
+	for _, spec := range kd.Props {
+		if g.r.IntN(5) < 2 {
+			n.Props[spec.Name] = g.value(kd, spec, n)
+		}
+	}
+	if (kind == "formselect" || kind == "formmultiselect") && g.r.IntN(4) > 0 {
+		var opts []any
+		for i := range 1 + g.r.IntN(5) {
+			opts = append(opts, map[string]any{"label": g.text(2, 1), "value": fmt.Sprintf("o%d", i), "selected": g.r.IntN(4) == 0})
+		}
+		n.Props["options"] = opts
+	}
+	n.Children = g.parts(kd)
+	return n
+}
+
+// markdownSamples are bits of Markdown for random blocks: headings, lists,
+// code, tables, links, emoji, and text a terminal would act on.
+var markdownSamples = []string{
+	"# Title", "## Sub *title*", "Some **bold** and _italic_ text.", "- one\n- two\n  - nested", "1. first\n2. second",
+	"> a quote", "```go\nfmt.Println(\"hi\")\n```", "`code`", "| a | b |\n|---|---|\n| 1 | 2 |", "[link](https://charm.land)",
+	":smile: :rocket:", "---", "日本語のテキスト", "line\nbreak", "\x1b[31mred\x1b[0m", "tab\there", "", "a very long line of words that wraps at the width of the block and goes on",
+}
+
+func (g *randomDoc) markdown() string {
+	var parts []string
+	for range 1 + g.r.IntN(4) {
+		parts = append(parts, markdownSamples[g.r.IntN(len(markdownSamples))])
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func kindOf(name string) *Kind { return Builtin.Kind(name) }
@@ -437,8 +525,12 @@ func eventWidgets(a *analysis, s *doc.Screen) []eventWidget {
 			}
 			return
 		}
-		if k := a.reg.Kind(n.Kind); k.Widget != nil && len(k.Widget.Events)+len(k.Widget.Verbs) > 0 {
+		k := a.reg.Kind(n.Kind)
+		if k.Widget != nil && len(k.Widget.Events)+len(k.Widget.Verbs) > 0 {
 			out = append(out, eventWidget{path: doc.FocusPath(insts, n.ID), kind: k})
+		}
+		if k.holdsParts() {
+			return
 		}
 		for _, ch := range n.Children {
 			walk(ch, insts)
@@ -475,9 +567,10 @@ func (g *randomDoc) events(d *doc.Document, s *doc.Screen, n int) []Event {
 	// A screen whose focus order holds a list gets filter bursts, so that
 	// lists are really filtered and their replies (held at random by the
 	// run's hold schedule) reach the invariant.
-	lists := false
+	lists, forms := false, false
 	for _, st := range app.a.focusOrder(s) {
 		lists = lists || st.kind.Name == "itemlist"
+		forms = forms || st.kind.Name == "form"
 	}
 	sizes := [][2]int{{80, 24}, {44, 14}, {120, 40}, {7, 3}, {1, 1}, {30, 9}}
 	out := []Event{{Type: "resize", Width: 80, Height: 24}}
@@ -486,7 +579,23 @@ func (g *randomDoc) events(d *doc.Document, s *doc.Screen, n int) []Event {
 		if lists && r.IntN(4) == 0 {
 			x = 20
 		}
+		if forms && r.IntN(2) == 0 {
+			x = 21
+		}
 		switch {
+		case x == 21:
+			// A form being filled in: typed text, choices, enter and tab to
+			// move on (or to see a check fail), and its abort keys.
+			for range 2 + r.IntN(8) {
+				k := formKeys[r.IntN(len(formKeys))]
+				if k == "word" {
+					for _, c := range []string{"h", "e", "l", "l", "o", "w"}[:1+r.IntN(6)] {
+						out = append(out, Event{Type: "key", Key: c})
+					}
+					continue
+				}
+				out = append(out, Event{Type: "key", Key: k})
+			}
 		case x == 20:
 			out = append(out, Event{Type: "key", Key: "/"})
 			for range 1 + r.IntN(3) {
@@ -523,6 +632,10 @@ func (g *randomDoc) events(d *doc.Document, s *doc.Screen, n int) []Event {
 	}
 	return out
 }
+
+// formKeys are the keys of a random form burst ("word" types a few
+// letters).
+var formKeys = strings.Fields("word word word enter enter enter enter tab tab shift+tab down down up x space y n left right / esc ctrl+c backspace ctrl+u home")
 
 // randomRuns returns a random session for each screen.
 func (g *randomDoc) randomRuns(d *doc.Document, n int) []run {

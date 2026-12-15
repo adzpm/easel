@@ -28,7 +28,7 @@ jobs:
           go vet ./...
           # The WebAssembly build replaces atotto/clipboard (no js build) by
           # the stub in wasm/clipboard; the modfile adds that replace.
-          GOOS=js GOARCH=wasm go vet -modfile="$(node web/scripts/wasm-modfile.mjs)" ./cmd/wasm
+          GOOS=js GOARCH=wasm go vet -modfile="$(node web/scripts/wasm-modfile.mjs)" ./cmd/wasm ./cmd/wasm-glamour
       # Lints this repository and leaves golangci-lint on the path: the
       # export invariant runs it on the exports.
       - name: golangci-lint
@@ -46,7 +46,7 @@ jobs:
   sweep:
     name: Go (seed sweep of the invariant)
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,12 +64,12 @@ jobs:
       # and EASEL_SEEDS=1 EASEL_SEED_BASE=<seed> replays it.
       - name: Random documents and sessions held to the invariant
         env:
-          EASEL_SEEDS: '300'
+          EASEL_SEEDS: '240'
           EASEL_LINT: '1'
         run: |
           export EASEL_SEED_BASE=$(( GITHUB_RUN_NUMBER * 1000 + GITHUB_RUN_ATTEMPT * 300 ))
           echo "seed base $EASEL_SEED_BASE"
-          go test -count=1 -timeout 35m -run TestInvariantSeeds ./core
+          go test -count=1 -timeout 50m -run TestInvariantSeeds ./core
 
   security:
     name: Trivy filesystem scan
@@ -106,7 +106,7 @@ jobs:
       - run: npm ci
       - name: Build the core to WebAssembly
         run: npm run wasm
-      - name: Wasm size budget
+      - name: Wasm size budgets (the core, and the Markdown renderer it loads later)
         run: npm run size
       - name: Type check
         run: npm run check

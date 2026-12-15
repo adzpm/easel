@@ -116,6 +116,9 @@ type Props struct {
 	// bg is the background a widget sits on: its own, or the one it
 	// inherits from its containers (see behind).
 	bg string
+	// files are the sample files a widget's file pickers read (a form's), or
+	// nil.
+	files sampleFS
 }
 
 type props = Props

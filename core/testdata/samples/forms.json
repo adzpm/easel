@@ -1,0 +1,650 @@
+{
+  "format": "easel",
+  "version": 3,
+  "name": "Forms",
+  "keys": [
+    {
+      "id": "k_quit",
+      "name": "Quit",
+      "keys": [
+        "ctrl+q"
+      ],
+      "help": "quit",
+      "action": "quit"
+    },
+    {
+      "id": "k_next",
+      "name": "Next",
+      "keys": [
+        "tab"
+      ],
+      "help": "next",
+      "action": "focusNext"
+    },
+    {
+      "id": "k_prev",
+      "name": "Previous",
+      "keys": [
+        "shift+tab"
+      ],
+      "action": "focusPrev"
+    }
+  ],
+  "screens": [
+    {
+      "id": "s_signup",
+      "name": "Sign up",
+      "root": {
+        "id": "n_root",
+        "kind": "container",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          },
+          "padding": [
+            1.0,
+            2.0,
+            0.0,
+            2.0
+          ],
+          "gap": 1.0
+        },
+        "children": [
+          {
+            "id": "n_title",
+            "kind": "text",
+            "props": {
+              "text": "Create your account",
+              "bold": true,
+              "foreground": "#a796ff"
+            }
+          },
+          {
+            "id": "n_body",
+            "kind": "container",
+            "props": {
+              "direction": "row",
+              "width": {
+                "mode": "fill"
+              },
+              "height": {
+                "mode": "fill"
+              },
+              "gap": 2.0
+            },
+            "children": [
+              {
+                "id": "n_form",
+                "kind": "form",
+                "name": "Signup",
+                "props": {
+                  "abortKey": "esc",
+                  "width": {
+                    "mode": "fill"
+                  },
+                  "theme": "charm"
+                },
+                "children": [
+                  {
+                    "id": "n_g_account",
+                    "kind": "formgroup",
+                    "props": {
+                      "title": "Account",
+                      "description": "How you sign in."
+                    },
+                    "children": [
+                      {
+                        "id": "n_email",
+                        "kind": "forminput",
+                        "name": "Email",
+                        "props": {
+                          "title": "Email",
+                          "placeholder": "you@example.com",
+                          "required": true,
+                          "minLength": 5.0
+                        }
+                      },
+                      {
+                        "id": "n_user",
+                        "kind": "forminput",
+                        "name": "Username",
+                        "props": {
+                          "title": "Username",
+                          "prompt": "@ ",
+                          "charLimit": 20.0,
+                          "ownCheck": true,
+                          "suggestions": [
+                            {
+                              "text": "gopher"
+                            },
+                            {
+                              "text": "gophette"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "n_pass",
+                        "kind": "forminput",
+                        "name": "Password",
+                        "props": {
+                          "title": "Password",
+                          "echo": "password",
+                          "required": true,
+                          "minLength": 8.0,
+                          "maxLength": 64.0
+                        }
+                      },
+                      {
+                        "id": "n_plan",
+                        "kind": "formselect",
+                        "name": "Plan",
+                        "props": {
+                          "title": "Plan",
+                          "options": [
+                            {
+                              "label": "Free",
+                              "value": "free"
+                            },
+                            {
+                              "label": "Pro, $5 a month",
+                              "value": "pro",
+                              "selected": true
+                            },
+                            {
+                              "label": "Team",
+                              "value": "team"
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "n_g_about",
+                    "kind": "formgroup",
+                    "props": {
+                      "title": "About you"
+                    },
+                    "children": [
+                      {
+                        "id": "n_topics",
+                        "kind": "formmultiselect",
+                        "name": "Topics",
+                        "props": {
+                          "title": "Topics",
+                          "description": "Pick up to three.",
+                          "limit": 3.0,
+                          "minSelected": 1.0,
+                          "options": [
+                            {
+                              "label": "Go",
+                              "value": "go",
+                              "selected": true
+                            },
+                            {
+                              "label": "Rust",
+                              "value": "rust"
+                            },
+                            {
+                              "label": "Zig",
+                              "value": "zig"
+                            },
+                            {
+                              "label": "TypeScript",
+                              "value": "ts"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "n_bio",
+                        "kind": "formtext",
+                        "name": "Bio",
+                        "props": {
+                          "title": "Bio",
+                          "placeholder": "A few words",
+                          "lines": 3.0,
+                          "charLimit": 280.0
+                        }
+                      },
+                      {
+                        "id": "n_avatar",
+                        "kind": "formfilepicker",
+                        "name": "Avatar",
+                        "props": {
+                          "title": "Avatar",
+                          "directory": "assets",
+                          "allowedTypes": ".png .jpg",
+                          "files": "me.png 20480\nnotes.txt 300\nteam.jpg 51200\nold/\n  2023.png 9000"
+                        }
+                      },
+                      {
+                        "id": "n_almost",
+                        "kind": "formnote",
+                        "props": {
+                          "title": "Almost done",
+                          "description": "Read the terms before you agree."
+                        }
+                      },
+                      {
+                        "id": "n_terms",
+                        "kind": "formconfirm",
+                        "name": "Terms",
+                        "props": {
+                          "title": "Do you accept the terms?",
+                          "affirmative": "I agree",
+                          "negative": "No",
+                          "mustAccept": true
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "n_why",
+                "kind": "viewport",
+                "name": "Why",
+                "props": {
+                  "width": {
+                    "mode": "fixed",
+                    "value": 34.0
+                  },
+                  "height": {
+                    "mode": "fill"
+                  },
+                  "border": "rounded",
+                  "borderColor": "#555555"
+                },
+                "children": [
+                  {
+                    "id": "n_why_md",
+                    "kind": "markdown",
+                    "props": {
+                      "source": "## Why sign up\n\n- **Sync** your designs between machines.\n- Share a screen with a *link*.\n- Export to Go, as before.\n\n> The free plan keeps everything local.\n\n### What you get\n\n1. Every screen you design, in your browser and in Go.\n2. Forms made with Huh, Markdown with Glamour.\n3. A program that runs as you drew it.\n\n```go\nfmt.Println(\"hello\")\n```\n\nRead more at https://charm.land.\n",
+                      "style": "dark"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "n_help",
+            "kind": "help",
+            "props": {
+              "width": {
+                "mode": "fill"
+              }
+            }
+          }
+        ]
+      },
+      "focus": [
+        "n_form",
+        "n_why"
+      ],
+      "keys": [
+        {
+          "id": "e_done",
+          "name": "Create account",
+          "event": {
+            "path": "n_form",
+            "name": "completed"
+          },
+          "action": "screen",
+          "target": "s_welcome"
+        },
+        {
+          "id": "e_cancel",
+          "name": "Cancel sign up",
+          "event": {
+            "path": "n_form",
+            "name": "aborted"
+          },
+          "action": "none"
+        },
+        {
+          "id": "k_again",
+          "name": "Start again",
+          "keys": [
+            "ctrl+r"
+          ],
+          "help": "start again",
+          "action": "widget",
+          "target": "n_form",
+          "verb": "reset"
+        },
+        {
+          "id": "k_two",
+          "name": "Feedback",
+          "keys": [
+            "f2"
+          ],
+          "help": "feedback",
+          "action": "screen",
+          "target": "s_two"
+        }
+      ]
+    },
+    {
+      "id": "s_welcome",
+      "name": "Welcome",
+      "root": {
+        "id": "n_wroot",
+        "kind": "container",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          },
+          "padding": [
+            1.0,
+            2.0,
+            1.0,
+            2.0
+          ]
+        },
+        "children": [
+          {
+            "id": "n_welcome",
+            "kind": "markdown",
+            "name": "Welcome",
+            "props": {
+              "source": "# Welcome :wave:\n\nYour account is ready.\nPress **esc** to go back.",
+              "style": "dracula",
+              "emoji": true,
+              "preserveNewLines": true,
+              "width": {
+                "mode": "hug"
+              }
+            }
+          }
+        ]
+      },
+      "keys": [
+        {
+          "id": "k_wback",
+          "name": "Back",
+          "keys": [
+            "esc"
+          ],
+          "help": "back",
+          "action": "back"
+        }
+      ]
+    },
+    {
+      "id": "s_two",
+      "name": "Feedback",
+      "root": {
+        "id": "n_troot",
+        "kind": "container",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          },
+          "gap": 1.0
+        },
+        "children": [
+          {
+            "id": "n_row",
+            "kind": "container",
+            "props": {
+              "direction": "row",
+              "width": {
+                "mode": "fill"
+              },
+              "gap": 1.0
+            },
+            "children": [
+              {
+                "id": "n_copy1",
+                "kind": "instance",
+                "name": "First copy",
+                "props": {
+                  "component": "c_card"
+                }
+              },
+              {
+                "id": "n_copy2",
+                "kind": "instance",
+                "name": "Second copy",
+                "props": {
+                  "component": "c_card"
+                }
+              }
+            ]
+          },
+          {
+            "id": "n_poll",
+            "kind": "form",
+            "name": "Poll",
+            "props": {
+              "layout": "columns",
+              "columns": 2.0,
+              "abortKey": "ctrl+c",
+              "theme": "dracula",
+              "dark": false,
+              "showErrors": false
+            },
+            "children": [
+              {
+                "id": "n_poll_g1",
+                "kind": "formgroup",
+                "props": {
+                  "title": "Lunch"
+                },
+                "children": [
+                  {
+                    "id": "n_food",
+                    "kind": "formselect",
+                    "name": "Food",
+                    "props": {
+                      "title": "Food",
+                      "height": 2.0,
+                      "options": [
+                        {
+                          "label": "Soup",
+                          "value": "soup"
+                        },
+                        {
+                          "label": "Salad",
+                          "value": "salad"
+                        },
+                        {
+                          "label": "Pie",
+                          "value": "pie"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "n_poll_g2",
+                "kind": "formgroup",
+                "props": {
+                  "title": "Drink"
+                },
+                "children": [
+                  {
+                    "id": "n_drink",
+                    "kind": "formconfirm",
+                    "name": "Coffee",
+                    "props": {
+                      "title": "Coffee?",
+                      "inline": true,
+                      "value": true
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_thanks",
+          "kind": "container",
+          "name": "Thanks",
+          "props": {
+            "hidden": true,
+            "border": "double",
+            "padding": [
+              0.0,
+              1.0,
+              0.0,
+              1.0
+            ],
+            "anchor": "bottom"
+          },
+          "children": [
+            {
+              "id": "n_thanks_t",
+              "kind": "text",
+              "props": {
+                "text": "Thanks for the feedback"
+              }
+            }
+          ]
+        }
+      ],
+      "keys": [
+        {
+          "id": "e_first",
+          "name": "First feedback",
+          "event": {
+            "path": "n_copy1/n_card_form",
+            "name": "completed"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_second",
+          "name": "Second feedback",
+          "event": {
+            "path": "n_copy2/n_card_form",
+            "name": "completed"
+          },
+          "action": "overlay",
+          "target": "n_thanks"
+        },
+        {
+          "id": "e_poll",
+          "name": "Poll aborted",
+          "event": {
+            "path": "n_poll",
+            "name": "aborted"
+          },
+          "action": "back"
+        },
+        {
+          "id": "k_tback",
+          "name": "Back",
+          "keys": [
+            "f3"
+          ],
+          "help": "back",
+          "action": "back"
+        },
+        {
+          "id": "k_reset2",
+          "name": "Ask again",
+          "keys": [
+            "f4"
+          ],
+          "action": "widget",
+          "target": "n_copy2/n_card_form",
+          "verb": "reset"
+        }
+      ]
+    }
+  ],
+  "components": [
+    {
+      "id": "c_card",
+      "name": "Feedback card",
+      "root": {
+        "id": "n_card",
+        "kind": "container",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "border": "rounded",
+          "padding": [
+            0.0,
+            1.0,
+            0.0,
+            1.0
+          ]
+        },
+        "children": [
+          {
+            "id": "n_card_form",
+            "kind": "form",
+            "name": "Feedback",
+            "props": {
+              "showHelp": false,
+              "layout": "default",
+              "width": {
+                "mode": "fill"
+              },
+              "theme": "catppuccin"
+            },
+            "children": [
+              {
+                "id": "n_card_g",
+                "kind": "formgroup",
+                "props": {
+                  "title": "Rate this screen"
+                },
+                "children": [
+                  {
+                    "id": "n_rate",
+                    "kind": "formselect",
+                    "name": "Rating",
+                    "props": {
+                      "title": "Rating",
+                      "inline": true,
+                      "options": [
+                        {
+                          "label": "Good",
+                          "value": "good"
+                        },
+                        {
+                          "label": "Bad",
+                          "value": "bad"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "n_comment",
+                    "kind": "forminput",
+                    "name": "Comment",
+                    "props": {
+                      "title": "Comment",
+                      "inline": true
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

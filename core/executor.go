@@ -62,6 +62,20 @@ var commandKinds = []struct {
 	{"charm.land/bubbles/v2/stopwatch.Model.Reset.", cmdRun},
 	{"charm.land/bubbles/v2/list.filterItems.", cmdRun},
 	{"charm.land/bubbles/v2/filepicker.Model.readDir.", cmdDir},
+	// Huh: moving between fields and groups, and the refresh of the fields
+	// of the group shown (their TitleFunc and the like, which easel does not
+	// design: they answer nothing).
+	{"charm.land/huh/v2.NextField", cmdRun},
+	{"charm.land/huh/v2.PrevField", cmdRun},
+	{"charm.land/huh/v2.nextGroup", cmdRun},
+	{"charm.land/huh/v2.prevGroup", cmdRun},
+	{"charm.land/huh/v2.(*Group).Init.func1", cmdRun},
+	// The size of the window, which a form asks for when it starts: the
+	// program has it already, and the tests send sizes of their own.
+	{"charm.land/bubbletea/v2.RequestWindowSize", cmdEnv},
+	// A text field's external editor runs a program in the terminal.
+	{"charm.land/bubbletea/v2.ExecProcess.", cmdEnv},
+	{"charm.land/bubbletea/v2.Exec.", cmdEnv},
 }
 
 // coreCommands are the runtime's own commands: the messages a binding asks
@@ -74,6 +88,9 @@ var coreCommands = []struct {
 	{"github.com/adzpm/easel/core.readSamples.", cmdRun},
 	// routeTo wraps only commands that answer at once (see routeTo).
 	{"github.com/adzpm/easel/core.(*routed).run-fm", cmdRun},
+	// A form's command whose directory reads go to the sample files (see
+	// redirect).
+	{"github.com/adzpm/easel/core.(*dirRedirect).run-fm", cmdRun},
 }
 
 // funcName is the name of a command's function.

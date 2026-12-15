@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import type { DragItem, DropTarget, Editor } from '../lib/editor.svelte';
-  import { findNode, isAncestor, nodeLabel } from '../lib/doc';
+  import { canHold, findNode, isAncestor, nodeLabel } from '../lib/doc';
   import { pressToDrag } from './drag';
 
   let { editor }: { editor: Editor } = $props();
@@ -54,6 +54,10 @@
     if (x < box.left || x > box.right || y < box.top || y > box.bottom) return null;
     const doc = editor.doc;
     const moving = item.type === 'move' ? findNode(doc, item.id)?.node : null;
+    // What is dragged, and where it may go: a block into a container, a
+    // form's group into a form, a field into a group.
+    const dragged = editor.kind(item.type === 'new' ? item.kind : item.type === 'instance' ? 'instance' : (moving?.kind ?? ''));
+    const holds = (id: string) => canHold(editor.kind(findNode(doc, id)?.node.kind ?? ''), dragged);
     for (const el of list.querySelectorAll<HTMLElement>('[data-id]')) {
       const r = el.getBoundingClientRect();
       if (y < r.top || y >= r.bottom) continue;
@@ -61,9 +65,9 @@
       const place = findNode(doc, id);
       if (!place) return null;
       const depth = Number(el.dataset.depth);
-      const container = !!editor.kind(place.node.kind)?.container;
+      const container = holds(id);
       const rel = (y - r.top) / r.height;
-      const ok = (parentId: string) => !moving || !isAncestor(moving, parentId);
+      const ok = (parentId: string) => (!moving || !isAncestor(moving, parentId)) && holds(parentId);
       const inside = (): DropTarget | null =>
         container && ok(id) ? { zone: 'layers', parentId: id, index: place.node.children?.length ?? 0, row: { id, pos: 'inside', depth } } : null;
       if (!place.parent) return inside();
@@ -84,11 +88,33 @@
     }
     // Below the last row: the end of the first root.
     const root = editor.roots[0];
-    if (root && editor.kind(root.kind)?.container && (!moving || !isAncestor(moving, root.id))) {
+    if (root && holds(root.id) && (!moving || !isAncestor(moving, root.id))) {
       return { zone: 'layers', parentId: root.id, index: root.children?.length ?? 0, row: { id: root.id, pos: 'inside', depth: 0 } };
     }
     return null;
   }
+
+  // Dragging a row to the top or bottom edge of the tree scrolls it, faster
+  // the closer to the edge.
+  $effect(() => {
+    if (!editor.drag || !list) return;
+    const el = list;
+    let frame = 0;
+    const step = () => {
+      const d = editor.drag;
+      if (!d) return;
+      const box = el.getBoundingClientRect();
+      const EDGE = 28;
+      if (d.x >= box.left && d.x <= box.right) {
+        if (d.y < box.top + EDGE && d.y > box.top - EDGE) el.scrollTop -= Math.ceil((box.top + EDGE - d.y) / 3);
+        else if (d.y > box.bottom - EDGE && d.y < box.bottom + EDGE) el.scrollTop += Math.ceil((d.y - (box.bottom - EDGE)) / 3);
+        editor.drop = editor.findDrop(d.x, d.y);
+      }
+      frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  });
 
   onMount(() => {
     editor.dropZones.push(dropAt);
@@ -122,7 +148,7 @@
   </header>
   <div class="tree" role="tree" aria-label="Layer tree" bind:this={list} bind:clientHeight={viewHeight} onscroll={(e) => (scrollTop = e.currentTarget.scrollTop)}>
     <div style="height: {first * ROW}px" aria-hidden="true"></div>
-    {#each shown as { node, depth } (node.id)}
+    {#each shown as { node, depth, size, pos } (node.id)}
       {@const kind = editor.kind(node.kind)}
       {@const hasKids = !!node.children?.length}
       {#if drop && drop.id === node.id && drop.pos === 'before'}
@@ -134,6 +160,8 @@
         aria-selected={editor.selection === node.id}
         aria-expanded={hasKids ? !editor.collapsed[node.id] : undefined}
         aria-level={depth + 1}
+        aria-setsize={size}
+        aria-posinset={pos}
         tabindex="-1"
         data-id={node.id}
         data-depth={depth}

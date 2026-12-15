@@ -2,10 +2,24 @@
 // undo history and the edit actions every part of the UI calls.
 
 import { untrack } from 'svelte';
-import { Core, CoreError } from './core';
+import { AssetError, Core, CoreError, Glamour } from './core';
 import * as D from './doc';
 import { download, MOD as MOD_KEY } from './files';
-import type { Action, Binding, Component, EaselDocument, EaselNode, Frame, Kind, PlayEvent, PropValue, RenderResult, Target, VerbSpec } from './types';
+import type {
+  Action,
+  Binding,
+  Component,
+  EaselDocument,
+  EaselNode,
+  ExternalRequest,
+  Frame,
+  Kind,
+  PlayEvent,
+  PropValue,
+  RenderResult,
+  Target,
+  VerbSpec,
+} from './types';
 
 export const STORAGE_KEY = 'easel.document.v1';
 /** Where a stored project that could not be opened is kept, untouched. */
@@ -221,6 +235,7 @@ export class Editor {
         void this.target;
         void this.size;
         void this.revealed;
+        void this.formSelect;
         untrack(() => this.drawSoon());
       });
     });
@@ -293,10 +308,115 @@ export class Editor {
     const t = this.target;
     try {
       const target = t.type === 'screen' ? { screen: t.id } : { component: t.id };
-      this.design = { ok: this.core.renderLoaded(target, this.size.w, this.size.h, this.revealed) };
+      const select = this.formSelect;
+      let r = this.core.renderLoaded(target, this.size.w, this.size.h, this.revealed, select, this.externalOf(this.drawnExternal));
+      if (r.missing?.length && r.missing.every((m) => this.external.has(m.key))) {
+        // Rendered before (another width, an undone edit): draw it now.
+        r = this.core.renderLoaded(target, this.size.w, this.size.h, this.revealed, select, this.externalOf([...(r.external ?? []), ...r.missing.map((m) => m.key)]));
+      }
+      this.drawnExternal = r.external ?? [];
+      if (r.missing?.length) void this.renderExternal(r.missing, () => this.drawSoon());
+      this.design = { ok: r };
     } catch (e) {
       this.design = { error: e instanceof CoreError ? e.message : String(e) };
     }
+  }
+
+  // ----- content of the second module (Markdown) -----
+
+  /**
+   * Content Glamour rendered, by the key the core made of what it is
+   * rendered from (the text, the style, the width): content of an edited
+   * text has another key, so this never shows stale Markdown. The oldest
+   * entries go past a few hundred.
+   */
+  private external = new Map<string, string>(); // eslint-disable-line svelte/prefer-svelte-reactivity -- a cache, not state the UI shows
+  /** The keys of external content the last design frame drew. */
+  private drawnExternal: string[] = [];
+  /** Keys being rendered. */
+  private rendering = new Set<string>(); // eslint-disable-line svelte/prefer-svelte-reactivity -- bookkeeping, not state the UI shows
+  private glamour: Promise<Glamour> | null = null;
+  /** The Markdown renderer's state, while it is not simply ready: the canvas says it quietly. */
+  markdown = $state<{ state: 'loading' } | { state: 'failed'; message: string } | null>(null);
+  /**
+   * Set when a file of this page is no longer on the server: easel was
+   * updated while the page stayed open. The project is saved; a reload gets
+   * the new version.
+   */
+  updated = $state(false);
+
+  private externalOf(keys: string[]): Record<string, string> | undefined {
+    const out: Record<string, string> = {};
+    let any = false;
+    for (const k of keys) {
+      const v = this.external.get(k);
+      if (v !== undefined) {
+        out[k] = v;
+        any = true;
+      }
+    }
+    return any ? out : undefined;
+  }
+
+  private remember(key: string, content: string) {
+    this.external.delete(key);
+    this.external.set(key, content);
+    while (this.external.size > 400) this.external.delete(this.external.keys().next().value!);
+  }
+
+  /** Renders what a frame missed with Glamour (loading it the first time), then calls then. */
+  private async renderExternal(missing: ExternalRequest[], then: () => void) {
+    const todo = missing.filter((m) => !this.external.has(m.key) && !this.rendering.has(m.key));
+    if (!todo.length) return;
+    todo.forEach((m) => this.rendering.add(m.key));
+    try {
+      if (!this.glamour) {
+        this.markdown = { state: 'loading' };
+        this.glamour = Glamour.load();
+      }
+      const g = await this.glamour;
+      for (const [k, v] of Object.entries(g.render(todo))) this.remember(k, v);
+      this.markdown = null;
+      then();
+    } catch (e) {
+      // A later frame asks again (Retry).
+      this.glamour = null;
+      if (e instanceof AssetError && e.updated) this.pageOutdated();
+      this.markdown = { state: 'failed', message: (e as Error).message };
+    } finally {
+      todo.forEach((m) => this.rendering.delete(m.key));
+    }
+  }
+
+  /** Tries the Markdown renderer again after it failed. */
+  retryMarkdown() {
+    this.markdown = null;
+    if (this.play) this.fillPlay(this.play.frame);
+    else this.drawSoon();
+  }
+
+  /** A file of this page is gone from the server: save, and ask for a reload. */
+  pageOutdated() {
+    this.flush();
+    this.updated = true;
+  }
+
+  /**
+   * The selected node, when it is a part of a form: the canvas shows the
+   * form's group that holds it. Selecting another field of the same group
+   * draws nothing new.
+   */
+  get formSelect(): string | undefined {
+    const id = this.selection;
+    if (!id) return undefined;
+    let p = D.findNode(this.doc, id);
+    let group: string | undefined;
+    while (p) {
+      if (p.node.kind === 'formgroup') group = p.node.id;
+      if (!p.parent) break;
+      p = D.findNode(this.doc, p.parent.id);
+    }
+    return group;
   }
 
   /** Draws the design once the browser has shown the edit (after the next frame). */
@@ -337,9 +457,10 @@ export class Editor {
     if (t.type !== 'screen') return this.say('Play runs a screen: open one first', 'error');
     this.stopPlay();
     try {
-      const frame = this.core.playStart(this.doc, t.id, this.size.w, this.size.h);
+      const frame = this.core.playStart(this.doc, t.id, this.size.w, this.size.h, this.externalOf(this.drawnExternal));
       this.play = { session: frame.session, frame };
       if (this.stopsOn(frame)) return;
+      this.fillPlay(frame);
     } catch (e) {
       return this.say('Cannot play: ' + (e as Error).message, 'error');
     }
@@ -379,16 +500,34 @@ export class Editor {
   }
 
   /** Sends events to the running design. */
-  sendPlay(events: PlayEvent[]) {
-    if (!this.play || !events.length) return;
+  sendPlay(events: PlayEvent[], external?: Record<string, string>) {
+    if (!this.play || (!events.length && !external)) return;
     try {
-      const frame = this.core.playSend(this.play.session, events);
+      const frame = this.core.playSend(this.play.session, events, external);
       this.play = { session: frame.session, frame };
-      this.stopsOn(frame);
+      if (!this.stopsOn(frame)) this.fillPlay(frame);
     } catch (e) {
       this.stopPlay();
       this.say('Play stopped: ' + (e as Error).message, 'error');
     }
+  }
+
+  /**
+   * Gives a running design the content its frame missed (Markdown): at once
+   * when it was rendered before, once Glamour renders it otherwise. The
+   * design does not wait: its program had it from the start.
+   */
+  private fillPlay(frame: Frame) {
+    const missing = frame.result.missing;
+    if (!missing?.length) return;
+    const session = frame.session;
+    const give = () => {
+      if (this.play?.session !== session) return;
+      const ext = this.externalOf(missing.map((m) => m.key));
+      if (ext) this.sendPlay([], ext);
+    };
+    if (missing.every((m) => this.external.has(m.key))) give();
+    else void this.renderExternal(missing, give);
   }
 
   /**
@@ -579,13 +718,20 @@ export class Editor {
   }
 
   /** The visible layer rows, in order, for keyboard navigation. */
-  visibleRows(): { node: EaselNode; depth: number }[] {
-    const out: { node: EaselNode; depth: number }[] = [];
-    const walk = (n: EaselNode, depth: number) => {
-      out.push({ node: n, depth });
-      if (!this.collapsed[n.id]) n.children?.forEach((c) => walk(c, depth + 1));
+  /**
+   * The rows of the layer tree, the collapsed ones left out: each with its
+   * depth, and its place among its siblings (size, pos: 1-based), which the
+   * tree tells assistive technology, as it draws only the rows in view.
+   */
+  visibleRows(): { node: EaselNode; depth: number; size: number; pos: number }[] {
+    const out: { node: EaselNode; depth: number; size: number; pos: number }[] = [];
+    const walk = (n: EaselNode, depth: number, size: number, pos: number) => {
+      out.push({ node: n, depth, size, pos });
+      const kids = n.children ?? [];
+      if (!this.collapsed[n.id]) kids.forEach((c, i) => walk(c, depth + 1, kids.length, i + 1));
     };
-    this.roots.forEach((r) => walk(r, 0));
+    const roots = this.roots;
+    roots.forEach((r, i) => walk(r, 0, roots.length, i + 1));
     return out;
   }
 
@@ -641,11 +787,18 @@ export class Editor {
 
   // ----- edits -----
 
-  /** Where new content goes: into the selected container, or after the selected node. */
+  /**
+   * Where new content goes: into the selected container, or after the
+   * selected node. A block added while a part of a form is selected goes
+   * after the form: a form holds only its groups and fields.
+   */
   insertionPoint(): { parentId: string; index: number } {
-    const p = this.selected;
+    let p = this.selected;
+    const owner = p ? D.ownerOf(this.doc, p.node.id, (k) => this.kind(k)) : null;
+    if (owner) p = D.findNode(this.doc, owner.id);
     if (p) {
-      if (this.kind(p.node.kind)?.container) return { parentId: p.node.id, index: p.node.children?.length ?? 0 };
+      const k = this.kind(p.node.kind);
+      if (k?.container) return { parentId: p.node.id, index: p.node.children?.length ?? 0 };
       if (p.parent) return { parentId: p.parent.id, index: p.index + 1 };
     }
     const root = this.roots[0];
@@ -653,10 +806,49 @@ export class Editor {
     return { parentId: '', index: 0 };
   }
 
+  /** The parts a node can hold (a form's groups, a group's fields), for its + menu. */
+  partsOf(kindName: string): Kind[] {
+    return this.core.kinds.filter((k) => k.parents?.includes(kindName));
+  }
+
+  /**
+   * Adds a part to a node that owns its parts: a group to a form, a field to
+   * a group (after the selected field, when one of its group's is).
+   */
+  addPart(ownerId: string, kindName: string) {
+    const owner = D.findNode(this.doc, ownerId);
+    const kind = this.kind(kindName);
+    if (!owner || !kind || !D.canHold(this.kind(owner.node.kind), kind)) return;
+    const sel = this.selected;
+    const index = sel?.parent?.id === ownerId ? sel.index + 1 : (owner.node.children?.length ?? 0);
+    let node: EaselNode | undefined;
+    this.edit((doc) => {
+      node = D.createNode(doc, kind, {}, (k) => this.kind(k));
+      D.insertNode(doc, ownerId, index, node);
+    });
+    if (node) this.select(node.id);
+  }
+
+  /** Why a kind cannot go into a parent, or "". */
+  private refusal(parentId: string, kind: Kind | undefined): string {
+    const parent = this.kind(D.findNode(this.doc, parentId)?.node.kind ?? '');
+    if (D.canHold(parent, kind)) return '';
+    if (kind?.parents?.length) {
+      const where = kind.parents.map((p) => this.kind(p)?.label.toLowerCase() ?? p).join(' or ');
+      return `${kind.label} goes in a ${where}: add it from the ${where}'s properties`;
+    }
+    if (parent?.owns) return `A ${parent.label.toLowerCase()} holds only its ${this.partsOf(parent.name)
+      .map((k) => k.label.toLowerCase())
+      .join(', ')}`;
+    return 'Select a container to add to';
+  }
+
   /** Adds a new node of a kind (or an instance of a component). */
   add(item: DragItem, at = this.insertionPoint()) {
     if (!at.parentId) return this.say('Select a container to add to', 'error');
     if (item.type === 'move') return this.move(item.id, at);
+    const why = this.refusal(at.parentId, this.kind(item.type === 'new' ? item.kind : 'instance'));
+    if (why) return this.say(why, 'error');
     if (item.type === 'instance' && D.wouldCycle(this.doc, this.target, item.component)) {
       return this.say('A component cannot contain itself', 'error');
     }
@@ -668,7 +860,7 @@ export class Editor {
         // Each kind says what it starts with in a row or a column: text takes
         // the full width of a column, a divider stands up in a row.
         const dir = parent?.props?.direction === 'row' ? 'row' : 'column';
-        node = D.createNode(doc, kind, D.clone(kind.createIn?.[dir] ?? {}));
+        node = D.createNode(doc, kind, D.clone(kind.createIn?.[dir] ?? {}), (k) => this.kind(k));
       } else {
         node = { id: D.newId(doc), kind: 'instance', props: { component: item.component } };
       }
@@ -683,6 +875,8 @@ export class Editor {
     if (D.isAncestor(p.node, at.parentId)) return this.say('A block cannot go inside itself', 'error');
     const target = D.findNode(this.doc, at.parentId);
     if (!target) return;
+    const why = this.refusal(at.parentId, this.kind(p.node.kind));
+    if (why) return this.say(why, 'error');
     this.edit((doc) => {
       D.moveNode(doc, id, at.parentId, at.index);
     });

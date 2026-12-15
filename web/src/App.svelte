@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Core } from './lib/core';
+  import { AssetError, Core } from './lib/core';
   import { Editor } from './lib/editor.svelte';
   import { download, pickFile } from './lib/files';
   import Sidebar from './components/Sidebar.svelte';
@@ -10,6 +10,8 @@
 
   let editor = $state<Editor | null>(null);
   let failure = $state<string | null>(null);
+  // Set when the page asks for files a deploy removed: easel was updated.
+  let updated = $state(false);
 
   onMount(async () => {
     try {
@@ -23,6 +25,7 @@
       editor = new Editor(core);
     } catch (e) {
       failure = (e as Error).message;
+      updated = e instanceof AssetError && e.updated;
     }
   });
 
@@ -224,6 +227,12 @@
   {#if editor.drag}
     <div class="ghost-chip" style="left: {editor.drag.x + 12}px; top: {editor.drag.y + 10}px">{editor.drag.label}</div>
   {/if}
+{:else if updated}
+  <div class="splash" role="alert">
+    <p class="updated">easel was updated while this page was open.</p>
+    <p>Your project is saved in this browser. Reload to get the new version.</p>
+    <button class="primary" onclick={() => location.reload()}>Reload</button>
+  </div>
 {:else if failure}
   <div class="splash error">
     <p>easel could not start: {failure}</p>
@@ -256,6 +265,11 @@
 
   .splash .mono {
     color: var(--accent);
+    font-size: 15px;
+  }
+
+  .splash .updated {
+    color: var(--text);
     font-size: 15px;
   }
 

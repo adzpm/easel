@@ -4,7 +4,7 @@ Visual editor for terminal UIs: design screens in the browser, export Go code fo
 
 ![The easel editor: palette, components and layers on the left, the terminal canvas in the middle, the screen's keys and focus order on the right](docs/screenshot.png)
 
-You build a screen as a tree of blocks (rows and columns that stack their children, text, static lists, tables and trees, dividers, spacers) and Bubbles widgets (text inputs, text areas, file pickers; lists, tables, paginators, viewports; spinners, progress bars, timers, stopwatches, help), size each block to hug its content, a fixed number of cells, or fill the space left, and see it on a canvas drawn by the real charm libraries. Give the app and each screen key bindings and event bindings (an item chosen in a list, a row in a table, a timer running out, a file selected) that go to a screen, go back, quit, move the focus, show an overlay, or run your own code; order the focus, and press **Play** to run it on the canvas: type into the inputs, filter a list, press the keys, watch the timers. **Export Go** gives you a Bubble Tea project that `go run .` starts as is.
+You build a screen as a tree of blocks (rows and columns that stack their children, text, static lists, tables and trees, dividers, spacers, Markdown rendered by Glamour), Bubbles widgets (text inputs, text areas, file pickers; lists, tables, paginators, viewports; spinners, progress bars, timers, stopwatches, help) and forms made with Huh (groups of inputs, texts, selects, multi-selects, confirms, notes and file pickers, with their checks), size each block to hug its content, a fixed number of cells, or fill the space left, and see it on a canvas drawn by the real charm libraries. Give the app and each screen key bindings and event bindings (an item chosen in a list, a row in a table, a timer running out, a file selected, a form completed or aborted) that go to a screen, go back, quit, move the focus, show an overlay, or run your own code; order the focus, and press **Play** to run it on the canvas: type into the inputs, fill a form in, filter a list, press the keys, watch the timers. **Export Go** gives you a Bubble Tea project that `go run .` starts as is.
 
 Open it at **https://adzpm.github.io/easel/**. There is no server: projects stay in your browser and save to a `.easel.json` file.
 
@@ -14,6 +14,8 @@ Open it at **https://adzpm.github.io/easel/**. There is no server: projects stay
 - **Widgets are the real Bubbles models.** The core runs a design the way the exported program does (`core/state.go`): the same constructors, the same message routing, the same focus changes, on the same `textinput.Model`, `list.Model`, `timer.Model`… The canvas shows the state the program starts in; **Play** sends your keys, pastes, mouse wheel and the widgets' ticks to it.
 - **Commands run the way Bubble Tea runs them, deterministically** (`core/executor.go`). What a model returns from `Init` and `Update` is run by a small executor: batches and sequences are flattened, commands that answer at once (a stopwatch starting, a timer's timeout, a list's filter, `tea.Quit`) deliver their messages after the one being handled, in order, and commands that wait for time (a spinner's or a timer's next tick, a cursor blink) are left to Play, which sends those ticks on time, and to the tests, which send them at chosen steps. Commands are told apart by their function's name; the generated tests use the same table and fail on a command it does not know. A reply that carries no address of its own (a list's filter matches) goes back to the widget whose command it answers, however late it arrives: the export wraps such a widget's commands with `replyTo("screen.field", cmd)`, the screen hands the reply to that widget alone, and the core does the same; the invariant holds replies back past later inputs at random to check it.
 - **The code generator lives in the same core.** The renderer and the generator share the layout plan, the Lip Gloss style chains and the widget setup (each setting is one value that the runtime applies and the generator prints), and a test holds them together (see below).
+- **Huh forms are real `huh.Form`s.** The core builds each form from its groups and fields with the same builder chain the export writes (each call is one value with its Go and its run-time twin), and runs it like any widget: it takes part in Play, the focus order, the key rules and the behavioural invariant.
+- **Markdown is rendered by Glamour in a second WebAssembly binary** (`cmd/wasm-glamour`), which the editor loads only once a design has a Markdown block: Glamour and its syntax highlighter are twice the size of the core, so the first load of the editor does not grow with them. The core lays a block out from content it asks the host for (a frame lists what it misses), and the editor fills it from the second binary; the content is kept under a key made of what it is rendered from (the text, the style, the options, the width), so it is never stale. The native tools and the tests render with the same code (`core/markdown`).
 - **The WebAssembly build** replaces `github.com/atotto/clipboard`, which Bubbles' text input and text area import and which has no js build, by the stub in `wasm/clipboard` (`web/scripts/wasm-modfile.mjs` writes a copy of `go.mod` with the `replace`). Tests and exported projects use the real module.
 - **The editor** (`web/`) is TypeScript and Svelte 5, built with Vite. Its only runtime dependency is Svelte. The canvas uses the bundled JetBrains Mono font (SIL Open Font License, `web/src/fonts/OFL.txt`) and draws box-drawing and block characters as shapes, so borders join at every zoom level.
 
@@ -33,6 +35,8 @@ A screen is what Lip Gloss can express:
 | Background | a container with a background fills it across its gaps and around shorter children (`joinRow`, `joinColumn` in `layout.go`) |
 | Key binding | a `key.Binding` field of a key map (`bubbles/key`) |
 | Event binding | a check where the event happens (enter on a list, a timer's `TimeoutMsg`, a picker's `DidSelectFile`), and a handler method for your code |
+| Form | `huh.Form` with its groups (`huh.NewGroup`) and fields (`huh.NewInput`, `NewText`, `NewSelect[string]`, `NewMultiSelect[string]`, `NewConfirm`, `NewNote`, `NewFilePicker`), a field of the screen model with its key map and its values |
+| Markdown | `glamour.NewTermRenderer`, built for the block's width, its text rendered again only when that width changes |
 | Your components | a Go function each (`renderCard`), or a model type (`cardModel`) when it holds widgets |
 
 Fill blocks share the space their container leaves after the other blocks, so a screen adapts to the terminal: switch the preview between 80×24, 100×30, 120×40 or any size to see it.
@@ -50,11 +54,17 @@ Interactions live in the properties panel, with nothing selected:
   - **Who gets a key.** While a widget has the keyboard, it keeps the keys it handles itself: typed text in an input, and the keys of its own key map (Enter makes a new line in a text area, the arrows scroll a viewport). The bindings get the rest. The rule comes from the widget's real `KeyMap`, so the export and Play cannot disagree, and the panel says when a binding's key goes to a widget of the screen instead ("enter goes to Bio while it has the keyboard").
 - **Events.** A screen's *+ Event* adds an event binding, on the same one-line list as the keys: an item chosen in a list (enter), a row chosen in a table (enter), a timer running out, a file selected in a picker. It has the actions of a key binding; *your code* gives you a handler method that receives the event's value (the item, the row, the path). Enter is the list's and the table's own key while they have the keyboard (and while a list is not filtering), so it does not reach the screen's bindings then; the panel says so.
   - **A list's own keys.** While it has the keyboard, a list keeps its key map (arrows, j/k, pages, / to filter, ? for its help) and, while its filter is being typed, the typed text. Its quit keys (q, esc, ctrl+c) are turned off in the generated code (`DisableQuitKeybindings`): the app's bindings decide when to quit.
+- **Forms.** *Form* in the palette adds a form with a group and an input. A form's groups and fields are its parts: they are added from its own properties (*+ Group* on the form, *+ Field…* on a group), listed in the layer tree, moved there between groups, and selecting one shows its group on the canvas. Fields have their Huh properties (title, description, placeholder, initial value, prompt, character limit, echo mode, inline, suggestions; options with a label, a value and whether they start selected; limit, height, filter; yes and no labels; a note's button; a picker's directory, sample files and file types), and checks: *Required*, *Min length*, *Max length* (Huh's `ValidateNotEmpty`, `ValidateMinLength`, `ValidateMaxLength`), *At least* for a multi-select, *Must be yes* for a confirm, and *Own check*, which gives the field's validator a place for your code. The form has Huh's themes (Charm, Dracula, Catppuccin, Base 16, Base, in a fixed dark or light variant: canvas, Play and export agree whatever the terminal), its layouts (one group at a time, stack, columns, grid), help and errors on or off, and its width and height through the usual sizing (hug is Huh's own: 80 cells, each group its own height).
+  - **The keyboard.** A form is one stop of the screen's focus order; inside it, Huh moves between the fields. While it has the keyboard it keeps what its focused field acts on: typed text in an input, a text or a select being filtered, the keys of the field's help (which Huh turns on and off as the field changes), its other keys in Huh's key map, and those of the text input or area inside it. The screen's bindings get the rest. Tab at the form's last field and shift+tab at its first are off in Huh, so they reach the bindings: with focus next and previous on tab and shift+tab, the keyboard leaves the form for the screen's other widgets and comes back.
+  - **Events.** *Completed* (enter at the last field, its checks passing) and *aborted* (the form's *Abort key*) run any action; *your code* gives a handler that receives the form's values. They compare the form's state before and after each message, so each fires once. A form that is complete or aborted draws nothing, as Huh's does, and keeps no key: *tell a widget* → *Start again* puts a new form, as designed, in its place.
+  - **The abort key.** Huh's own (ctrl+c) aborts a form and interrupts the program. In an export it is off unless the form's *Abort key* says otherwise (Esc, or ctrl+c, which the form then keeps while it has the keyboard instead of the app quitting); the app's bindings decide when to quit.
+  - **Not designable:** dynamic forms (`TitleFunc`, `OptionsFunc` and the like, which recompute a field from other values), hidden groups, accessible mode, and a text field's external editor in Play (ctrl+e opens `$EDITOR` in the program only).
+- **Markdown.** *Markdown* in the palette adds a block of Markdown text, rendered by Glamour in one of its built-in styles (never the auto style, which depends on the terminal), with emoji and kept line breaks as options, wrapped at the block's width (Glamour's 80 cells when it hugs). A long text goes in a viewport, which scrolls it in Play and in the program. The first block of a design loads the Markdown renderer: the canvas says so quietly, and says what failed if it cannot load.
 - **Play** (▶ above the canvas, or ⌘.) runs the screen in the core: keys go to the focused widget, bindings and events fire, spinners and timers turn, screens switch and overlays open. Text composed with an input method (Chinese, Japanese, Korean) arrives as the characters typed, and the mouse wheel scrolls the list, table or viewport that has the keyboard. The Focus order stays in the panel and marks the widget that has the keyboard. Stop returns to the design, which Play never changes.
 - **Telling a widget.** A binding whose action is *tell a widget* runs one of the widget kind's verbs: the export writes what a developer would (`return m, m.lap.Toggle()`); a timer has no `Reset`, so *restart* puts a new timer, as designed, in its place and starts it, with a comment saying so. The core runs the same verbs, through the same executor, and the editor checks the verb against the kind.
 - **Play keeps real time.** Every tick that is due is sent, in time order across widgets, so a 10 ms timer counts down as fast as the program's. A tab the browser throttled or put to sleep owes many at once: past two seconds of backlog the clock skips ahead instead, as if Play had paused. A command the core does not know, or a chain of commands answering each other without end, stops Play with a message rather than showing a canvas that may no longer match the program.
 - **The mouse wheel.** While the screen shown has a list, a table or a viewport that takes the keyboard, the exported program turns the mouse on (`tea.MouseModeCellMotion`, set per screen in the app's `View`) and the wheel scrolls the widget that has the keyboard. On the other screens the terminal keeps the mouse, so text can be selected as usual; while a program has it, most terminals select text with shift held down.
-- **File pickers and the file system.** A file picker's *Directory* is where the exported program starts (relative to the directory it runs in). The directory and the sample files are drafts: typing is never refused; a line that is not a valid entry (or a directory that leaves the program's) is kept as typed, left out of the canvas and the export, and said under the field and on the block, until it is fixed. The browser has no file system: the picker's *Sample files* (one per line, indented under their directory, a size in bytes after a file's name) are what the canvas and Play show there, through the real `filepicker.Model`, which the core gives the sample files where its `readDir` would read the disk. The export holds no sample file. The tests create the same files on disk and run the generated program in that directory (see the invariant). Directories measure 4096 bytes on the canvas, as on most Linux file systems; the program shows what its file system says.
+- **File pickers and the file system.** A file picker's (or a form's file field's) *Directory* is where the exported program starts (relative to the directory it runs in). The directory and the sample files are drafts: typing is never refused; a line that is not a valid entry (or a directory that leaves the program's) is kept as typed, left out of the canvas and the export, and said under the field and on the block, until it is fixed. The browser has no file system: the picker's *Sample files* (one per line, indented under their directory, a size in bytes after a file's name) are what the canvas and Play show there, through the real `filepicker.Model`, which the core gives the sample files where its `readDir` would read the disk. The export holds no sample file. The tests create the same files on disk and run the generated program in that directory (see the invariant). Directories measure 4096 bytes on the canvas, as on most Linux file systems; the program shows what its file system says.
 
 ### The export
 
@@ -72,9 +82,64 @@ my-app/
   components.go      your components (renderCard, or cardModel when it holds widgets), if any
 ```
 
-`widgets.go` holds the types the widgets share (`listItem`, the item of every list, with `Title`, `Description` and `FilterValue`), and `layout.go` the two joins that fill a container's background (`joinRow`, `joinColumn`), when the design needs them.
+`widgets.go` holds the types the widgets share (`listItem`, the item of every list, with `Title`, `Description` and `FilterValue`; `markdownBlock` and `renderMarkdown`; `formKeeps`, what a form keeps of the keyboard), and `layout.go` the two joins that fill a container's background (`joinRow`, `joinColumn`), when the design needs them.
 
 The export is minimal and lint-clean: `go.mod` and `go.sum` list only the modules the code imports (`go mod tidy` is a no-op), an internal helper (`focusNext`, `focusPrev`, `takesKey`, an overlay's toggle, `listItem`) is written only when something calls it, a component placed on no screen is not exported (place it, or keep it in the design for later), `showScreen` and `goBack` are part of the program's API for your handlers whenever there is a second screen (marked `//nolint:unused // for your handlers` when no binding calls them), a binding nothing can fire (an event of a widget outside the focus order) gets no code, and Lip Gloss's static list and table are imported as `lglist` and `lgtable` only in a file that also imports Bubbles' list or table. The invariant runs `go mod tidy -diff` on every export and golangci-lint with its default linters on the samples and on one seed in eight of the sweep; both must report nothing.
+
+**Forms in the export.** Each form is a small type of its own beside its screen (or component), the way Huh's documentation embeds a form in a model: the `*huh.Form`, the key map it reads, and a pointer to a struct of its values, which the fields write. The constructor makes all three, so a component placed twice has two forms with two sets of values, and nothing is package-level state. You read a value by its name:
+
+```go
+// signUpValues holds what the fields of the form "Signup" hold: Huh writes
+// each one as it changes. Read them from your code, as in
+// m.signup.values.Email.
+type signUpValues struct {
+	Email    string   // the input "Email": the text typed
+	Plan     string   // the select "Plan": the value of the option chosen
+	Topics   []string // the multi-select "Topics": the values of the options chosen
+	Terms    bool     // the confirm "Terms": the answer, true for yes
+}
+
+func newSignUpForm() signUpForm {
+	values := &signUpValues{Plan: "pro", Topics: []string{"go"}}
+	keys := huh.NewDefaultKeyMap()
+	// esc aborts the form while it has the keyboard, in place of Huh's ctrl+c.
+	keys.Quit = key.NewBinding(key.WithKeys("esc"))
+	form := huh.NewForm(
+		huh.NewGroup(
+			huh.NewInput().
+				Title("Email").
+				Validate(validateSignUpEmail).
+				Value(&values.Email),
+			...
+```
+
+A field's checks are a validator function of its own, the place for your own checks too:
+
+```go
+// validateSignUpEmail checks the input "Email" of the form "Signup": the
+// checks chosen in the design. Add your own after them.
+func validateSignUpEmail(s string) error {
+	if err := huh.ValidateNotEmpty()(s); err != nil {
+		return err
+	}
+	return huh.ValidateMinLength(5)(s)
+}
+```
+
+The screen compares the form's state before and after each message for its events, and hands your handler the values:
+
+```go
+// Completed in the form "Signup": the event binding "Create account".
+if signupWas != huh.StateCompleted && m.signup.form.State == huh.StateCompleted {
+	var next tea.Cmd
+	m, next = m.createAccount(*m.signup.values)
+	return m, tea.Batch(cmd, next)
+}
+```
+
+Huh's messages carry no form of their own (moving to the next field, the next group): the form's commands are wrapped with `replyTo` like a list's, so each comes back to the form that gave it, with two forms on a screen or a form in a component placed twice. The screen's `resize` sizes the form (`WithWidth`, `WithHeight`) and passes it an empty message, since Huh lays a group's fields out when it takes one, not when its size changes.
+
+**Markdown in the export.** A block is a `markdownBlock` field (`widgets.go`) set up with its text and Glamour's options; `resize` gives it its size, and it renders when the width changes, never per frame. Inside a viewport, the viewport's content method renders it with `renderMarkdown`, when the viewport lays its content out again. A rendering error shows in place of the text.
 
 **Backgrounds inside widgets.** A widget on a background (its own, or its containers') gets that background in every style of its own that has none, field by field, as a developer would write it (`d.Styles.NormalTitle = d.Styles.NormalTitle.Background(...)`), from the real style structs: the list, its items, status bar, pagination, help and filter input; the table; help; text input; text area; file picker; the paginator's dots (both, once either is colored). A component's blocks inherit nothing from where it is placed, as for text. Known limits, where Bubbles writes cells no style reaches (`core/behind_test.go` checks every other cell, and fails when one of these stops or another kind starts):
 - **list**: `list.Model.View` pads each line of its items to the widest with an unstyled `lipgloss.NewStyle().Height(...)`;
@@ -83,6 +148,8 @@ The export is minimal and lint-clean: `go.mod` and `go.sum` list only the module
 - **progress**: each cell of the bar is a segment of its own with a foreground only.
 - **table**: it draws its rows in its own viewport (an unexported field), which pads every row of a table wider than its columns with plain spaces;
 - **help**: its full view joins the key and description columns with a plain space.
+- **form**: Huh draws a form with its theme's styles, pads a group's fields in its viewport with plain spaces and joins its parts with plain line breaks;
+- **markdown**: Glamour writes a document's margins, its padding and what a line leaves to the wrap width as plain spaces after its own resets.
 
 `main.go` holds the `app` model. It passes key presses and pastes to the screen shown after the app-wide bindings (`appKeys`), and every other message to every screen, so hidden screens keep their size and their spinners keep turning. Moving between screens goes through two commands any code can return: `showScreen(homeScreen)` and `goBack` (with `tea.Quit` to quit); the app handles the messages they send. Each screen is a model with its widgets as named fields, so your code can read and set them (`m.username.Value()`):
 
@@ -160,9 +227,9 @@ Screens whose layout gives widgets their size (a text input that fills its row, 
 
 ### The invariant
 
-`core/invariant_test.go` is the test that matters most. For every sample document in `core/testdata/samples` (`widgets.json` uses every new widget and event), the adversarial documents and two random documents of 60 and 40 screens that use every kind, property, binding action, event and focus order at random, it generates the Go project, checks `gofmt`, runs `go vet` and `go build` with `-mod=readonly`, and runs a test inside the project that replays sessions: each screen through seven terminal sizes (from 1×1 to 203×61), then scripted and random sequences of window sizes, key presses (typed text, editing keys, every binding, a list's filter and enter), pastes, mouse wheel turns and the widgets' ticks. The program starts with its `Init`; every message its commands give is run by the same executor as the core's (in the generated test: the same table of commands), and must be, in type and order, a message the core handled. After every message, the program's `View()` must equal, byte for byte, what the core rendered for the same state; and the program must quit exactly when the core does (and panic where the core's widgets panic: a Bubbles bug stays visible instead of breaking the test). Time is a fake clock (`testing/synctest`) on both sides: it moves only when a tick is due, by the widget's interval, so a stopwatch shows the same time on both sides and every frame is deterministic. File pickers read the design's sample files, created in a temporary directory the program runs in. CI also sweeps 300 new seeds of the random generator on every run, with hostile pastes, extra keys and tiny terminals (`TestInvariantSeeds`; a failing subtest is named after its seed; `EASEL_KEEP=<dir>` keeps the generated projects). Because both sides can agree on a wrong layout, `core/intent_test.go` checks the design itself: a viewport tall enough for its blocks draws them as a plain column of the same width does, before and after resizes, widgets with a fixed size keep it, and a container with a background shows it in every cell its children leave.
+`core/invariant_test.go` is the test that matters most. For every sample document in `core/testdata/samples` (`widgets.json` uses every Bubbles widget and event, `forms.json` a two-group form beside a Markdown viewer, two forms on a screen and a form in a component placed twice), the adversarial documents and two random documents of 60 and 40 screens that use every kind, property, binding action, event and focus order at random, it generates the Go project, checks `gofmt`, runs `go vet` and `go build` with `-mod=readonly`, and runs a test inside the project that replays sessions: each screen through seven terminal sizes (from 1×1 to 203×61), then scripted and random sequences of window sizes, key presses (typed text, editing keys, every binding, a list's filter and enter), pastes, mouse wheel turns and the widgets' ticks. The program starts with its `Init`; every message its commands give is run by the same executor as the core's (in the generated test: the same table of commands), and must be, in type and order, a message the core handled. After every message, the program's `View()` must equal, byte for byte, what the core rendered for the same state; and the program must quit exactly when the core does (and panic where the core's widgets panic: a Bubbles bug stays visible instead of breaking the test). Time is a fake clock (`testing/synctest`) on both sides: it moves only when a tick is due, by the widget's interval, so a stopwatch shows the same time on both sides and every frame is deterministic. File pickers (and forms' file fields) read the design's sample files, created in a temporary directory the program runs in. Markdown is rendered with the real Glamour on both sides; `TestBrowserPathRendersLikeNative` checks that the browser's path (the core asking for what it misses, the second binary rendering it from JSON, the core drawing again) draws the same frames for every sample screen and Play session. Some frames are not drawn at random, as Bubble Tea skips frames between messages, so that what a widget's `View` changes cannot show later. CI also sweeps 240 new seeds of the random generator on every run, with hostile pastes, extra keys and tiny terminals, every screen holding a form and a component with a form placed twice (`TestInvariantSeeds`; a failing subtest is named after its seed; `EASEL_KEEP=<dir>` keeps the generated projects). The sweep fails when its sessions stop reaching what they test: replies held, and forms completed, aborted, failing a check and moving between fields. Because both sides can agree on a wrong layout, `core/intent_test.go` (and `TestFormDrawsAsHuh`, a form against the same form written by hand with Huh) checks the design itself: a viewport tall enough for its blocks draws them as a plain column of the same width does, before and after resizes, widgets with a fixed size keep it, and a container with a background shows it in every cell its children leave.
 
-Upstream bugs the sweep finds get a workaround in the export, mirrored by the runtime through the same `op` and explained in a comment: a text input refreshes its suggestions after an update (a paste left them stale), and a file picker gets an empty window size after `SetHeight` (it widened the rows it shows only when it read a directory).
+Upstream bugs the sweep finds get a workaround in the export, mirrored by the runtime through the same `op` and explained in a comment: a text input refreshes its suggestions after an update (a paste left them stale), a file picker gets an empty window size after `SetHeight` (it widened the rows it shows only when it read a directory), and a form drops a toggle key while a multi-select's cursor is on no option (Huh v2.0.3 moves it below zero while a filter matches nothing, and its toggle then panics).
 
 ## Run it locally
 
@@ -171,7 +238,7 @@ You need Go 1.27 and Node 24 or newer.
 ```sh
 cd web
 npm ci
-npm run wasm     # build the Go core to web/public/core/easel.<hash>.wasm.gz
+npm run wasm     # build the Go core and the Markdown renderer to web/public/core/*.<hash>.wasm.gz
 npm run dev      # http://localhost:5173
 ```
 
@@ -184,7 +251,7 @@ cd web
 npm run check && npm run lint && npm test
 npm run build && npm run test:e2e   # browser tests, headless Chromium
 npm run perf                        # the editor on designs of 5000 to 19500 blocks
-npm run size                        # the wasm size budget
+npm run size                        # the size budgets of both wasm binaries
 ```
 
 The command-line tool renders and exports without the browser:
@@ -202,7 +269,13 @@ Older documents open as they are, migrated by the core; the editor keeps the sto
 - Version 1 (stage 1) gets the q / ctrl+c quit binding its exports had.
 - Version 2 (stage 2a) changes nothing in the file, but its look changes on purpose: a container with a background now fills it across its gaps and around shorter children, where version 2 drew holes (cells in the terminal's own background). Containers without a background draw exactly as before.
 
-Every block kind, with its properties, defaults, rendering, code generation and, for widgets, its state, commands, events, key map and the package-level declarations its code needs, is one entry of the registry in `core/` (`kinds.go`, `kinds_data.go`, `kinds_bubbles.go`, `kinds_bubbles2.go`); the editor builds its palette and properties panel from it.
+Forms and Markdown blocks did not change the format: a form is a node whose children are its groups, a group's children its fields (the schema says which kinds each takes), so version 3 stays. An earlier easel opens such a document as one with kinds it does not know.
+
+Every block kind, with its properties, defaults, rendering, code generation and, for widgets, its state, commands, events, key map and the package-level declarations its code needs, is one entry of the registry in `core/` (`kinds.go`, `kinds_data.go`, `kinds_bubbles.go`, `kinds_bubbles2.go`, `kinds_huh.go`, `kinds_glamour.go`); the editor builds its palette and properties panel from it. A kind that *owns* its children (a form, a group) builds its widget from them: every walk of the layout (the fields of a model, the focus order, sizes, events, backgrounds) stops at it.
+
+### When easel is updated
+
+The site's files are named after their content. A page that stays open across a deploy asks for files the deploy removed (the Markdown renderer, loaded later, makes this likely): the editor then says that easel was updated and offers a reload, with the project saved in this browser. A stale `index.html` whose scripts are gone says the same instead of a blank page.
 
 ### Large designs
 
@@ -221,8 +294,8 @@ The limit stays at 20000 blocks. CI runs the same check with limits several time
 1. **Foundation** (done): the Go core in WebAssembly, the canvas, Lip Gloss layout (containers, text, spacer, divider, list, tree, table, overlays), your own components, Go export.
 2. **Bubbles and Bubble Tea**
    - **2a** (done): stateful widgets (text input, text area, spinner, progress, viewport, help), key bindings, focus, navigation between screens, Play mode, and the behavioural invariant.
-   - **2b** (this release): the rest of Bubbles (list, table, paginator, timer, stopwatch, file picker), event bindings, a deterministic command executor, backgrounds without holes in joins and gaps, and editor speed on large documents.
-3. **Huh and Glamour**: forms, and Markdown blocks rendered by a second, lazily loaded wasm binary.
+   - **2b** (done): the rest of Bubbles (list, table, paginator, timer, stopwatch, file picker), event bindings, a deterministic command executor, backgrounds without holes in joins and gaps, and editor speed on large documents.
+3. **Huh and Glamour** (this release): forms with groups, every Huh field and their checks, completion and abort events; Markdown blocks rendered by a second, lazily loaded wasm binary.
 4. **Harmonica**: spring animations with a live preview (the progress bar's animation among them).
 
 ## License

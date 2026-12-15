@@ -45,6 +45,10 @@ var packages = map[string]string{
 	"timer":      "charm.land/bubbles/v2/timer",
 	"stopwatch":  "charm.land/bubbles/v2/stopwatch",
 	"filepicker": "charm.land/bubbles/v2/filepicker",
+	"huh":        "charm.land/huh/v2",
+	"glamour":    "charm.land/glamour/v2",
+	"errors":     "errors",
+	"slices":     "slices",
 }
 
 // ExportPackages lists the import paths generated code can use, outside the

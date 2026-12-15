@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -25,9 +26,28 @@ type Kind struct {
 	// core then asks the host for the rendered content through
 	// RenderRequest.External and lays it out like any other block.
 	Module string `json:"module,omitempty"`
+	// External gives the arguments the host renders a node of a Module
+	// kind from, at an inner width (known or not): the key of the content
+	// is made of them, so content rendered from other arguments never
+	// stands for it.
+	External func(p Props, width int, known bool) map[string]any `json:"-"`
 
 	// Container kinds lay out child nodes; others are leaves.
 	Container bool `json:"container,omitempty"`
+
+	// Owns marks a kind whose children are parts of its widget, not blocks
+	// of the layout: a form's groups, a group's fields. The kind builds its
+	// widget from them, and every walk of the layout (the fields of a model,
+	// the focus order, sizes, events, backgrounds) stops at it.
+	Owns bool `json:"owns,omitempty"`
+	// Parents lists the kinds a node of this kind can sit in, for a kind
+	// that is a part of another kind's widget (a field sits in a group). Such
+	// a node is never a root, and a kind that Owns its children takes only
+	// kinds that list it.
+	Parents []string `json:"parents,omitempty"`
+	// Template is what a node of the kind holds when it is added from the
+	// palette: its children (a form starts with a group and a field).
+	Template []Template `json:"template,omitempty"`
 
 	// Palette reports whether the kind is offered in the palette.
 	Palette bool `json:"palette"`
@@ -75,6 +95,13 @@ type Kind struct {
 	Warn func(p Props) []PropWarning `json:"-"`
 
 	props map[string]*PropSpec
+}
+
+// Template is a node a new node of a kind starts with (see Kind.Template).
+type Template struct {
+	Kind     string         `json:"kind"`
+	Props    map[string]any `json:"props,omitempty"`
+	Children []Template     `json:"children,omitempty"`
 }
 
 // Variant names nodes of a kind by the value of an enum prop.
@@ -140,17 +167,24 @@ func (r *Registry) Register(k *Kind) {
 		}
 		k.props[p.Name] = p
 	}
-	if !k.Container && k.Name != "instance" && k.Widget == nil && (k.Emit == nil || (k.Content == nil && k.Module == "")) {
+	if !k.Container && !k.Owns && len(k.Parents) == 0 && k.Name != "instance" && k.Widget == nil && (k.Emit == nil || (k.Content == nil && k.Module == "")) {
 		panic("easel: leaf kind without a renderer or an emitter: " + k.Name)
 	}
 	if k.Widget != nil && k.Widget.impl == nil {
 		panic("easel: widget kind without an implementation: " + k.Name)
 	}
 	if k.Widget != nil {
+		if t, ok := k.Widget.impl.(interface{ setType(string) }); ok {
+			t.setType(k.Widget.Type)
+		}
+	}
+	if k.Widget != nil {
 		if c := k.Widget.impl.ownKeys(); c != nil {
 			k.Widget.Keys = c.defaults
 		}
-		k.Widget.Text = k.Widget.impl.textWhen() != nil
+		// A widget whose text depends on its parts (a form's fields) says so
+		// itself.
+		k.Widget.Text = k.Widget.Text || k.Widget.impl.textWhen() != nil
 		k.Widget.Verbs = nil
 		for _, v := range k.Widget.impl.verbs() {
 			k.Widget.Verbs = append(k.Widget.Verbs, v.spec)
@@ -159,6 +193,9 @@ func (r *Registry) Register(k *Kind) {
 		for _, e := range k.Widget.impl.events() {
 			if e.trigger == onKey && (len(e.spec.Keys) == 0 || !k.Widget.Focusable) {
 				panic("easel: a key event without keys, or of a widget that never has the keyboard: " + k.Name)
+			}
+			if e.trigger == onEdge && (e.state == nil || e.edge == nil || e.edgeCode == nil || e.stateCode == "") {
+				panic("easel: an edge event without its states: " + k.Name)
 			}
 			k.Widget.Events = append(k.Widget.Events, e.spec)
 		}
@@ -177,8 +214,47 @@ func (r *Registry) Register(k *Kind) {
 	if k.NameProp != "" && k.props[k.NameProp] == nil {
 		panic("easel: name prop that the kind does not have: " + k.Name)
 	}
+	if k.Module != "" && k.External == nil {
+		panic("easel: a kind of another module without its external arguments: " + k.Name)
+	}
+	if k.Owns && k.Container {
+		panic("easel: a kind lays out its children or owns them, not both: " + k.Name)
+	}
+	for _, p := range k.Parents {
+		if pk := r.kinds[p]; pk == nil || !pk.Owns {
+			panic("easel: a part of a kind that is not registered first or does not own its children: " + k.Name)
+		}
+	}
 	r.kinds[k.Name] = k
 	r.order = append(r.order, k.Name)
+}
+
+// parentWords names the kinds a part can sit in: "a form".
+func (r *Registry) parentWords(k *Kind) string {
+	var out []string
+	for _, p := range k.Parents {
+		l := strings.ToLower(r.kinds[p].Label)
+		if strings.ContainsRune("aeiou", rune(l[0])) {
+			out = append(out, "an "+l)
+		} else {
+			out = append(out, "a "+l)
+		}
+	}
+	return strings.Join(out, " or ")
+}
+
+// partWords names what a kind that owns its children holds: "a group".
+func (r *Registry) partWords(k *Kind) string {
+	var parts []string
+	for _, pk := range r.Kinds() {
+		if slices.Contains(pk.Parents, k.Name) {
+			parts = append(parts, strings.ToLower(pk.Label))
+		}
+	}
+	if len(parts) == 1 {
+		return "a " + parts[0]
+	}
+	return "a field"
 }
 
 func hasField(spec *PropSpec, name string) bool {
@@ -189,6 +265,18 @@ func hasField(spec *PropSpec, name string) bool {
 	}
 	return false
 }
+
+// owns reports whether a node's children are parts of its widget (see
+// Kind.Owns): walks of the layout do not go into them.
+func (r *Registry) owns(n *doc.Node) bool {
+	k := r.kinds[n.Kind]
+	return k != nil && k.Owns
+}
+
+// holdsParts reports whether a node's children belong to its widget: the
+// parts it owns (a form's fields), or the content it lays out once (a
+// viewport's blocks). Walks for the widgets of a model do not go into them.
+func (k *Kind) holdsParts() bool { return k.Owns || k.Layout != nil }
 
 // Kind returns a registered kind, or nil.
 func (r *Registry) Kind(name string) *Kind {
@@ -243,8 +331,23 @@ func (r *Registry) Validate(d *doc.Document) error {
 				errs = append(errs, fmt.Sprintf("%s: a block has unknown kind %q", where, n.Kind))
 				return false
 			}
-			if len(n.Children) > 0 && !k.Container {
+			if len(n.Children) > 0 && !k.Container && !k.Owns {
 				errs = append(errs, fmt.Sprintf("%s: %s cannot hold children", where, nodeLabel(k, n)))
+			}
+			if k.Owns && len(n.Children) == 0 {
+				errs = append(errs, fmt.Sprintf("%s: %s needs %s", where, nodeLabel(k, n), r.partWords(k)))
+			}
+			for _, ch := range n.Children {
+				ck := r.Kind(ch.Kind)
+				if ck == nil {
+					continue
+				}
+				switch {
+				case k.Owns && !slices.Contains(ck.Parents, k.Name):
+					errs = append(errs, fmt.Sprintf("%s: %s cannot hold %s", where, nodeLabel(k, n), nodeLabel(ck, ch)))
+				case !k.Owns && len(ck.Parents) > 0:
+					errs = append(errs, fmt.Sprintf("%s: %s can only be in %s", where, nodeLabel(ck, ch), r.parentWords(ck)))
+				}
 			}
 			names := make([]string, 0, len(n.Props))
 			for name := range n.Props {
@@ -267,14 +370,20 @@ func (r *Registry) Validate(d *doc.Document) error {
 			return true
 		})
 	}
+	root := func(where string, n *doc.Node) {
+		if k := r.Kind(n.Kind); k != nil && len(k.Parents) > 0 {
+			errs = append(errs, fmt.Sprintf("%s: %s can only be in %s", where, nodeLabel(k, n), r.parentWords(k)))
+		}
+		check(where, n)
+	}
 	for _, s := range d.Screens {
-		check("screen "+s.Name, s.Root)
+		root("screen "+s.Name, s.Root)
 		for _, o := range s.Overlays {
-			check("screen "+s.Name+" overlay", o)
+			root("screen "+s.Name+" overlay", o)
 		}
 	}
 	for _, c := range d.Components {
-		check("component "+c.Name, c.Root)
+		root("component "+c.Name, c.Root)
 	}
 	errs = append(errs, r.checkKeys(d)...)
 	errs = append(errs, r.checkContent(d)...)
@@ -409,7 +518,9 @@ func (r *Registry) checkContent(d *doc.Document) []string {
 			holds[id] = v
 			return v
 		}
-		if k := r.Kind(n.Kind); k != nil && k.Widget != nil {
+		// A kind the content can render itself (Markdown) is not a widget
+		// there: the content renders it when it is laid out.
+		if k := r.Kind(n.Kind); k != nil && k.Widget != nil && k.Emit == nil {
 			return true
 		}
 		for _, ch := range n.Children {
@@ -464,6 +575,8 @@ var Builtin = func() *Registry {
 	r := NewRegistry()
 	registerLipgloss(r)
 	registerBubbles(r)
+	registerHuh(r)
+	registerGlamour(r)
 	registerInstance(r)
 	return r
 }()

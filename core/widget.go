@@ -109,6 +109,7 @@ const (
 	onKey   = iota // a key of the event, while the widget has the keyboard
 	onMsg          // a message the widget's commands send (timer.TimeoutMsg)
 	onAfter        // the widget's update of a message (a file picker's selection)
+	onEdge         // the widget's state changed with a message (a form completed)
 )
 
 // eventImpl is how an event fires, in the runtime and in the generated
@@ -128,19 +129,41 @@ type eventImpl struct {
 	// tells it at run time.
 	msgType string
 	isMsg   func(msg tea.Msg) bool
+	// An onEdge event compares the widget's state before and after the
+	// screen handled a message, so that it fires once, when the state
+	// changes (a form that is complete stays complete): state reads it at
+	// run time and stateCode in Go (fieldTok for the widget); edge tells
+	// whether a change fires the event, and edgeCode is the same check in
+	// Go, given the Go of both states.
+	state     func(w live) int
+	stateCode string
+	edge      func(before, after int) bool
+	edgeCode  func(before, after string) string
+	// paramOf is the Go type of the handler's parameter when it depends on
+	// the node (a form's values), with declTok for its names; it replaces
+	// typ.
+	paramOf func(p Props) string
+	// argCode is the Go of the handler's argument for an onEdge event, with
+	// fieldTok for the widget.
+	argCode string
 }
 
 // decl is a package-level declaration the code of a widget needs: a type
-// shared by every widget of the kind (the item of a list), or a variable
-// of one node (the columns of a table). Code refers to it with declTok.
+// shared by every widget of the kind (the item of a list), a variable of
+// one node (the columns of a table), or the types and functions of one
+// node (a form's model, its values and its checks). Code refers to it with
+// declTok.
 type decl struct {
 	key  string // the token's key
-	name string // the name it asks for (shared) or its suffix (per node)
+	name string // the name it asks for (shared, full) or its suffix (per node)
 	// shared declarations are made once for the project, in widgets.go;
 	// the others once for their node, in its file.
 	shared bool
-	// code writes the declaration of the given name; a shared one is a full
-	// declaration with its comment, a node's is the value of a variable.
+	// full declarations of a node are written whole by code, with their
+	// comment, in the node's file, under the name asked for.
+	full bool
+	// code writes the declaration of the given name; a shared or full one
+	// is a declaration with its comment, a node's variable is its value.
 	code func(name string) string
 	// doc is the comment of a node's variable.
 	doc string
@@ -208,6 +231,25 @@ type widgetImpl interface {
 	// ownKeys describes the keys the widget handles itself while it has the
 	// keyboard, or nil.
 	ownKeys() *keyClaim
+	// keyTest is a condition on the running widget that tells whether it
+	// keeps a key while it has the keyboard (for keys that depend on its
+	// state: a form's focused field), or nil.
+	keyTest() *keyCond
+	// typeOf is the Go type of the widget's field for a node: the kind's
+	// Widget.Type, or a type generated for the node (a form), with declTok
+	// for its name.
+	typeOf(p Props) string
+	// replyPkg is the Go package whose messages are all replies of the
+	// widget (Huh's: moving between fields carries no form of its own), or
+	// "".
+	replyPkg() string
+}
+
+// keyCond tells whether a running widget keeps a key: Go code with fieldTok
+// for the widget and msg for the key press, and the same check at run time.
+type keyCond struct {
+	code string
+	fn   func(w live, k tea.KeyPressMsg) bool
 }
 
 // keyClaim is the part of a widget's key map that it keeps while it has the
@@ -353,8 +395,26 @@ type widgetOf[T any] struct {
 	evs      []*eventImpl
 	verbList []*verbImpl
 	declsOf  func(p Props) []decl
+	// keysWhen is when the running widget keeps a key, for keys that depend
+	// on its state (see widgetImpl.keyTest).
+	keysWhen *keyWhen[T]
+	// typeFor is the Go type of a node's field when it is generated for the
+	// node (see widgetImpl.typeOf).
+	typeFor func(p Props) string
+	// typ is the kind's Go type (Widget.Type), set at registration.
+	typ string
+	// replyPackage is the package whose messages are replies (see
+	// widgetImpl.replyPkg).
+	replyPackage string
 
 	claim *keyClaim
+}
+
+// keyWhen is a condition on a widget and a key press: Go code with fieldTok
+// for the widget and msg for the key, and the same check at run time.
+type keyWhen[T any] struct {
+	code string
+	fn   func(t *T, k tea.KeyPressMsg) bool
 }
 
 // cmdOp is a command: its Go, with fieldTok for the widget, and the same
@@ -504,6 +564,23 @@ func (w *widgetOf[T]) textWhen() *textCond {
 }
 
 func (w *widgetOf[T]) replies() ([]string, func(tea.Msg) bool) { return w.replyTypes, w.isReply }
+
+func (w *widgetOf[T]) replyPkg() string { return w.replyPackage }
+
+func (w *widgetOf[T]) keyTest() *keyCond {
+	if w.keysWhen == nil {
+		return nil
+	}
+	fn := w.keysWhen.fn
+	return &keyCond{code: w.keysWhen.code, fn: func(l live, k tea.KeyPressMsg) bool { return fn(&l.(*liveOf[T]).v, k) }}
+}
+
+func (w *widgetOf[T]) typeOf(p Props) string {
+	if w.typeFor != nil {
+		return w.typeFor(p)
+	}
+	return w.typ
+}
 
 func (w *widgetOf[T]) events() []*eventImpl { return w.evs }
 
@@ -661,3 +738,5 @@ type laidOut struct {
 	width int
 	shown string
 }
+
+func (w *widgetOf[T]) setType(t string) { w.typ = t }

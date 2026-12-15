@@ -16,7 +16,7 @@
   }
   let moduleError = $state('');
 
-  const GROUP_ORDER = ['Content', 'Component', 'Colors', 'Cursor', 'Focus', 'Layout', 'Spacing', 'Border', 'Style', 'Overlay'];
+  const GROUP_ORDER = ['Content', 'Form', 'Group', 'Field', 'Options', 'Checks', 'Component', 'Colors', 'Cursor', 'Focus', 'Layout', 'Spacing', 'Border', 'Style', 'Overlay'];
   const FLAG_GLYPHS: Record<string, string> = {
     bold: 'B',
     italic: 'I',
@@ -95,6 +95,13 @@
     return 'ok' in r ? (r.ok.focus ?? []) : [];
   });
   const playing = $derived(editor.play && editor.target.type === 'screen' && editor.play.frame.screen === editor.target.id ? editor.play.frame.focus : null);
+
+  // A form's groups and a group's fields are its parts: listed here, added
+  // here. A part is placed in its owner only.
+  const parts = $derived(kind?.owns ? editor.partsOf(kind.name) : []);
+  const isPart = $derived(!!kind?.parents?.length);
+  const owner = $derived(isPart && place?.parent ? place.parent : undefined);
+  let partPick = $state('');
 </script>
 
 <aside class="inspector" aria-label="Properties">
@@ -116,7 +123,7 @@
         {#if box}<span class="mono dim">{box.w}×{box.h}</span>{/if}
       </p>
       <div class="actions">
-        {#if place.list}
+        {#if place.list && !isPart}
           <button class="ghost" title="Wrap in a column ({MOD}G), or a row (⌥{MOD}G)" onclick={() => editor.wrap('column')}>Wrap</button>
         {/if}
         {#if kind.container && place.list}
@@ -127,7 +134,7 @@
             >Edit component</button
           >
           <button class="ghost" title="Turn it into plain blocks (⌥{MOD}B)" onclick={() => editor.detach()}>Detach</button>
-        {:else if place.list && !place.component}
+        {:else if place.list && !place.component && !isPart}
           <button class="ghost" title="Make a reusable component of it (⌥{MOD}K)" onclick={() => editor.makeComponent()}>Component</button>
         {/if}
         {#if place.list}
@@ -141,6 +148,46 @@
     </header>
 
     <div class="groups">
+      {#if parts.length}
+        {@const word = parts.length === 1 ? parts[0].label + 's' : 'Fields'}
+        <section class="group parts" aria-label={word}>
+          <h3 class="section-title">{word}</h3>
+          <ol class="part-list">
+            {#each place.node.children ?? [] as c (c.id)}
+              {@const ck = editor.kind(c.kind)}
+              <li>
+                <button class="ghost part" onclick={() => editor.select(c.id)}
+                  ><span class="icon mono" aria-hidden="true">{ck?.icon}</span>{nodeLabel(editor.doc, c, ck)}<span class="dim">{ck?.label}</span></button
+                >
+              </li>
+            {/each}
+          </ol>
+          {#if parts.length === 1}
+            <button class="ghost add-part" onclick={() => editor.addPart(place.node.id, parts[0].name)}>+ {parts[0].label}</button>
+          {:else}
+            <select
+              class="add-part"
+              aria-label="Add a field"
+              bind:value={partPick}
+              onchange={() => {
+                if (partPick) editor.addPart(place.node.id, partPick);
+                partPick = '';
+              }}
+            >
+              <option value="">+ Field…</option>
+              {#each parts as k (k.name)}
+                <option value={k.name}>{k.label}</option>
+              {/each}
+            </select>
+          {/if}
+        </section>
+      {/if}
+      {#if owner}
+        <p class="note">
+          {kind.label} of <button class="link" onclick={() => editor.select(owner.id)}>{nodeLabel(editor.doc, owner, editor.kind(owner.kind))}</button>. Drag it in the layers to
+          move it.
+        </p>
+      {/if}
       {#if instanceOf}
         <p class="note">
           A copy of <strong>{instanceOf.name}</strong>. Its blocks and sizes come from the component; edit the component to change every copy.
@@ -464,6 +511,44 @@
 
   .flag-faint {
     opacity: 0.6;
+  }
+
+  .part-list {
+    list-style: none;
+    margin: 0 0 6px;
+    padding: 0;
+  }
+
+  .part {
+    width: 100%;
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    padding: 3px 4px;
+    text-align: left;
+    font-size: 12px;
+  }
+
+  .part .icon {
+    width: 16px;
+    color: var(--text-faint);
+  }
+
+  .part .dim {
+    margin-left: auto;
+  }
+
+  .add-part {
+    font-size: 12px;
+  }
+
+  .link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
   }
 
   .note {

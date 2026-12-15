@@ -1,6 +1,6 @@
 // Loads the Go core (WebAssembly) and wraps its JSON API.
 
-import type { Box, EaselDocument, Export, Frame, Kind, PlayEvent, RenderResult } from './types';
+import type { Box, EaselDocument, Export, ExternalRequest, Frame, Kind, PlayEvent, RenderResult } from './types';
 
 interface CoreAPI {
   version: string;
@@ -19,11 +19,19 @@ interface CoreAPI {
 
 declare const __CORE_WASM__: string;
 declare const __CORE_EXEC__: string;
+declare const __GLAMOUR_WASM__: string;
+
+interface GlamourAPI {
+  version: string;
+  render(requests: string): string;
+}
 
 declare global {
   interface Window {
     easelCore?: CoreAPI;
     easelCoreReady?: () => void;
+    easelGlamour?: GlamourAPI;
+    easelGlamourReady?: () => void;
     Go?: new () => { importObject: WebAssembly.Imports; run(instance: WebAssembly.Instance): Promise<void> };
   }
 }
@@ -62,14 +70,93 @@ export class CoreError extends Error {
   }
 }
 
-function loadScript(src: string): Promise<void> {
+/**
+ * A file of the site the editor could not load. updated is set when the
+ * server no longer has it: its name holds a hash of its content, so a page
+ * that stayed open across a deploy asks for files the deploy removed. The
+ * editor then says easel was updated and asks for a reload, with the
+ * project kept in this browser.
+ */
+export class AssetError extends Error {
+  updated: boolean;
+  constructor(message: string, updated: boolean) {
+    super(message);
+    this.updated = updated;
+  }
+}
+
+/** The error for a file that did not load: whether the server still has it. */
+async function assetError(url: string, what: string, status?: number): Promise<AssetError> {
+  if (status === undefined) {
+    try {
+      status = (await fetch(url, { method: 'HEAD', cache: 'no-store' })).status;
+    } catch {
+      // offline: not an update
+    }
+  }
+  if (status === 404 || status === 410) return new AssetError(`${what} of this page is no longer on the server: easel was updated`, true);
+  return new AssetError(`cannot load ${what}${status ? ` (${status})` : ': the network may be down'}`, false);
+}
+
+function loadScript(src: string, what: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const s = document.createElement('script');
     s.src = src;
     s.onload = () => resolve();
-    s.onerror = () => reject(new Error(`cannot load ${src}`));
+    s.onerror = () => void assetError(src, what).then(reject);
     document.head.appendChild(s);
   });
+}
+
+/** Fetches a gzip-compressed WebAssembly file of the site and runs it with Go's wasm_exec. */
+async function runWasm(base: string, file: string, what: string, ready: (resolve: () => void) => void): Promise<void> {
+  if (!window.Go) await loadScript(base + 'core/' + __CORE_EXEC__, what);
+  const url = base + 'core/' + file;
+  let res: Response;
+  try {
+    res = await fetch(url);
+  } catch {
+    throw await assetError(url, what, 0);
+  }
+  if (!res.ok) throw await assetError(url, what, res.status);
+  let bytes = await res.arrayBuffer();
+  // Some servers send .gz files with Content-Encoding: gzip, and the
+  // browser has already inflated them.
+  const head = new Uint8Array(bytes, 0, 2);
+  if (head[0] === 0x1f && head[1] === 0x8b) {
+    bytes = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  }
+  const go = new window.Go!();
+  const started = new Promise<void>((resolve) => ready(resolve));
+  const { instance } = await WebAssembly.instantiate(bytes, go.importObject);
+  void go.run(instance);
+  await started;
+}
+
+/**
+ * Glamour, which renders Markdown blocks: a second WebAssembly binary, many
+ * times the size of the core, that the editor loads only once a design has
+ * a Markdown block.
+ */
+export class Glamour {
+  private api: GlamourAPI;
+
+  private constructor(api: GlamourAPI) {
+    this.api = api;
+  }
+
+  /** Loads core/glamour.<hash>.wasm.gz. */
+  static async load(base = import.meta.env.BASE_URL): Promise<Glamour> {
+    await runWasm(base, __GLAMOUR_WASM__, 'the Markdown renderer', (resolve) => (window.easelGlamourReady = resolve));
+    return new Glamour(window.easelGlamour!);
+  }
+
+  /** Renders what a frame missed: the content of each request, by its key. */
+  render(requests: ExternalRequest[]): Record<string, string> {
+    const out = JSON.parse(this.api.render(JSON.stringify(requests)));
+    if (out && typeof out === 'object' && 'error' in out) throw new Error(out.error);
+    return out.content as Record<string, string>;
+  }
 }
 
 /** Core is the loaded Go core. */
@@ -88,21 +175,7 @@ export class Core {
 
   /** Loads core/easel.<hash>.wasm.gz, decompressing it in the browser. */
   static async load(base = import.meta.env.BASE_URL): Promise<Core> {
-    if (!window.Go) await loadScript(base + 'core/' + __CORE_EXEC__);
-    const res = await fetch(base + 'core/' + __CORE_WASM__);
-    if (!res.ok) throw new Error(`cannot load the easel core (${res.status})`);
-    let bytes = await res.arrayBuffer();
-    // Some servers send .gz files with Content-Encoding: gzip, and the
-    // browser has already inflated them.
-    const head = new Uint8Array(bytes, 0, 2);
-    if (head[0] === 0x1f && head[1] === 0x8b) {
-      bytes = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-    }
-    const go = new window.Go!();
-    const ready = new Promise<void>((resolve) => (window.easelCoreReady = resolve));
-    const { instance } = await WebAssembly.instantiate(bytes, go.importObject);
-    void go.run(instance);
-    await ready;
+    await runWasm(base, __CORE_WASM__, 'the easel core', (resolve) => (window.easelCoreReady = resolve));
     return new Core(window.easelCore!);
   }
 
@@ -130,9 +203,20 @@ export class Core {
     if (out && typeof out === 'object' && 'error' in out) throw new CoreError(out.error, out.problems ?? []);
   }
 
-  /** Renders the document load kept. */
-  renderLoaded(target: { screen?: string; component?: string }, width: number, height: number, show?: string[]): RenderResult {
-    return readBoxes(this.call<RenderResult>((s) => this.api.renderLoaded(s), { ...target, width, height, show }));
+  /**
+   * Renders the document load kept. select is the selected node (a form
+   * shows the group that holds it); external is content other modules
+   * rendered (see RenderResult.missing).
+   */
+  renderLoaded(
+    target: { screen?: string; component?: string },
+    width: number,
+    height: number,
+    show?: string[],
+    select?: string,
+    external?: Record<string, string>,
+  ): RenderResult {
+    return readBoxes(this.call<RenderResult>((s) => this.api.renderLoaded(s), { ...target, width, height, show, select, external }));
   }
 
   /** The document in the current version: earlier versions are migrated. Throws when the core rejects it. */
@@ -141,8 +225,8 @@ export class Core {
   }
 
   /** Starts running a screen of the design (Play mode). */
-  playStart(doc: EaselDocument, screen: string, width: number, height: number): Frame {
-    const f = this.call<Frame>((s) => this.api.playStart(s), { doc, screen, width, height });
+  playStart(doc: EaselDocument, screen: string, width: number, height: number, external?: Record<string, string>): Frame {
+    const f = this.call<Frame>((s) => this.api.playStart(s), { doc, screen, width, height, external });
     readBoxes(f.result);
     return f;
   }

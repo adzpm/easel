@@ -246,9 +246,21 @@ func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Expor
 	if err != nil {
 		return nil, nil, err
 	}
+	// A shared declaration is written when code uses it, its own code
+	// included (formKeeps uses the key lists of the inner widgets).
+	in := make([]bool, len(g.shared))
+	for changed := true; changed; {
+		changed = false
+		for i, sd := range g.shared {
+			if !in[i] && slices.ContainsFunc(sd.keys, func(k string) bool { return g.declUsed[k] }) {
+				in[i], changed = true, true
+				g.resolveDecls(sd.code)
+			}
+		}
+	}
 	var shared []string
-	for _, sd := range g.shared {
-		if slices.ContainsFunc(sd.keys, func(k string) bool { return g.declUsed[k] }) {
+	for i, sd := range g.shared {
+		if in[i] {
 			shared = append(shared, sd.code)
 		}
 	}
@@ -345,7 +357,7 @@ var reserved = func() map[string]bool {
 		int32 int64 iota len make max min new nil panic print println real recover rune string true uint uint8
 		uint16 uint32 uint64 uintptr
 		lipgloss tea list table tree strings fmt os flag key help progress spinner textarea textinput viewport
-		lglist lgtable time math reflect paginator timer stopwatch filepicker
+		lglist lgtable time math reflect paginator timer stopwatch filepicker huh glamour errors slices
 		m w h width height rest stretch base view layers`) {
 		m[w] = true
 	}
@@ -446,7 +458,7 @@ func globalShaped(id string) bool {
 	upperAfter := func(prefix string) bool {
 		return len(id) > len(prefix) && strings.HasPrefix(id, prefix) && unicode.IsUpper(rune(id[len(prefix)]))
 	}
-	for _, suffix := range []string{"Style", "Model", "Keys", "KeyMap", "Screen"} {
+	for _, suffix := range []string{"Style", "Model", "Keys", "KeyMap", "Screen", "Form", "Values", "Bindings", "Source"} {
 		if strings.HasSuffix(id, suffix) {
 			return true
 		}
@@ -456,7 +468,7 @@ func globalShaped(id string) bool {
 			return true
 		}
 	}
-	return upperAfter("render") || upperAfter("new")
+	return upperAfter("render") || upperAfter("new") || upperAfter("validate") || id == "formKeeps" || id == "markdownBlock"
 }
 
 // localName turns a candidate into a safe local identifier: one that is not
@@ -825,7 +837,12 @@ func (e *Emitter) node(n *doc.Node, aw, ah string, inh inherit, root bool) strin
 		l.H = sub(ah, b.frameV() == 0, style+".GetVerticalFrameSize()")
 	}
 	var content string
-	if k.Widget != nil {
+	switch {
+	case k.Widget != nil && (e.model == nil || e.model.field[n] == ""):
+		// Not a field of the model: a block the content of a container
+		// widget renders itself (Markdown in a viewport).
+		content = k.Emit(e, l)
+	case k.Widget != nil:
 		field := "m." + e.model.field[n]
 		if k.Layout != nil {
 			// Its children are its content, laid out at its inner width by
@@ -861,7 +878,7 @@ func (e *Emitter) node(n *doc.Node, aw, ah string, inh inherit, root bool) strin
 				"if "+fill(has, field, "")+" {\n"+local+" = "+focused+"\n}")
 			style = local
 		}
-	} else {
+	default:
 		content = k.Emit(e, l)
 	}
 	if style == "" && !fillW && !fillH {
@@ -1361,13 +1378,42 @@ func (e *Emitter) declare(n *doc.Node, ds []decl) {
 		if _, done := g.declNames[d.key]; done {
 			continue
 		}
+		switch d.key {
+		case "formKeeps":
+			g.useFormKeeps()
+			continue
+		case "markdown":
+			g.useMarkdown()
+			continue
+		}
+		if d.full {
+			// A form named after its screen is not named twice: signupForm,
+			// not signupSignupForm.
+			base := e.styleBase(n, false)
+			if strings.EqualFold(e.ident(n), e.base) {
+				base = e.base
+			}
+			name := g.globalName(fmt.Sprintf(d.name, base, upperCamel(base)))
+			g.declNames[d.key] = name
+			code := d.code(name)
+			if e.model != nil && e.model.field[n] != "" {
+				// The node's field in the model that holds it, for comments.
+				code = strings.ReplaceAll(code, fieldTok, e.model.field[n])
+			}
+			e.funcs = append(e.funcs, ordered{e.key(n, 4), code})
+			continue
+		}
 		if d.shared {
 			name := g.globalName(d.name)
 			g.declNames[d.key] = name
 			g.shared = append(g.shared, sharedDecl{keys: []string{d.key}, code: d.code(name)})
 			continue
 		}
-		name := g.globalName(e.styleBase(n, false) + d.name)
+		base := e.styleBase(n, false)
+		if strings.EqualFold(e.ident(n), e.base) {
+			base = e.base
+		}
+		name := g.globalName(base + d.name)
 		g.declNames[d.key] = name
 		// The block as the user knows it: by its name, or its kind (the
 		// name the emitter gives an unnamed block may not be in the code).
@@ -1417,7 +1463,7 @@ func (g *generator) useReplies() string {
 		return declTok("replyTo")
 	}
 	// The reply types of every kind the document uses.
-	var types []string
+	var types, pkgs []string
 	seen := map[string]bool{}
 	visit := func(n *doc.Node) bool {
 		if k := g.reg.Kind(n.Kind); k != nil && k.Widget != nil {
@@ -1427,6 +1473,10 @@ func (g *generator) useReplies() string {
 					seen[t] = true
 					types = append(types, t)
 				}
+			}
+			if p := k.Widget.impl.replyPkg(); p != "" && !seen["pkg:"+p] {
+				seen["pkg:"+p] = true
+				pkgs = append(pkgs, p)
 			}
 		}
 		return true
@@ -1444,6 +1494,19 @@ func (g *generator) useReplies() string {
 	}
 	reply, routed, replyTo := g.globalName("reply"), g.globalName("routed"), g.globalName("replyTo")
 	g.declNames["reply"], g.declNames["routed"], g.declNames["replyTo"] = reply, routed, replyTo
+	typeCase := ""
+	if len(types) > 0 {
+		typeCase = fmt.Sprintf("\n\tcase %s:\n\t\treturn %s{to: r.to, msg: msg}", strings.Join(types, ", "), reply)
+	}
+	pkgCheck := ""
+	for _, p := range pkgs {
+		pkgCheck += fmt.Sprintf(`
+	// Huh's own messages (moving between fields and groups) carry no form of
+	// their own: each goes back to the form whose command gave it.
+	if t := reflect.TypeOf(msg); t != nil && t.PkgPath() == %q {
+		return %s{to: r.to, msg: msg}
+	}`, p, reply)
+	}
 	g.shared = append(g.shared, sharedDecl{keys: []string{"reply", "routed", "replyTo"}, code: fmt.Sprintf(`// %[1]s is a message a widget's command answered with that carries no
 // address of its own (a list's filter matches), sent back to that widget:
 // to is its screen and its field, through the components that hold it.
@@ -1473,14 +1536,12 @@ func %[3]s(to string, cmd tea.Cmd) tea.Cmd {
 // or a sequence the same way.
 func (r %[2]s) run() tea.Msg {
 	msg := r.cmd()
-	switch msg := msg.(type) {
-	case %[4]s:
-		return %[1]s{to: r.to, msg: msg}
+	switch msg := msg.(type) {%[4]s
 	case %[1]s:
 		// A reply of a widget in a component: its address goes on from here.
 		msg.to = r.to + "." + msg.to
 		return msg
-	}
+	}%[5]s
 	// A batch or a sequence (whose type Bubble Tea does not export): the
 	// replies of its commands come back too.
 	if v := reflect.ValueOf(msg); v.Kind() == reflect.Slice && v.Type().Elem() == reflect.TypeFor[tea.Cmd]() {
@@ -1493,7 +1554,7 @@ func (r %[2]s) run() tea.Msg {
 	}
 	return msg
 }
-`, reply, routed, replyTo, strings.Join(types, ", "))})
+`, reply, routed, replyTo, typeCase, pkgCheck)})
 	return declTok("replyTo")
 }
 

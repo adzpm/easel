@@ -35,10 +35,23 @@ type analysis struct {
 	bgs map[*doc.Node]string
 	// conflicts caches sampleConflicts.
 	conflicts map[*doc.Node][]string
+	// content holds the nodes in the content of container widgets (see
+	// inContent).
+	content map[*doc.Node]bool
+	// files are the sample files the widgets read (see widgetProps).
+	files sampleFS
+	// renderer renders external content natively, or nil (see Renderer).
+	renderer Renderer
+	// external is the external content the host gave a running app, for its
+	// sizing (see App.Render); used notes what of it the app laid out since
+	// the last frame, and rendered caches what renderer gave.
+	external map[string]string
+	used     map[string]bool
+	rendered map[string]string
 }
 
 func analyze(reg *Registry, d *doc.Document) *analysis {
-	a := &analysis{reg: reg, doc: d, stateful: map[string]bool{}, sized: map[string]bool{}, nodeSized: map[*doc.Node]bool{}}
+	a := &analysis{reg: reg, doc: d, stateful: map[string]bool{}, sized: map[string]bool{}, nodeSized: map[*doc.Node]bool{}, renderer: defaultRenderer}
 	for _, c := range d.Components {
 		a.compState(c.ID)
 	}
@@ -75,7 +88,7 @@ func (a *analysis) treeState(roots ...*doc.Node) (stateful, sized bool) {
 				stateful = true
 				sized = sized || a.widgetSized(n, k)
 			}
-			return true
+			return !k.holdsParts()
 		})
 	}
 	return stateful, sized
@@ -92,6 +105,12 @@ func (a *analysis) sizes(n *doc.Node) bool {
 	if v, ok := a.nodeSized[n]; ok {
 		return v
 	}
+	if a.inContent(n) {
+		// The content of a container widget (a viewport's blocks) is laid
+		// out by the widget's content method, which sizes nothing.
+		a.nodeSized[n] = false
+		return false
+	}
 	var v bool
 	if n.Kind == "instance" {
 		_, v = a.compState(instanceRef(n))
@@ -100,12 +119,42 @@ func (a *analysis) sizes(n *doc.Node) bool {
 		if k.Widget != nil {
 			v = a.widgetSized(n, k)
 		}
-		for _, ch := range n.Children {
-			v = a.sizes(ch) || v
+		if !k.holdsParts() {
+			for _, ch := range n.Children {
+				v = a.sizes(ch) || v
+			}
 		}
 	}
 	a.nodeSized[n] = v
 	return v
+}
+
+// inContent reports whether a node is in the content of a container widget
+// (a viewport's blocks).
+func (a *analysis) inContent(n *doc.Node) bool {
+	if a.content == nil {
+		a.content = map[*doc.Node]bool{}
+		var mark func(n *doc.Node, in bool)
+		mark = func(n *doc.Node, in bool) {
+			if in {
+				a.content[n] = true
+			}
+			k := a.reg.Kind(n.Kind)
+			for _, ch := range n.Children {
+				mark(ch, in || (k != nil && k.Layout != nil))
+			}
+		}
+		for _, s := range a.doc.Screens {
+			mark(s.Root, false)
+			for _, o := range s.Overlays {
+				mark(o, false)
+			}
+		}
+		for _, c := range a.doc.Components {
+			mark(c.Root, false)
+		}
+	}
+	return a.content[n]
 }
 
 // widgetNodes lists the widgets of a tree and the instances of stateful
@@ -120,10 +169,11 @@ func (a *analysis) widgetNodes(roots ...*doc.Node) []*doc.Node {
 				}
 				return false
 			}
-			if a.reg.Kind(n.Kind).Widget != nil {
+			k := a.reg.Kind(n.Kind)
+			if k.Widget != nil {
 				out = append(out, n)
 			}
-			return true
+			return !k.holdsParts()
 		})
 	}
 	return out
@@ -172,6 +222,9 @@ func (a *analysis) focusOrder(s *doc.Screen) []focusStop {
 				ids[i] = in.ID
 			}
 			all = append(all, focusStop{path: doc.FocusPath(ids, n.ID), node: n, kind: k, insts: insts, overlay: overlay})
+		}
+		if k.holdsParts() {
+			return
 		}
 		for _, ch := range n.Children {
 			walk(ch, insts, overlay)
@@ -336,6 +389,9 @@ func (a *analysis) widgetProps(n *doc.Node) Props {
 			if k.Widget != nil {
 				a.bgs[n] = b.bg
 			}
+			if k.Owns {
+				return
+			}
 			for _, ch := range n.Children {
 				walk(ch, b.child())
 			}
@@ -351,7 +407,7 @@ func (a *analysis) widgetProps(n *doc.Node) Props {
 		}
 	}
 	k := a.reg.Kind(n.Kind)
-	return Props{node: n, kind: k, bg: a.bgs[n]}
+	return Props{node: n, kind: k, bg: a.bgs[n], files: a.files}
 }
 
 // copy is the model's struct value copied, as Go copies a model passed by
@@ -382,6 +438,20 @@ func (m *modelState) updateAll(a *analysis, msg tea.Msg, screen string, insts []
 		}
 	}
 	return tea.Batch(cmds...)
+}
+
+// claimsQuit reports whether a widget of the screen's focus order can keep
+// ctrl+c (a form whose abort key it is): the app then asks the screen
+// before it quits.
+func (a *analysis) claimsQuit(s *doc.Screen) bool {
+	for _, st := range a.focusOrder(s) {
+		if c, ok := st.kind.Widget.impl.(interface {
+			claimsKey(p Props, key string) bool
+		}); ok && c.claimsKey(props{node: st.node, kind: st.kind}, quitKey) {
+			return true
+		}
+	}
+	return false
 }
 
 // route wraps a widget's command so that its replies come back to it (see
@@ -586,8 +656,34 @@ func (s *screenState) hasReplies() bool {
 	return takes
 }
 
-// send mirrors the generated screen Update, and returns its command.
+// send mirrors the generated screen Update, and returns its command: the
+// message, then the events whose widget changed state with it (a form
+// completed), each compared with its state before the message, so that it
+// fires once.
 func (s *screenState) send(msg tea.Msg) tea.Cmd {
+	var before []int
+	for _, e := range s.events {
+		if e.ev.trigger == onEdge {
+			before = append(before, e.ev.state(s.model.widgetOn(e.insts, e.node)))
+		}
+	}
+	cmd := s.handle(msg)
+	i := 0
+	for _, e := range s.events {
+		if e.ev.trigger != onEdge {
+			continue
+		}
+		after := e.ev.state(s.model.widgetOn(e.insts, e.node))
+		if e.ev.edge(before[i], after) {
+			return tea.Batch(cmd, s.run(e.b.b))
+		}
+		i++
+	}
+	return cmd
+}
+
+// handle mirrors the body of the generated screen Update.
+func (s *screenState) handle(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		s.width, s.height = msg.Width, msg.Height
@@ -676,7 +772,7 @@ func (s *screenState) eventsOf(msg tea.Msg) []eventBinding {
 // resize mirrors the generated resize: it lays the screen out and keeps the
 // sizes it gives the widgets.
 func (s *screenState) resize() {
-	c := s.a.context(nil)
+	c := s.a.context(s.a.external)
 	c.sizing = true
 	c.screen(s)
 }
@@ -748,6 +844,9 @@ func (s *screenState) takesKey(k tea.KeyPressMsg) bool {
 		return true
 	}
 	if c := st.kind.Widget.impl.ownKeys(); c != nil && c.takes(w, k) {
+		return true
+	}
+	if c := st.kind.Widget.impl.keyTest(); c != nil && c.fn(w, k) {
 		return true
 	}
 	for _, e := range s.events {
@@ -874,6 +973,9 @@ type App struct {
 	// Truncated is set when a chain of commands answering each other ran
 	// past maxFollowUps messages: the rest were left out.
 	Truncated bool
+	// quitClaim is set when a widget of a screen can keep ctrl+c (a form
+	// whose abort key it is): the app asks the screen shown before it quits.
+	quitClaim bool
 	// shownChanged is set when a message reached the screen shown (or the
 	// screen shown changed) since the last frame.
 	shownChanged bool
@@ -883,6 +985,17 @@ type App struct {
 
 // AppOption sets up an App.
 type AppOption func(*App)
+
+// defaultRenderer renders external content where nothing else is said:
+// nil, so that the host fills what is missing (the tests of this package
+// set it to the native Markdown renderer).
+var defaultRenderer Renderer
+
+// WithRenderer renders external content natively (see Renderer); nil asks
+// the host for all of it, as in the browser.
+func WithRenderer(r Renderer) AppOption {
+	return func(app *App) { app.a.renderer = r }
+}
 
 // WithFiles makes file pickers read the directory root on disk instead of
 // the design's sample files: the tests create those files there.
@@ -900,15 +1013,18 @@ func NewApp(reg *Registry, d *doc.Document, start string, opts ...AppOption) (*A
 		return nil, fmt.Errorf("no screen %q", start)
 	}
 	a := analyze(reg, d)
+	a.used = map[string]bool{}
 	app := &App{a: a, byID: map[string]*screenState{}, current: start, keys: newBindings(d.Keys), shownChanged: true}
 	app.files = a.samples()
 	for _, o := range opts {
 		o(app)
 	}
+	a.files = app.files
 	for _, s := range d.Screens {
 		st := a.newScreen(s)
 		app.screens = append(app.screens, st)
 		app.byID[s.ID] = st
+		app.quitClaim = app.quitClaim || a.claimsQuit(s)
 	}
 	return app, nil
 }
@@ -1040,7 +1156,10 @@ func (app *App) updateScreen(msg tea.Msg) tea.Cmd {
 
 func (app *App) keyPress(k tea.KeyPressMsg) tea.Cmd {
 	cur := app.byID[app.current]
-	if k.String() == quitKey && !bindsKey(app.a.doc.Keys, quitKey) && !bindsKey(cur.screen.Keys, quitKey) {
+	// ctrl+c quits unless a binding takes it, or the widget that has the
+	// keyboard does (a form whose abort key it is).
+	claimed := app.quitClaim && cur.takesKey(k)
+	if k.String() == quitKey && !bindsKey(app.a.doc.Keys, quitKey) && !bindsKey(cur.screen.Keys, quitKey) && !claimed {
 		return tea.Quit
 	}
 	if !cur.takesKey(k) {
@@ -1105,15 +1224,36 @@ func (app *App) FocusLabel() string {
 // message reached the screen shown since the last one, or when the screen
 // shows the time (a stopwatch).
 func (app *App) Render(external map[string]string) (*RenderResult, error) {
-	key := externalKey(external)
+	if len(external) > 0 {
+		// Content the host rendered since: keep it for the sizing of the
+		// messages to come, and lay the screen out again with it (a
+		// viewport lays out content that was missing).
+		if app.a.external == nil {
+			app.a.external = map[string]string{}
+		}
+		for k, v := range external {
+			app.a.external[k] = v
+		}
+		if cur := app.byID[app.current]; cur.sized {
+			cur.resize()
+		}
+	}
 	cur := app.byID[app.current]
-	if app.frame != nil && !app.shownChanged && key == app.frameKey && !cur.clock {
+	if app.frame != nil && !app.shownChanged && externalKey(app.a.external) == app.frameKey && !cur.clock {
 		return app.frame, nil
 	}
 	s := app.byID[app.current].copy()
-	c := app.a.context(external)
+	c := app.a.context(app.a.external)
 	view, boxes := c.screen(s)
-	app.frame, app.frameKey, app.shownChanged = c.result(view, boxes, s.width, s.height), key, false
+	// Keep what this frame and the sizing since the last one used: the host
+	// gives the rest again if it is needed again.
+	for k := range app.a.external {
+		if !app.a.used[k] {
+			delete(app.a.external, k)
+		}
+	}
+	app.a.used = map[string]bool{}
+	app.frame, app.frameKey, app.shownChanged = c.result(view, boxes, s.width, s.height), externalKey(app.a.external), false
 	return app.frame, nil
 }
 

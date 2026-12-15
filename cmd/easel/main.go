@@ -13,6 +13,7 @@ import (
 
 	"github.com/adzpm/easel/core"
 	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/easel/core/markdown"
 )
 
 func main() {
@@ -46,7 +47,7 @@ func run(args []string) error {
 		if id == "" {
 			id = d.Screens[0].ID
 		}
-		r, err := core.Render(core.Builtin, d, core.RenderRequest{Screen: id, Width: w, Height: h})
+		r, err := core.Render(core.Builtin, d, core.RenderRequest{Screen: id, Width: w, Height: h, Renderer: renderMarkdown})
 		if err != nil {
 			return err
 		}
@@ -93,4 +94,13 @@ func load(path string) (*doc.Document, error) {
 		return nil, err
 	}
 	return doc.Parse(b)
+}
+
+// renderMarkdown renders Markdown blocks with Glamour, as the editor's
+// second WebAssembly binary does in the browser.
+func renderMarkdown(r core.ExternalRequest) (string, bool) {
+	if r.Module != markdown.Module {
+		return "", false
+	}
+	return markdown.RenderArgs(r.Args), true
 }

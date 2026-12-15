@@ -333,18 +333,13 @@ func TestCommandsAreKnown(t *testing.T) {
 }
 
 // TestPlayAsksForExternalContent: Play draws content another module
-// renders (Glamour in a later stage) the way render does: a frame lists
-// what it misses, and the next frame with the content draws it.
+// renders (Markdown, by Glamour in the second binary) the way render does:
+// a frame lists what it misses, and the next frame with the content draws
+// it.
 func TestPlayAsksForExternalContent(t *testing.T) {
-	reg := NewRegistry()
-	registerLipgloss(reg)
-	reg.Register(&Kind{Name: "markdown", Label: "Markdown", Category: "Test", Module: "glamour", Word: "md",
-		Props: []PropSpec{{Name: "source", Label: "Source", Type: TypeText, Group: "Content", Default: "# Hi"}},
-		Emit:  func(*Emitter, *Leaf) string { return `""` }})
-	registerInstance(reg)
 	d := mustDoc(t, `{"format":"easel","version":3,"name":"t","screens":[
-		{"id":"s","name":"S","root":{"id":"r","kind":"container","children":[{"id":"m","kind":"markdown"}]}}]}`)
-	app, err := NewApp(reg, d, "s")
+		{"id":"s","name":"S","root":{"id":"r","kind":"container","children":[{"id":"m","kind":"markdown","props":{"width":{"mode":"hug"}}}]}}]}`)
+	app, err := NewApp(Builtin, d, "s", WithRenderer(AskHost))
 	if err != nil {
 		t.Fatal(err)
 	}

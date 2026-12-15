@@ -1845,6 +1845,1025 @@
       ]
     },
     {
+      "id": "s_form",
+      "name": "Form props",
+      "root": {
+        "id": "n_form_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_form_plain",
+            "kind": "form",
+            "children": [
+              {
+                "id": "n_form_plain_t0",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "n_form_plain_t0_t0",
+                    "kind": "forminput",
+                    "props": {
+                      "title": "Name"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "n_form_set",
+            "kind": "form",
+            "name": "Form set",
+            "props": {
+              "abortKey": "esc",
+              "background": "#e0af68",
+              "border": "normal",
+              "borderBackground": "#e0af68",
+              "borderColor": "#e0af68",
+              "borderSides": [
+                true,
+                false,
+                true,
+                true
+              ],
+              "columns": 5,
+              "dark": false,
+              "focusable": false,
+              "foreground": "#e0af68",
+              "height": {
+                "mode": "fixed",
+                "value": 5
+              },
+              "layout": "stack",
+              "margin": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "padding": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "rows": 5,
+              "showErrors": false,
+              "showHelp": false,
+              "theme": "dracula",
+              "width": {
+                "mode": "fixed",
+                "value": 26
+              }
+            },
+            "children": [
+              {
+                "id": "n_form_set_t0",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "n_form_set_t0_t0",
+                    "kind": "forminput",
+                    "props": {
+                      "title": "Name"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_form_over",
+          "kind": "form",
+          "name": "Form overlay",
+          "props": {
+            "anchor": "topLeft",
+            "hidden": true,
+            "offsetX": 3,
+            "offsetY": 3
+          },
+          "children": [
+            {
+              "id": "n_form_over_t0",
+              "kind": "formgroup",
+              "children": [
+                {
+                  "id": "n_form_over_t0_t0",
+                  "kind": "forminput",
+                  "props": {
+                    "title": "Name"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_form_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_form_over"
+        }
+      ]
+    },
+    {
+      "id": "s_formgroup",
+      "name": "Group props",
+      "root": {
+        "id": "n_formgroup_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_formgroup_plain_in",
+            "kind": "form",
+            "children": [
+              {
+                "id": "n_formgroup_plain",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "n_formgroup_plain_t0",
+                    "kind": "forminput"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "n_formgroup_set_in",
+            "kind": "form",
+            "children": [
+              {
+                "id": "n_formgroup_set",
+                "kind": "formgroup",
+                "name": "Group set",
+                "props": {
+                  "description": "Line one\nline two",
+                  "title": "Sample title"
+                },
+                "children": [
+                  {
+                    "id": "n_formgroup_set_t0",
+                    "kind": "forminput"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_formgroup_over_in",
+          "kind": "form",
+          "children": [
+            {
+              "id": "n_formgroup_over",
+              "kind": "formgroup",
+              "name": "Group overlay",
+              "children": [
+                {
+                  "id": "n_formgroup_over_t0",
+                  "kind": "forminput"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_formgroup_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_formgroup_over_in"
+        }
+      ]
+    },
+    {
+      "id": "s_forminput",
+      "name": "Input props",
+      "root": {
+        "id": "n_forminput_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_forminput_plain_in_in",
+            "kind": "form",
+            "children": [
+              {
+                "id": "n_forminput_plain_in",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "n_forminput_plain",
+                    "kind": "forminput"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "n_forminput_set_in_in",
+            "kind": "form",
+            "children": [
+              {
+                "id": "n_forminput_set_in",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "n_forminput_set",
+                    "kind": "forminput",
+                    "name": "Input set",
+                    "props": {
+                      "charLimit": 3,
+                      "description": "Line one\nline two",
+                      "echo": "password",
+                      "inline": true,
+                      "maxLength": 3,
+                      "minLength": 3,
+                      "ownCheck": true,
+                      "placeholder": "Sample placeholder",
+                      "prompt": "› ",
+                      "required": true,
+                      "suggestions": [
+                        {
+                          "text": "first text"
+                        },
+                        {
+                          "text": "second text"
+                        },
+                        {
+                          "text": "third text"
+                        }
+                      ],
+                      "title": "Sample title",
+                      "value": "Sample value"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_forminput_over_in_in",
+          "kind": "form",
+          "children": [
+            {
+              "id": "n_forminput_over_in",
+              "kind": "formgroup",
+              "children": [
+                {
+                  "id": "n_forminput_over",
+                  "kind": "forminput",
+                  "name": "Input overlay"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_forminput_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_forminput_over_in_in"
+        }
+      ]
+    },
+    {
+      "id": "s_formtext",
+      "name": "Text props",
+      "root": {
+        "id": "n_formtext_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_formtext_plain_in_in",
+            "kind": "form",
+            "children": [
+              {
+                "id": "n_formtext_plain_in",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "n_formtext_plain",
+                    "kind": "formtext"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "n_formtext_set_in_in",
+            "kind": "form",
+            "children": [
+              {
+                "id": "n_formtext_set_in",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "n_formtext_set",
+                    "kind": "formtext",
+                    "name": "Text set",
+                    "props": {
+                      "charLimit": 3,
+                      "description": "Line one\nline two",
+                      "editor": true,
+                      "lineNumbers": true,
+                      "lines": 8,
+                      "maxLength": 3,
+                      "minLength": 3,
+                      "ownCheck": true,
+                      "placeholder": "Sample placeholder",
+                      "required": true,
+                      "title": "Sample title",
+                      "value": "Line one\nline two"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_formtext_over_in_in",
+          "kind": "form",
+          "children": [
+            {
+              "id": "n_formtext_over_in",
+              "kind": "formgroup",
+              "children": [
+                {
+                  "id": "n_formtext_over",
+                  "kind": "formtext",
+                  "name": "Text overlay"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_formtext_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_formtext_over_in_in"
+        }
+      ]
+    },
+    {
+      "id": "s_formselect",
+      "name": "Select props",
+      "root": {
+        "id": "n_formselect_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_formselect_plain_in_in",
+            "kind": "form",
+            "children": [
+              {
+                "id": "n_formselect_plain_in",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "n_formselect_plain",
+                    "kind": "formselect"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "n_formselect_set_in_in",
+            "kind": "form",
+            "children": [
+              {
+                "id": "n_formselect_set_in",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "n_formselect_set",
+                    "kind": "formselect",
+                    "name": "Select set",
+                    "props": {
+                      "description": "Line one\nline two",
+                      "height": 3,
+                      "inline": true,
+                      "options": [
+                        {
+                          "label": "first label",
+                          "selected": false,
+                          "value": "first value"
+                        },
+                        {
+                          "label": "second label",
+                          "selected": true,
+                          "value": "second value"
+                        },
+                        {
+                          "label": "third label",
+                          "selected": false,
+                          "value": "third value"
+                        }
+                      ],
+                      "ownCheck": true,
+                      "title": "Sample title"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_formselect_over_in_in",
+          "kind": "form",
+          "children": [
+            {
+              "id": "n_formselect_over_in",
+              "kind": "formgroup",
+              "children": [
+                {
+                  "id": "n_formselect_over",
+                  "kind": "formselect",
+                  "name": "Select overlay"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_formselect_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_formselect_over_in_in"
+        }
+      ]
+    },
+    {
+      "id": "s_formmultiselect",
+      "name": "Multi-select props",
+      "root": {
+        "id": "n_formmultiselect_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_formmultiselect_plain_in_in",
+            "kind": "form",
+            "children": [
+              {
+                "id": "n_formmultiselect_plain_in",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "n_formmultiselect_plain",
+                    "kind": "formmultiselect"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "n_formmultiselect_set_in_in",
+            "kind": "form",
+            "children": [
+              {
+                "id": "n_formmultiselect_set_in",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "n_formmultiselect_set",
+                    "kind": "formmultiselect",
+                    "name": "Multi-select set",
+                    "props": {
+                      "description": "Line one\nline two",
+                      "filterable": false,
+                      "height": 3,
+                      "limit": 3,
+                      "minSelected": 3,
+                      "options": [
+                        {
+                          "label": "first label",
+                          "selected": false,
+                          "value": "first value"
+                        },
+                        {
+                          "label": "second label",
+                          "selected": true,
+                          "value": "second value"
+                        },
+                        {
+                          "label": "third label",
+                          "selected": false,
+                          "value": "third value"
+                        }
+                      ],
+                      "ownCheck": true,
+                      "title": "Sample title"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_formmultiselect_over_in_in",
+          "kind": "form",
+          "children": [
+            {
+              "id": "n_formmultiselect_over_in",
+              "kind": "formgroup",
+              "children": [
+                {
+                  "id": "n_formmultiselect_over",
+                  "kind": "formmultiselect",
+                  "name": "Multi-select overlay"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_formmultiselect_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_formmultiselect_over_in_in"
+        }
+      ]
+    },
+    {
+      "id": "s_formconfirm",
+      "name": "Confirm props",
+      "root": {
+        "id": "n_formconfirm_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_formconfirm_plain_in_in",
+            "kind": "form",
+            "children": [
+              {
+                "id": "n_formconfirm_plain_in",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "n_formconfirm_plain",
+                    "kind": "formconfirm"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "n_formconfirm_set_in_in",
+            "kind": "form",
+            "children": [
+              {
+                "id": "n_formconfirm_set_in",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "n_formconfirm_set",
+                    "kind": "formconfirm",
+                    "name": "Confirm set",
+                    "props": {
+                      "affirmative": "Sample affirmative",
+                      "description": "Line one\nline two",
+                      "inline": true,
+                      "mustAccept": true,
+                      "negative": "Sample negative",
+                      "ownCheck": true,
+                      "title": "Sample title",
+                      "value": true
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_formconfirm_over_in_in",
+          "kind": "form",
+          "children": [
+            {
+              "id": "n_formconfirm_over_in",
+              "kind": "formgroup",
+              "children": [
+                {
+                  "id": "n_formconfirm_over",
+                  "kind": "formconfirm",
+                  "name": "Confirm overlay"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_formconfirm_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_formconfirm_over_in_in"
+        }
+      ]
+    },
+    {
+      "id": "s_formnote",
+      "name": "Note props",
+      "root": {
+        "id": "n_formnote_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_formnote_plain_in_in",
+            "kind": "form",
+            "children": [
+              {
+                "id": "n_formnote_plain_in",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "n_formnote_plain",
+                    "kind": "formnote"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "n_formnote_set_in_in",
+            "kind": "form",
+            "children": [
+              {
+                "id": "n_formnote_set_in",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "n_formnote_set",
+                    "kind": "formnote",
+                    "name": "Note set",
+                    "props": {
+                      "description": "Line one\nline two",
+                      "height": 3,
+                      "next": true,
+                      "nextLabel": "Sample nextLabel",
+                      "title": "Sample title"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_formnote_over_in_in",
+          "kind": "form",
+          "children": [
+            {
+              "id": "n_formnote_over_in",
+              "kind": "formgroup",
+              "children": [
+                {
+                  "id": "n_formnote_over",
+                  "kind": "formnote",
+                  "name": "Note overlay"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_formnote_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_formnote_over_in_in"
+        }
+      ]
+    },
+    {
+      "id": "s_formfilepicker",
+      "name": "File picker props",
+      "root": {
+        "id": "n_formfilepicker_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_formfilepicker_plain_in_in",
+            "kind": "form",
+            "children": [
+              {
+                "id": "n_formfilepicker_plain_in",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "n_formfilepicker_plain",
+                    "kind": "formfilepicker"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "n_formfilepicker_set_in_in",
+            "kind": "form",
+            "children": [
+              {
+                "id": "n_formfilepicker_set_in",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "n_formfilepicker_set",
+                    "kind": "formfilepicker",
+                    "name": "File picker set",
+                    "props": {
+                      "allowDirs": true,
+                      "allowFiles": false,
+                      "allowedTypes": ".go .md",
+                      "description": "Line one\nline two",
+                      "directory": "work/files",
+                      "files": "docs/\n  guide.md 2048\n  .hidden 3\nsrc/\n  main.go 1300\n  util.go 15\nREADME.md 4100\n.env 12",
+                      "height": 3,
+                      "ownCheck": true,
+                      "required": true,
+                      "showHidden": true,
+                      "showPermissions": false,
+                      "showSize": true,
+                      "title": "Sample title"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_formfilepicker_over_in_in",
+          "kind": "form",
+          "children": [
+            {
+              "id": "n_formfilepicker_over_in",
+              "kind": "formgroup",
+              "children": [
+                {
+                  "id": "n_formfilepicker_over",
+                  "kind": "formfilepicker",
+                  "name": "File picker overlay"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_formfilepicker_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_formfilepicker_over_in_in"
+        }
+      ]
+    },
+    {
+      "id": "s_markdown",
+      "name": "Markdown props",
+      "root": {
+        "id": "n_markdown_root",
+        "kind": "container",
+        "props": {
+          "gap": 1,
+          "height": {
+            "mode": "fill"
+          },
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "n_markdown_plain",
+            "kind": "markdown"
+          },
+          {
+            "id": "n_markdown_set",
+            "kind": "markdown",
+            "name": "Markdown set",
+            "props": {
+              "background": "#e0af68",
+              "border": "normal",
+              "borderBackground": "#e0af68",
+              "borderColor": "#e0af68",
+              "borderSides": [
+                true,
+                false,
+                true,
+                true
+              ],
+              "emoji": true,
+              "foreground": "#e0af68",
+              "height": {
+                "mode": "fixed",
+                "value": 5
+              },
+              "margin": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "padding": [
+                0,
+                1,
+                0,
+                1
+              ],
+              "preserveNewLines": true,
+              "source": "Line one\nline two",
+              "style": "light",
+              "width": {
+                "mode": "fixed",
+                "value": 26
+              }
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_markdown_over",
+          "kind": "markdown",
+          "name": "Markdown overlay",
+          "props": {
+            "anchor": "topLeft",
+            "hidden": true,
+            "offsetX": 3,
+            "offsetY": 3
+          }
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_markdown_show",
+          "name": "Show overlay",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "overlay",
+          "action": "overlay",
+          "target": "n_markdown_over"
+        }
+      ]
+    },
+    {
       "id": "s_instance",
       "name": "Instance props",
       "root": {

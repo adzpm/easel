@@ -1,7 +1,7 @@
 // Operations on an easel document. They mutate the document in place; the
 // editor takes a snapshot for undo before each edit.
 
-import type { Action, Binding, Component, EaselDocument, EaselNode, Kind, ListItem, PropValue, Screen, Target } from './types';
+import type { Action, Binding, Component, EaselDocument, EaselNode, Kind, ListItem, PropValue, Screen, Target, Template } from './types';
 
 export const FORMAT = 'easel';
 export const VERSION = 3;
@@ -257,13 +257,65 @@ export function isAncestor(ancestor: EaselNode, id: string): boolean {
   return (ancestor.children ?? []).some((c) => isAncestor(c, id));
 }
 
-/** Creates a node of a kind with the props it starts with. */
-export function createNode(doc: EaselDocument, kind: Kind, extra: Record<string, PropValue> = {}): EaselNode {
+/**
+ * Creates a node of a kind with the props it starts with, and the children
+ * of its template (a form starts with a group and a field). kindOf finds
+ * the kinds of the template's children.
+ */
+export function createNode(
+  doc: EaselDocument,
+  kind: Kind,
+  extra: Record<string, PropValue> = {},
+  kindOf: (name: string) => Kind | undefined = () => undefined,
+): EaselNode {
   const props = { ...(clone(kind.create ?? {}) as Record<string, PropValue>), ...extra };
   const n: EaselNode = { id: newId(doc), kind: kind.name };
   if (Object.keys(props).length) n.props = props;
   if (kind.container) n.children = [];
+  const taken = allIds(doc);
+  taken.add(n.id);
+  const build = (ts: Template[]): EaselNode[] =>
+    ts.map((t) => {
+      const k = kindOf(t.kind);
+      const c: EaselNode = { id: freshId(taken), kind: t.kind };
+      const p = { ...(clone(k?.create ?? {}) as Record<string, PropValue>), ...(clone(t.props ?? {}) as Record<string, PropValue>) };
+      if (Object.keys(p).length) c.props = p;
+      const kids = t.children?.length ? build(t.children) : build(k?.template ?? []);
+      if (kids.length) c.children = kids;
+      return c;
+    });
+  if (kind.template?.length) n.children = build(kind.template);
   return n;
+}
+
+/** A new node ID, not in taken, which it joins. */
+function freshId(taken: Set<string>): string {
+  let id = randomId('n');
+  while (taken.has(id)) id = randomId('n');
+  taken.add(id);
+  return id;
+}
+
+/**
+ * Whether a node of kind child can sit in one of kind parent: a container
+ * takes blocks, a kind that owns parts (a form) takes only its parts (its
+ * groups), and a part goes nowhere else.
+ */
+export function canHold(parent: Kind | undefined, child: Kind | undefined): boolean {
+  if (!parent || !child) return false;
+  if (parent.owns) return !!child.parents?.includes(parent.name);
+  return !!parent.container && !child.parents?.length;
+}
+
+/** The outermost node of a document that owns the node id as a part (the form of a field), or null. */
+export function ownerOf(doc: EaselDocument, id: string, kindOf: (name: string) => Kind | undefined): EaselNode | null {
+  let p = findNode(doc, id);
+  let owner: EaselNode | null = null;
+  while (p?.parent) {
+    if (kindOf(p.parent.kind)?.owns) owner = p.parent;
+    p = findNode(doc, p.parent.id);
+  }
+  return owner;
 }
 
 export function insertNode(doc: EaselDocument, parentId: string, index: number, node: EaselNode): void {

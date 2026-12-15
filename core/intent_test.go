@@ -188,7 +188,10 @@ func TestFixedWidgetsKeepTheirSize(t *testing.T) {
 				}
 				for _, b := range r.Boxes {
 					n := nodes[b.ID]
-					if n == nil || Builtin.Kind(n.Kind).Widget == nil || inViewportBox(byID, b) {
+					// A Markdown block is text, Glamour's, which Lip Gloss lays
+					// out like a text block's: a tab Glamour keeps grows to four
+					// cells once Lip Gloss has wrapped the line.
+					if n == nil || Builtin.Kind(n.Kind).Widget == nil || inViewportBox(byID, b) || n.Kind == "markdown" {
 						continue
 					}
 					k := Builtin.Kind(n.Kind)

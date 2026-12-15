@@ -21,6 +21,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/huh/v2"
 
 	"github.com/adzpm/easel/core/doc"
 )
@@ -213,6 +214,73 @@ type run struct {
 	// stats, when set, counts the replies the run's widgets gave and those
 	// held past an input, so that a sweep can tell it really tested them.
 	stats *replyStats
+	// forms, when set, counts what the run's forms went through.
+	forms *formStats
+	// nodraw, when set, tells for each message whether the core skips its
+	// frame (see deliver).
+	nodraw func() bool
+}
+
+// drawSome skips a frame in four, at random.
+func drawSome(seed uint64) func() bool {
+	r := rand.New(rand.NewPCG(seed, seed^0x51ed27))
+	return func() bool { return r.IntN(4) == 0 }
+}
+
+// formStats counts what forms went through: forms completed and aborted,
+// checks that failed (an error shown), and fields that took the focus.
+type formStats struct{ completed, aborted, errors, visits atomic.Int64 }
+
+// watchForms returns a function that, called after each message, counts
+// in st what the app's forms went through since the last call.
+func watchForms(app *App, st *formStats) func() {
+	type seen struct {
+		state  huh.FormState
+		field  huh.Field
+		errors bool
+	}
+	last := map[*huh.Form]seen{}
+	return func() {
+		if st == nil {
+			return
+		}
+		var walk func(m *modelState)
+		walk = func(m *modelState) {
+			for _, n := range m.order {
+				if p, ok := m.parts[n.ID]; ok {
+					walk(p)
+					continue
+				}
+				if n.Kind != "form" {
+					continue
+				}
+				f := valueOf[formState](m.widgets[n.ID]).form
+				now := seen{state: f.State, field: f.GetFocusedField(), errors: len(f.Errors()) > 0}
+				was, ok := last[f]
+				if !ok {
+					was = seen{field: now.field}
+				}
+				if now.state != was.state {
+					switch now.state {
+					case huh.StateCompleted:
+						st.completed.Add(1)
+					case huh.StateAborted:
+						st.aborted.Add(1)
+					}
+				}
+				if now.errors && !was.errors {
+					st.errors.Add(1)
+				}
+				if now.field != was.field {
+					st.visits.Add(1)
+				}
+				last[f] = now
+			}
+		}
+		for _, s := range app.screens {
+			walk(s.model)
+		}
+	}
 }
 
 // replyStats counts replies, for runs that share it.
@@ -315,13 +383,27 @@ func checkRunsLint(t *testing.T, reg *Registry, d *doc.Document, runs []run, lin
 	for _, c := range commandKinds {
 		fmt.Fprintf(&kinds, "\t{%q, %d},\n", c.name, c.kind)
 	}
-	harness := `type easel_step struct {
+	clock := ""
+	if usesGlamour(ex) {
+		clock = `
+// Glamour's code highlighter keeps a clock for its regexp timeouts in a
+// goroutine of its own: start it here, outside the fake clock's bubble, and
+// keep it running, or it would outlive the test inside the bubble.
+func init() {
+	r := regexp2.MustCompile("x", 0)
+	r.MatchTimeout = time.Duration(1 << 62)
+	_, _ = r.MatchString("x")
+}
+`
+	}
+	harness := clock + `type easel_step struct {
 	msg   func(a app) tea.Msg // the message of an event; nil for one a command gave
 	sleep time.Duration       // the time that passes before the event
 	typ   string              // the type of the message a command gave
 	at    int                 // its place among those the program still has
 	want  string              // the view once the message is handled
 	mouse bool                // the view turns the mouse on (the screen shown scrolls)
+	nodraw bool               // the core did not draw this frame: View runs, unchecked
 	quit  bool                // the core quit on this message
 	crash bool                // a widget panics on this message, in the core too
 }
@@ -487,7 +569,7 @@ func TestEaselBehaviour(t *testing.T) {
 				}
 				queue = easel_expand(t, cmd, queue)
 				v := m.View()
-				if got := v.Content; got != s.want {
+				if got := v.Content; !s.nodraw && got != s.want {
 					t.Errorf("%s: step %d differs from the core:\ngot  %q\nwant %q", r.name, i+1, got, s.want)
 					break
 				}
@@ -576,10 +658,20 @@ func checkExportTools(t *testing.T, ex *Export, lint bool) {
 	tool("golangci-lint", "run", "--no-config", "--allow-parallel-runners", "./...")
 }
 
+// usesGlamour reports whether an export imports Glamour.
+func usesGlamour(ex *Export) bool {
+	for _, f := range ex.Files {
+		if strings.Contains(f.Content, `"charm.land/glamour/v2"`) {
+			return true
+		}
+	}
+	return false
+}
+
 // harnessPackages are the packages the generated test can use, by name.
 var harnessPackages = map[string]string{
 	"fmt": "fmt", "os": "os", "path": "path", "reflect": "reflect", "runtime": "runtime", "testing": "testing",
-	"synctest": "testing/synctest", "time": "time", "unsafe": "unsafe", "tea": "charm.land/bubbletea/v2",
+	"synctest": "testing/synctest", "time": "time", "unsafe": "unsafe", "tea": "charm.land/bubbletea/v2", "regexp2": "github.com/dlclark/regexp2",
 	"spinner": "charm.land/bubbles/v2/spinner", "timer": "charm.land/bubbles/v2/timer", "stopwatch": "charm.land/bubbles/v2/stopwatch",
 }
 
@@ -652,6 +744,8 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 			}
 			fmt.Fprintf(&cases, "\t{%q, %s, []easel_step{\n", r.name, consts[r.start])
 			stopped := false
+			ending := false
+			watch := watchForms(app, r.forms)
 			// The messages the commands gave, in the order they were given:
 			// wait is how many more inputs pass before a held reply arrives.
 			type pending struct {
@@ -662,7 +756,7 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 			add := func(cmd tea.Cmd) {
 				for _, m := range app.expand(cmd, nil) {
 					p := pending{msg: m}
-					if _, reply := m.(replyMsg); reply && r.hold != nil {
+					if _, reply := m.(replyMsg); reply && r.hold != nil && !ending {
 						p.wait = r.hold()
 					}
 					if _, reply := m.(replyMsg); reply && r.stats != nil {
@@ -692,6 +786,7 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 					return
 				}
 				cmd := app.Send(msg)
+				watch()
 				if app.Crash != "" {
 					fmt.Fprintf(&cases, "\t\t{%s, crash: true},\n", head)
 					stopped = true
@@ -700,12 +795,21 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 				if len(app.Unknown) > 0 {
 					t.Fatalf("%s: the core met commands it does not know: %v", r.name, app.Unknown)
 				}
+				if app.Mouse() {
+					head += ", mouse: true"
+				}
+				if r.nodraw != nil && r.nodraw() {
+					// A frame the terminal never drew (Bubble Tea draws at most
+					// one per tick, whatever came in between): the core does not
+					// draw it, the program does without comparing. What View
+					// changes in the widgets (Huh's) must not show later.
+					fmt.Fprintf(&cases, "\t\t{%s, nodraw: true},\n", head)
+					add(cmd)
+					return
+				}
 				res, err := app.Render(nil)
 				if err != nil {
 					t.Fatal(err)
-				}
-				if app.Mouse() {
-					head += ", mouse: true"
 				}
 				fmt.Fprintf(&cases, "\t\t{%s, want: %s},\n", head, strconv.Quote(res.View))
 				add(cmd)
@@ -765,7 +869,10 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 					drain()
 				}
 			}
-			// At the end, what is still held arrives.
+			// At the end, what is still held arrives, and what it leads to
+			// (a form's move to the next field gives the move to the next
+			// group) is not held any more: no input comes after it.
+			ending = true
 			for j := range queue {
 				queue[j].wait = 0
 			}
