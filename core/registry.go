@@ -381,6 +381,12 @@ func (r *Registry) Validate(d *doc.Document) error {
 			for _, err := range checkFollows(k, n) {
 				errs = append(errs, fmt.Sprintf("%s: %s: %v", where, nodeLabel(k, n), err))
 			}
+			if err := checkMotion(r, k, n); err != nil {
+				errs = append(errs, fmt.Sprintf("%s: %s: %v", where, nodeLabel(k, n), err))
+			}
+			if n.Motion != nil && len(k.Parents) > 0 {
+				errs = append(errs, fmt.Sprintf("%s: %s is a part of %s, which lays it out: it cannot move", where, nodeLabel(k, n), r.parentWords(k)))
+			}
 			return true
 		})
 	}
@@ -403,6 +409,43 @@ func (r *Registry) Validate(d *doc.Document) error {
 	errs = append(errs, r.checkContent(d)...)
 	if len(errs) > 0 {
 		return &ValidationError{Problems: errs}
+	}
+	return nil
+}
+
+// checkMotion checks the motion of a block: what moves, the spring and the
+// values, in range.
+func checkMotion(r *Registry, k *Kind, n *doc.Node) error {
+	mo := n.Motion
+	if mo == nil {
+		return nil
+	}
+	switch mo.Prop {
+	case doc.MoveX, doc.MoveY:
+	case doc.MoveWidth, doc.MoveHeight:
+		if !k.has(mo.Prop) {
+			return fmt.Errorf("its %s cannot move: it has none of its own", mo.Prop)
+		}
+		if (props{node: n, kind: k}).Size(mo.Prop).Mode != Fixed {
+			return fmt.Errorf("its %s moves, so it needs a fixed %s (the value it is designed with)", mo.Prop, mo.Prop)
+		}
+		if mo.Value != 0 {
+			return fmt.Errorf("its %s moves from its fixed %s: the motion has no value of its own", mo.Prop, mo.Prop)
+		}
+	default:
+		return fmt.Errorf("its motion moves %q, which is not x, y, width or height", mo.Prop)
+	}
+	if mo.Frequency < MinFrequency || mo.Frequency > MaxFrequency || mo.Frequency != mo.Frequency {
+		return fmt.Errorf("its spring's frequency is %v: it takes %v to %v", mo.Frequency, MinFrequency, MaxFrequency)
+	}
+	if mo.Damping < MinDamping || mo.Damping > MaxDamping || mo.Damping != mo.Damping {
+		return fmt.Errorf("its spring's damping is %v: it takes %v to %v", mo.Damping, MinDamping, MaxDamping)
+	}
+	if mo.Value < -MaxTerminal || mo.Value > MaxTerminal {
+		return fmt.Errorf("its motion's value is out of range (%d to %d cells)", -MaxTerminal, MaxTerminal)
+	}
+	if mo.From != nil && (*mo.From < -MaxTerminal || *mo.From > MaxTerminal) {
+		return fmt.Errorf("it appears from out of range (%d to %d cells)", -MaxTerminal, MaxTerminal)
 	}
 	return nil
 }
@@ -468,6 +511,32 @@ func (r *Registry) checkKeys(d *doc.Document) []string {
 						errs = append(errs, fmt.Sprintf("%s: %s: %v", where, what, err))
 					}
 				}
+			}
+			if b.Action == doc.ActionAnimate && s != nil {
+				what := "the binding " + strconvQuote(b.Name)
+				n, _ := resolveBlock(r, d, s, b.Target)
+				switch {
+				case n == nil:
+					errs = append(errs, fmt.Sprintf("%s: %s moves a block that is not on the screen", where, what))
+				case n.Motion == nil:
+					errs = append(errs, fmt.Sprintf("%s: %s moves %s, which has no motion", where, what, nodeLabel(r.Kind(n.Kind), n)))
+				case b.Value != nil && (*b.Value < -MaxTerminal || *b.Value > MaxTerminal):
+					errs = append(errs, fmt.Sprintf("%s: %s moves to %d cells, out of range (%d to %d)", where, what, *b.Value, -MaxTerminal, MaxTerminal))
+				}
+			}
+			if b.Event != nil && b.Event.Name == doc.EventRest {
+				what := "the event binding " + strconvQuote(b.Name)
+				n, _ := resolveBlock(r, d, s, b.Event.Path)
+				switch {
+				case n == nil:
+					errs = append(errs, fmt.Sprintf("%s: %s is about a block that is not on the screen", where, what))
+				case n.Motion == nil:
+					errs = append(errs, fmt.Sprintf("%s: %s: %s has no motion to come to rest", where, what, nodeLabel(r.Kind(n.Kind), n)))
+				case events[*b.Event]:
+					errs = append(errs, fmt.Sprintf("%s: %s: that event already has a binding", where, what))
+				}
+				events[*b.Event] = true
+				continue
 			}
 			if b.Event != nil {
 				what := "the event binding " + strconvQuote(b.Name)
@@ -556,6 +625,10 @@ func (r *Registry) checkContent(d *doc.Document) []string {
 		if k := r.Kind(n.Kind); k != nil && k.Widget != nil && (inComponent || k.Emit == nil) {
 			return true
 		}
+		if inComponent && n.Motion != nil {
+			// A spring makes the component a model, which content cannot hold.
+			return true
+		}
 		for _, ch := range n.Children {
 			if holdsWidgets(ch, inComponent) {
 				return true
@@ -573,6 +646,17 @@ func (r *Registry) checkContent(d *doc.Document) []string {
 			for _, ch := range n.Children {
 				if holdsWidgets(ch, false) {
 					errs = append(errs, fmt.Sprintf("%s: %s scrolls the blocks it starts with, which cannot hold widgets", where, nodeLabel(k, n)))
+					break
+				}
+			}
+			for _, ch := range n.Children {
+				moves := false
+				doc.Walk(ch, func(c *doc.Node) bool {
+					moves = moves || c.Motion != nil
+					return !moves
+				})
+				if moves {
+					errs = append(errs, fmt.Sprintf("%s: %s lays out the blocks it starts with once for its width: they cannot move (give the %s itself motion)", where, nodeLabel(k, n), strings.ToLower(k.Label)))
 					break
 				}
 			}

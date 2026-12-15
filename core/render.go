@@ -12,6 +12,7 @@ import (
 
 	"github.com/adzpm/easel/core/doc"
 	bgjoin "github.com/adzpm/easel/core/fill"
+	"github.com/adzpm/easel/core/motion"
 )
 
 // RenderRequest asks for one screen (or one component) at a terminal size.
@@ -161,6 +162,9 @@ type RenderContext struct {
 	// designed is set when the canvas draws the design at rest (Render),
 	// not a running program (App.Render).
 	designed bool
+	// replay holds where the editor's replay of a spring puts blocks, by
+	// node ID, over their designed value.
+	replay map[string]int
 }
 
 func (a *analysis) context(external map[string]string) *RenderContext {
@@ -414,10 +418,27 @@ func (c *RenderContext) screen(st *screenState) (string, []Box) {
 		if st.hidden[o.ID] && !c.show[o.ID] {
 			continue
 		}
-		r := c.node(o, width, height, true, true, inherit{}, 0, "")
+		// An overlay's place is the screen: its offset moves it there, and
+		// the screen cuts it.
+		r := c.place(o, width, height, true, true, inherit{}, 0, "")
 		k := c.reg.Kind(o.Kind)
 		p := props{node: o, kind: k}
 		x, y := overlayPosition(p.String("anchor"), width, height, r.w, r.h, p.Int("offsetX"), p.Int("offsetY"))
+		if mo := o.Motion; mo != nil && (mo.Prop == doc.MoveX || mo.Prop == doc.MoveY) {
+			ux, uy := overlayPlace(p.String("anchor"), width, height, r.w, r.h, p.Int("offsetX"), p.Int("offsetY"))
+			if mo.Prop == doc.MoveX {
+				ux += c.cells(o)
+			} else {
+				uy += c.cells(o)
+			}
+			r.s, x, y = motion.Cut(r.s, ux, uy, width, height)
+			self := r.boxes[0].shift(ux, uy)
+			self.Rect, self.Outer, self.Inner = clipRect(self.Rect, width, height), clipRect(self.Outer, width, height), clipRect(self.Inner, width, height)
+			r.boxes = append([]Box{self.shift(-x, -y)}, clipBoxes(r.boxes[1:], ux, uy, width, height)...)
+			for j := 1; j < len(r.boxes); j++ {
+				r.boxes[j] = r.boxes[j].shift(-x, -y)
+			}
+		}
 		layers = append(layers, lipgloss.NewLayer(r.s).X(x).Y(y).Z(i+1))
 		for j, b := range r.boxes {
 			b = b.shift(x, y)
@@ -433,6 +454,13 @@ func (c *RenderContext) screen(st *screenState) (string, []Box) {
 // overlayPosition places a block of w x h cells in the terminal by anchor
 // and offset. The generated code uses the same arithmetic.
 func overlayPosition(anchor string, tw, th, w, h, dx, dy int) (int, int) {
+	x, y := overlayPlace(anchor, tw, th, w, h, dx, dy)
+	return max(0, x), max(0, y)
+}
+
+// overlayPlace is overlayPosition before it keeps the block on the screen:
+// a moving overlay is cut there instead (see motion.Cut).
+func overlayPlace(anchor string, tw, th, w, h, dx, dy int) (int, int) {
 	x, y := dx, dy
 	switch anchor {
 	case "top", "center", "bottom":
@@ -446,7 +474,7 @@ func overlayPosition(anchor string, tw, th, w, h, dx, dy int) (int, int) {
 	case "bottomLeft", "bottom", "bottomRight":
 		y = th - h + dy
 	}
-	return max(0, x), max(0, y)
+	return x, y
 }
 
 type rendered struct {
@@ -531,11 +559,77 @@ func instanceRef(n *doc.Node) string {
 // its container offers on each axis; hasW and hasH tell whether it offers
 // any. A node only uses the space when it fills on that axis.
 func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inherit, depth int, parent string) rendered {
+	r := c.place(n, aw, ah, hasW, hasH, inh, depth, parent)
+	if mo := n.Motion; mo != nil && (mo.Prop == doc.MoveX || mo.Prop == doc.MoveY) {
+		// An offset moves the block inside the place it takes: what leaves
+		// it is cut, what it uncovers takes the background around it.
+		dx, dy := 0, 0
+		if cells := c.cells(n); mo.Prop == doc.MoveX {
+			dx = cells
+		} else {
+			dy = cells
+		}
+		r.s = motion.Shift(r.s, dx, dy, fillStyle(inh.bg))
+		self := r.boxes[0].shift(dx, dy)
+		self.Rect, self.Outer, self.Inner = clipRect(self.Rect, r.w, r.h), clipRect(self.Outer, r.w, r.h), clipRect(self.Inner, r.w, r.h)
+		r.boxes = append([]Box{self}, clipBoxes(r.boxes[1:], dx, dy, r.w, r.h)...)
+	}
+	return r
+}
+
+// fillStyle is the style of the cells a moved block uncovers: the
+// background around it, if any.
+func fillStyle(bg string) lipgloss.Style {
+	if bg == "" {
+		return lipgloss.NewStyle()
+	}
+	return lipgloss.NewStyle().Background(lipgloss.Color(bg))
+}
+
+// clipRect keeps the part of a rectangle inside w x h cells from the
+// origin.
+func clipRect(r Rect, w, h int) Rect {
+	x0, y0 := max(0, r.X), max(0, r.Y)
+	x1, y1 := min(w, r.X+r.W), min(h, r.Y+r.H)
+	return Rect{min(x0, w), min(y0, h), max(0, x1-x0), max(0, y1-y0)}
+}
+
+// cells is where the spring of a block with motion is: the running one of
+// the model drawn, or the designed value on the canvas (or where the editor
+// replays it).
+func (c *RenderContext) cells(n *doc.Node) int {
+	if v, ok := c.replay[n.ID]; ok {
+		return v
+	}
+	if c.model != nil {
+		if mo := c.model.motions[n.ID]; mo != nil {
+			return mo.Cells()
+		}
+	}
+	return motionHome(c.reg, n)
+}
+
+// place renders one node where its container puts it, before its offset
+// moves it (see node).
+func (c *RenderContext) place(n *doc.Node, aw, ah int, hasW, hasH bool, inh inherit, depth int, parent string) rendered {
 	if n.Kind == "instance" {
 		return c.instance(n, aw, ah, hasW, hasH, depth, parent)
 	}
 	k := c.reg.Kind(n.Kind)
 	b := resolveBox(n, k, inh)
+	if b.moveW || b.moveH {
+		// A spring moves its fixed size: at 0 or less it draws nothing (Lip
+		// Gloss joins an empty block as one empty line of no width).
+		cells := c.cells(n)
+		if cells <= 0 {
+			return rendered{s: "", w: 0, h: 1, boxes: []Box{{ID: n.ID, Parent: parent, Kind: n.Kind, Depth: depth}}}
+		}
+		if b.moveW {
+			b.width.Value = cells
+		} else {
+			b.height.Value = cells
+		}
+	}
 	if k.Warn != nil {
 		for _, w := range k.Warn(props{node: n, kind: k}) {
 			c.warnProp(n.ID, w.Prop, w.Message)
@@ -655,14 +749,14 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 	}
 	st := spec.Style()
 	fillW, fillH := b.width.Mode == Fill && hasW, b.height.Mode == Fill && hasH
-	if fillW {
+	if fillW || b.moveW {
 		st = st.Width(boxW)
 	}
-	if fillH {
+	if fillH || b.moveH {
 		st = st.Height(boxH)
 	}
 	out := content
-	if len(spec) > 0 || fillW || fillH {
+	if len(spec) > 0 || fillW || fillH || b.moveW || b.moveH {
 		// The generated code skips an empty style too.
 		out = st.Render(content)
 	}

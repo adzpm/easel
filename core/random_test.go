@@ -245,7 +245,7 @@ func holdsWidget(reg *Registry, comps []*doc.Component, n *doc.Node) bool {
 			}
 			return false
 		}
-		found = found || reg.Kind(x.Kind).Widget != nil
+		found = found || reg.Kind(x.Kind).Widget != nil || x.Motion != nil
 		return !found
 	})
 	return found
@@ -302,7 +302,57 @@ func (g *randomDoc) nodeIn(depth int, overlay, content bool) *doc.Node {
 	if kd.Owns {
 		n.Children = g.parts(kd)
 	}
+	if !content && g.r.IntN(5) == 0 {
+		g.move(n, kd)
+	}
 	return n
+}
+
+// move gives a block random motion: an offset, or its width or height,
+// made fixed; a spring at random in its range, its edges included; a value
+// to appear from, at times far off.
+func (g *randomDoc) move(n *doc.Node, k *Kind) {
+	r := g.r
+	props := []string{doc.MoveX, doc.MoveY}
+	for _, axis := range []string{doc.MoveWidth, doc.MoveHeight} {
+		if k != nil && k.has(axis) {
+			props = append(props, axis, axis)
+		}
+	}
+	mo := &doc.Motion{Prop: props[r.IntN(len(props))]}
+	cells := func() int {
+		switch r.IntN(8) {
+		case 0:
+			return []int{-MaxTerminal, MaxTerminal, 0, -1}[r.IntN(4)]
+		case 1, 2:
+			return -r.IntN(30)
+		}
+		return r.IntN(40)
+	}
+	switch mo.Prop {
+	case doc.MoveWidth, doc.MoveHeight:
+		n.Props[mo.Prop] = map[string]any{"mode": Fixed, "value": float64(r.IntN(30))}
+	default:
+		if r.IntN(2) == 0 {
+			mo.Value = cells()
+		}
+	}
+	presets := [][2]float64{{MinFrequency, MinDamping}, {MaxFrequency, MaxDamping}, {MinFrequency, MaxDamping}, {MaxFrequency, MinDamping}}
+	for _, p := range SpringPresets {
+		presets = append(presets, [2]float64{p.Frequency, p.Damping})
+	}
+	if r.IntN(3) == 0 {
+		mo.Frequency = MinFrequency + r.Float64()*(MaxFrequency-MinFrequency)
+		mo.Damping = MinDamping + r.Float64()*(MaxDamping-MinDamping)
+	} else {
+		p := presets[r.IntN(len(presets))]
+		mo.Frequency, mo.Damping = p[0], p[1]
+	}
+	if r.IntN(2) == 0 {
+		v := cells()
+		mo.From = &v
+	}
+	n.Motion = mo
 }
 
 // fieldKinds are the kinds of a form's fields.
@@ -459,7 +509,20 @@ func (g *randomDoc) bindings(d *doc.Document) {
 				}
 			}
 			w := ws[r.IntN(len(ws))]
-			b.Target, b.Verb = w.path, w.kind.Widget.Verbs[r.IntN(len(w.kind.Widget.Verbs))].Name
+			v := w.kind.Widget.Verbs[r.IntN(len(w.kind.Widget.Verbs))]
+			b.Target, b.Verb = w.path, v.Name
+			if v.Value != nil {
+				n := v.Value.Min + r.IntN(v.Value.Max-v.Value.Min+1)
+				b.Value = &n
+			}
+		case doc.ActionAnimate:
+			ms := motionBlocks(analyze(g.reg, d), s)
+			b.Target = ms[r.IntN(len(ms))]
+			b.Verb = doc.AnimateVerbs[r.IntN(len(doc.AnimateVerbs))]
+			if b.Verb != doc.AnimateBack {
+				n := []int{0, 1, 5, 12, 24, 40, -8, -30, MaxTerminal, -MaxTerminal}[r.IntN(10)]
+				b.Value = &n
+			}
 		}
 		return b
 	}
@@ -482,6 +545,9 @@ func (g *randomDoc) bindings(d *doc.Document) {
 				break
 			}
 		}
+		if len(motionBlocks(a, s)) > 0 {
+			actions = append(actions, doc.ActionAnimate, doc.ActionAnimate, doc.ActionAnimate)
+		}
 		for len(free) > 0 && r.IntN(3) > 0 {
 			s.Keys = append(s.Keys, newBinding(take(&free), actions, s))
 		}
@@ -494,6 +560,19 @@ func (g *randomDoc) bindings(d *doc.Document) {
 				b := newBinding(nil, actions, s)
 				b.Keys = nil
 				b.Event = &doc.Event{Path: w.path, Name: ev.Name}
+				at := r.IntN(len(s.Keys) + 1)
+				s.Keys = append(s.Keys[:at], append([]*doc.Binding{b}, s.Keys[at:]...)...)
+			}
+		}
+		// "Came to rest" on the blocks with motion: anywhere, at home, away.
+		for _, path := range motionBlocks(a, s) {
+			for _, where := range []string{"", doc.RestHome, doc.RestAway} {
+				if r.IntN(3) > 0 {
+					continue
+				}
+				b := newBinding(nil, actions, s)
+				b.Keys = nil
+				b.Event = &doc.Event{Path: path, Name: doc.EventRest, At: where}
 				at := r.IntN(len(s.Keys) + 1)
 				s.Keys = append(s.Keys[:at], append([]*doc.Binding{b}, s.Keys[at:]...)...)
 			}
@@ -532,6 +611,35 @@ func eventWidgets(a *analysis, s *doc.Screen) []eventWidget {
 			out = append(out, eventWidget{path: doc.FocusPath(insts, n.ID), kind: k})
 		}
 		if k.holdsParts() {
+			return
+		}
+		for _, ch := range n.Children {
+			walk(ch, insts)
+		}
+	}
+	walk(s.Root, nil)
+	for _, o := range s.Overlays {
+		walk(o, nil)
+	}
+	return out
+}
+
+// motionBlocks lists the paths of the blocks of a screen that have motion,
+// through the components placed on it.
+func motionBlocks(a *analysis, s *doc.Screen) []string {
+	var out []string
+	var walk func(n *doc.Node, insts []string)
+	walk = func(n *doc.Node, insts []string) {
+		if n.Motion != nil {
+			out = append(out, doc.FocusPath(insts, n.ID))
+		}
+		if n.Kind == "instance" {
+			if c := a.doc.Component(instanceRef(n)); c != nil {
+				walk(c.Root, append(append([]string(nil), insts...), n.ID))
+			}
+			return
+		}
+		if k := a.reg.Kind(n.Kind); k.holdsParts() {
 			return
 		}
 		for _, ch := range n.Children {

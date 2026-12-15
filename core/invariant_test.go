@@ -368,6 +368,9 @@ func checkRunsLint(t *testing.T, reg *Registry, d *doc.Document, runs []run, lin
 	if ex.decls["goBack"] != "" {
 		ownKinds += "\n\tif ptr == reflect.ValueOf(goBack).Pointer() {\n\t\treturn \"\", 1\n\t}"
 	}
+	if ex.decls["started"] != "" {
+		ownKinds += "\n\tif ptr == reflect.ValueOf(started).Pointer() {\n\t\treturn \"\", 1\n\t}"
+	}
 	// A routed command (replyTo) answers at once when the command it wraps
 	// does: a method value holds its receiver after its code pointer.
 	routedKind := ""
@@ -805,6 +808,10 @@ func typeName(app *App, ex *Export, msg tea.Msg) string {
 		return "main.showScreenMsg"
 	case backMsg:
 		return "main.backMsg"
+	case frameMsg:
+		return "main.frameMsg"
+	case startedMsg:
+		return "main.startedMsg"
 	}
 	return fmt.Sprintf("%T", msg)
 }

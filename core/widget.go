@@ -123,6 +123,7 @@ const (
 	onMsg          // a message the widget's commands send (timer.TimeoutMsg)
 	onAfter        // the widget's update of a message (a file picker's selection)
 	onEdge         // the widget's state changed with a message (a form completed)
+	onRest         // the spring of a block with motion came to rest (see motions.go)
 )
 
 // eventImpl is how an event fires, in the runtime and in the generated

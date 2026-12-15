@@ -7,9 +7,11 @@ import (
 	"time"
 
 	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/progress"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/easel/core/motion"
 )
 
 // The runtime: a design running as the exported program runs, for Play
@@ -89,6 +91,8 @@ func (a *analysis) treeState(roots ...*doc.Node) (stateful, sized bool) {
 				stateful = true
 				sized = sized || a.widgetSized(n, k)
 			}
+			// A spring is state of the model too.
+			stateful = stateful || n.Motion != nil
 			return !k.holdsParts()
 		})
 	}
@@ -356,12 +360,21 @@ type modelState struct {
 	widgets map[string]live
 	parts   map[string]*modelState
 	order   []*doc.Node // the widgets and parts, in document order
+	// motions are the springs of its blocks by node ID (see motion), and
+	// moved the blocks that have one, in document order.
+	motions map[string]*motion.Motion
+	moved   []*doc.Node
 }
 
 // newModel mirrors a generated constructor: the widgets in document order,
 // each set up. A container widget gets its content when it is first sized.
 func (a *analysis) newModel(roots ...*doc.Node) *modelState {
-	m := &modelState{widgets: map[string]live{}, parts: map[string]*modelState{}}
+	m := &modelState{widgets: map[string]live{}, parts: map[string]*modelState{}, motions: map[string]*motion.Motion{}}
+	for _, n := range a.motionNodes(roots...) {
+		mo := newMotion(a.reg, n)
+		m.motions[n.ID] = &mo
+		m.moved = append(m.moved, n)
+	}
 	for _, n := range a.widgetNodes(roots...) {
 		m.order = append(m.order, n)
 		if n.Kind == "instance" {
@@ -414,9 +427,14 @@ func (a *analysis) widgetProps(n *doc.Node) Props {
 // copy is the model's struct value copied, as Go copies a model passed by
 // value.
 func (m *modelState) copy() *modelState {
-	c := &modelState{widgets: make(map[string]live, len(m.widgets)), parts: make(map[string]*modelState, len(m.parts)), order: m.order}
+	c := &modelState{widgets: make(map[string]live, len(m.widgets)), parts: make(map[string]*modelState, len(m.parts)), order: m.order,
+		motions: make(map[string]*motion.Motion, len(m.motions)), moved: m.moved}
 	for id, w := range m.widgets {
 		c.widgets[id] = w.copy()
+	}
+	for id, mo := range m.motions {
+		v := *mo
+		c.motions[id] = &v
 	}
 	for id, p := range m.parts {
 		c.parts[id] = p.copy()
@@ -523,6 +541,14 @@ func (a *analysis) eventBindings(s *doc.Screen, stops []focusStop) []eventBindin
 		if b.Event == nil {
 			continue
 		}
+		if b.Event.Name == doc.EventRest {
+			n, insts := resolveBlock(a.reg, a.doc, s, b.Event.Path)
+			if n == nil || n.Motion == nil {
+				continue // Validate refuses it
+			}
+			out = append(out, eventBinding{b: binding{b: b, k: key.NewBinding(key.WithDisabled())}, ev: restEvent, node: n, kind: a.reg.Kind(n.Kind), insts: insts, stop: -1})
+			continue
+		}
 		n, insts := resolveWidget(a.reg, a.doc, s, b.Event.Path)
 		if n == nil {
 			continue // Validate refuses it
@@ -570,6 +596,13 @@ type screenState struct {
 	// handlesKeys is set when the screen has bindings or widgets that take
 	// the keyboard: the app then passes it key presses and pastes.
 	handlesKeys bool
+	// The loop of frames of the screen's springs (see motions.go): loop
+	// counts the loops started, framing tells that a frame is on its way.
+	loop    int
+	framing bool
+	// animates is set when the screen has springs or widgets that animate
+	// themselves: it then has shown, which the app calls.
+	animates bool
 }
 
 // newScreen mirrors the generated constructor.
@@ -600,6 +633,7 @@ func (a *analysis) newScreen(s *doc.Screen) *screenState {
 		}
 	}
 	st.sized = a.screenSized(s)
+	st.animates = a.animates(append([]*doc.Node{s.Root}, s.Overlays...)...)
 	st.replies = st.hasReplies()
 	st.clock = a.readsClock(append([]*doc.Node{s.Root}, s.Overlays...)...)
 	for _, o := range s.Overlays {
@@ -749,6 +783,8 @@ func (s *screenState) handle(msg tea.Msg) tea.Cmd {
 	case tea.WindowSizeMsg:
 		s.width, s.height = msg.Width, msg.Height
 		return nil
+	case frameMsg:
+		return s.frame(msg)
 	case tea.KeyPressMsg:
 		if s.handlesKeys {
 			return s.keyPress(msg)
@@ -866,6 +902,8 @@ func (s *screenState) run(b *doc.Binding) tea.Cmd {
 		w := s.model.widgetOn(insts, n)
 		cmd := k.Widget.verb(b.Verb).run(w, props{node: n, kind: k}, b)
 		return route(k, s.screen.ID, b.Target, w, cmd)
+	case doc.ActionAnimate:
+		return s.animateBlock(b)
 	}
 	return nil
 }
@@ -943,9 +981,9 @@ func (s *screenState) updateFocused(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-// shown reports whether the stop at place i is on screen: a widget in a
+// stopShown reports whether the stop at place i is on screen: a widget in a
 // hidden overlay does not take the keyboard.
-func (s *screenState) shown(i int) bool {
+func (s *screenState) stopShown(i int) bool {
 	o := s.stops[i].overlay
 	return o == nil || !s.hidden[o.ID]
 }
@@ -960,7 +998,7 @@ func (s *screenState) setFocus(i, step int) tea.Cmd {
 	s.focus = -1
 	for range n {
 		i = (i%n + n) % n
-		if s.shown(i) {
+		if s.stopShown(i) {
 			s.focus = i
 			break
 		}
@@ -990,6 +1028,18 @@ func (s *screenState) focusPrev() tea.Cmd { return s.setFocus(s.focus-1, -1) }
 // keyboard on.
 func (s *screenState) toggle(id string) tea.Cmd {
 	s.hidden[id] = !s.hidden[id]
+	if !s.hidden[id] && s.overlayMoves(id) {
+		// Its blocks that appear from somewhere start there, and what was
+		// moving when it hid goes on.
+		return tea.Batch(s.appear(id), s.toggleFocus(id))
+	}
+	return s.toggleFocus(id)
+}
+
+// toggleFocus moves the keyboard as an overlay shows or hides: shown, it
+// takes the keyboard if it holds a widget that takes it; hidden, it passes
+// the keyboard on.
+func (s *screenState) toggleFocus(id string) tea.Cmd {
 	first := -1
 	holds := false
 	for i, st := range s.stops {
@@ -1119,7 +1169,22 @@ func (app *App) Init() tea.Cmd {
 	for _, s := range app.screens {
 		cmds = append(cmds, s.init())
 	}
+	if app.animates() {
+		// The screen shown first is shown: what appears there starts.
+		cmds = append(cmds, msgCmd(startedMsg{}))
+	}
 	return tea.Batch(cmds...)
+}
+
+// animates reports whether a screen of the app animates (see
+// screenState.animates): the app then tells each screen it shows.
+func (app *App) animates() bool {
+	for _, s := range app.screens {
+		if s.animates {
+			return true
+		}
+	}
+	return false
 }
 
 // Start runs Init and the messages it leads to, as Bubble Tea does when a
@@ -1158,9 +1223,17 @@ func (app *App) Send(msg tea.Msg) (cmd tea.Cmd) {
 			cmd = app.broadcast(msg)
 		}
 	case showScreenMsg:
-		app.show(msg.screen)
+		cmd = app.show(msg.screen)
 	case backMsg:
-		app.back()
+		cmd = app.back()
+	case startedMsg:
+		cmd = app.shown()
+	case frameMsg, progress.FrameMsg:
+		// Only the screen shown animates: a frame of another one is
+		// dropped, and its springs stay where they are until it shows.
+		if cur := app.byID[app.current]; cur.animates {
+			cmd = cur.send(msg)
+		}
 	case tea.QuitMsg:
 		app.Quit = true
 		return nil
@@ -1285,18 +1358,29 @@ func (app *App) keyPress(k tea.KeyPressMsg) tea.Cmd {
 	return app.updateScreen(k)
 }
 
-func (app *App) show(id string) {
+func (app *App) show(id string) tea.Cmd {
 	if id == app.current {
-		return
+		return nil
 	}
 	app.history = append(app.history, app.current)
 	app.current = id
+	return app.shown()
 }
 
-func (app *App) back() {
+func (app *App) back() tea.Cmd {
 	if n := len(app.history); n > 0 {
 		app.current, app.history = app.history[n-1], app.history[:n-1]
+		return app.shown()
 	}
+	return nil
+}
+
+// shown tells the screen shown that it is (see screenState.shown).
+func (app *App) shown() tea.Cmd {
+	if cur := app.byID[app.current]; cur.animates {
+		return cur.shown()
+	}
+	return nil
 }
 
 // Focus returns the focus path of the widget that has the keyboard on the

@@ -49,6 +49,8 @@ var packages = map[string]string{
 	"glamour":    "charm.land/glamour/v2",
 	"errors":     "errors",
 	"slices":     "slices",
+	"harmonica":  "github.com/charmbracelet/harmonica",
+	"ansi":       "github.com/charmbracelet/x/ansi",
 }
 
 // ExportPackages lists the import paths generated code can use, outside the

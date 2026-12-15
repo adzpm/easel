@@ -28,13 +28,16 @@ type modelInfo struct {
 	inits     []string             // the commands Init returns
 	updates   []*doc.Node          // the fields that take messages other than keys
 	show      map[*doc.Node]string // overlay root -> the field that shows it
+	motion    map[*doc.Node]string // block with motion -> its spring's field
+	moved     []*doc.Node          // the blocks with motion, in document order
 }
 
 // screenMembers and compMembers are the methods and fixed fields of the
 // models, which the names made from blocks must not take.
 var (
 	screenMembers = []string{"width", "height", "focus", "Init", "Update", "View", "keyPress", "updateFocused", "updateAll",
-		"setFocus", "focusNext", "focusPrev", "takesKey", "onScreen", "resize", "wheel", "takeReply"}
+		"setFocus", "focusNext", "focusPrev", "takesKey", "onScreen", "resize", "wheel", "takeReply",
+		"loop", "framing", "animate", "frame", "moving", "shown"}
 	compMembers = []string{"Init", "Update", "View", "Resize"}
 )
 
@@ -76,6 +79,11 @@ func (e *Emitter) prepareModel(mi *modelInfo, fixed []string, handlers []*doc.Bi
 	for _, n := range e.gen.a.widgetNodes(roots...) {
 		mi.field[n] = uniqueField(e.fieldIdent(n), mi.members)
 		mi.nodes = append(mi.nodes, n)
+	}
+	mi.motion = map[*doc.Node]string{}
+	for _, n := range e.gen.a.motionNodes(roots...) {
+		mi.motion[n] = uniqueField(e.fieldIdent(n)+motionField(n.Motion.Prop), mi.members)
+		mi.moved = append(mi.moved, n)
 	}
 	for _, n := range mi.nodes {
 		if n.Kind != "instance" && e.gen.reg.Kind(n.Kind).Layout != nil {
@@ -179,6 +187,9 @@ func (e *Emitter) setupFields(mi *modelInfo) []string {
 		if content != "" {
 			lines = append(lines, content)
 		}
+	}
+	for _, n := range mi.moved {
+		lines = append(lines, "m."+mi.motion[n]+" = "+e.gen.motionCtor(n))
 	}
 	return lines
 }
@@ -408,6 +419,7 @@ func (e *Emitter) component(c *doc.Component) {
 		fmt.Fprintf(&b, "\t%s %s\n", mi.field[n], e.fieldType(n))
 	}
 	e.contentFields(&b, mi)
+	e.motionFields(&b, mi)
 	b.WriteString("}\n\n")
 	fmt.Fprintf(&b, "// %s returns the component as designed.\nfunc %s() %s {\n\tvar m %s\n\t%s\n\treturn m\n}\n\n", mi.ctor, mi.ctor, mi.typ, mi.typ, strings.Join(ctor, "\n\t"))
 	if f := initFunc(mi, "the component"); f != "" {
@@ -454,6 +466,9 @@ func (g *generator) keyedBindings(s *doc.Screen, bs []*doc.Binding) ([]*doc.Bind
 			out = append(out, b)
 			keys[b] = b.Keys
 			continue
+		}
+		if b.Event.Name == doc.EventRest {
+			continue // fired by a spring, not a key
 		}
 		n, _ := resolveWidget(g.reg, g.doc, s, b.Event.Path)
 		if ev := g.reg.Kind(n.Kind).Widget.event(b.Event.Name); ev.trigger == onKey && g.wiredBindings(s)[b] {
@@ -597,6 +612,9 @@ type screenGen struct {
 	// quitClaim is set when a widget of its focus order can keep ctrl+c (a
 	// form whose abort key it is).
 	quitClaim bool
+	// animates is set when it has springs or widgets that animate
+	// themselves: it has shown, and frames reach it while it is shown.
+	animates bool
 }
 
 // keyHelper returns the name of the function that lists the keys a kind of
@@ -631,6 +649,11 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 	e.model = mi
 	e.currentComp = ""
 	sg := &screenGen{base: e.base, s: s, info: info, model: mi, sized: e.gen.a.screenSized(s), ctrlC: bindsKey(s.Keys, quitKey)}
+	e.screenConst = info.Const
+	e.overlayRoots = map[*doc.Node]bool{}
+	for _, o := range s.Overlays {
+		e.overlayRoots[o] = true
+	}
 
 	keys := km.screen[s.ID]
 	e.keys = "appKeys"
@@ -671,9 +694,20 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		}
 	}
 	ret := map[*doc.Node]string{}
+	// The springs of the screen, and those of each overlay: an overlay that
+	// holds some gets a method that starts them as it shows.
+	allMovers := e.screenMovers(s)
+	moversIn := map[*doc.Node][]smover{}
+	for _, mv := range allMovers {
+		if mv.overlay != nil {
+			moversIn[mv.overlay] = append(moversIn[mv.overlay], mv)
+		}
+	}
 	for _, o := range s.Overlays {
-		if len(stopsIn[o]) > 0 && overlayToggled(s, o.ID, wired) {
+		if (len(stopsIn[o]) > 0 || len(moversIn[o]) > 0) && overlayToggled(s, o.ID, wired) {
 			toggle[o] = unique("toggle"+upperCamel(e.ident(o)), mi.members)
+		}
+		if len(stopsIn[o]) > 0 && toggle[o] != "" {
 			ret[o] = uniqueField(e.ident(o)+"Return", mi.members)
 		}
 	}
@@ -702,12 +736,32 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		return stmts, sizes, expr
 	}
 	stmts, rsizes, rootExpr := node(s.Root, true)
-	resize = append(resize, rsizes...)
-	lines = append(lines, stmts...)
+	rootGuard := ""
+	if !e.gen.reg.Kind(s.Root.Kind).Container {
+		rootGuard = e.sizeGuard(s.Root)
+	}
+	switch {
+	case rootGuard != "":
+		// A spring moves its size: at 0 or less it draws nothing.
+		if len(rsizes) > 0 {
+			resize = append(resize, "if "+rootGuard+" > 0 {\n"+strings.Join(rsizes, "\n")+"\n}")
+		}
+	default:
+		resize = append(resize, rsizes...)
+	}
 	if len(s.Overlays) == 0 {
+		if rootGuard != "" {
+			lines = append(lines, "if "+rootGuard+" <= 0 {\n\t\treturn \"\"\n\t}")
+		}
+		lines = append(lines, stmts...)
 		lines = append(lines, "return "+rootExpr)
 	} else {
-		lines = append(lines, "base := "+rootExpr)
+		if rootGuard != "" {
+			lines = append(lines, "base := \"\"\nif "+rootGuard+" > 0 {\n"+strings.Join(append(append([]string(nil), stmts...), "base = "+rootExpr), "\n")+"\n}")
+		} else {
+			lines = append(lines, stmts...)
+			lines = append(lines, "base := "+rootExpr)
+		}
 		dynamic := len(mi.show) > 0
 		if dynamic {
 			lines = append(lines, "layers := []*lipgloss.Layer{lipgloss.NewLayer(base)}")
@@ -716,6 +770,13 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		for i, o := range s.Overlays {
 			name := e.varName(o)
 			ostmts, osizes, oexpr := node(o, false)
+			oguard := ""
+			if !e.gen.reg.Kind(o.Kind).Container {
+				oguard = e.sizeGuard(o)
+			}
+			if oguard != "" && len(osizes) > 0 {
+				osizes = []string{"if " + oguard + " > 0 {\n" + strings.Join(osizes, "\n") + "\n}"}
+			}
 			if f := mi.show[o]; f != "" && len(osizes) > 0 {
 				resize = append(resize, "if m."+f+" {\n"+strings.Join(osizes, "\n")+"\n}")
 			} else {
@@ -724,14 +785,29 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 			k := e.gen.reg.Kind(o.Kind)
 			p := props{node: o, kind: k}
 			x, y := overlayCode(p.String("anchor"), name, p.Int("offsetX"), p.Int("offsetY"))
+			draw := append(append([]string(nil), ostmts...), name+" := "+oexpr)
+			if oguard != "" {
+				// A spring moves its size: at 0 or less it draws nothing.
+				draw = []string{name + " := \"\"\nif " + oguard + " > 0 {\n" + strings.Join(append(append([]string(nil), ostmts...), name+" = "+oexpr), "\n") + "\n}"}
+			}
+			if mo := o.Motion; mo != nil && (mo.Prop == doc.MoveX || mo.Prop == doc.MoveY) {
+				// Its spring moves it on the screen, which cuts it.
+				ux, uy := overlayPlaceCode(p.String("anchor"), name, p.Int("offsetX"), p.Int("offsetY"))
+				if mo.Prop == doc.MoveX {
+					ux += "+" + e.cellsOf(o)
+				} else {
+					uy += "+" + e.cellsOf(o)
+				}
+				x, y = e.localVar(name+"X"), e.localVar(name+"Y")
+				draw = append(draw, fmt.Sprintf("%s, %s, %s := %s(%s, %s, %s, m.width, m.height)", name, x, y, e.gen.useMotion("Cut"), name, ux, uy))
+			}
 			layer := fmt.Sprintf("lipgloss.NewLayer(%s).\n\t\t\tX(%s).\n\t\t\tY(%s).\n\t\t\tZ(%d)", name, x, y, i+1)
 			if !dynamic {
-				lines = append(lines, ostmts...)
-				lines = append(lines, name+" := "+oexpr)
+				lines = append(lines, draw...)
 				layers = append(layers, layer)
 				continue
 			}
-			block := append(append([]string(nil), ostmts...), name+" := "+oexpr, "layers = append(layers, "+layer+")")
+			block := append(draw, "layers = append(layers, "+layer+")")
 			if f := mi.show[o]; f != "" {
 				lines = append(lines, "if m."+f+" {\n"+strings.Join(block, "\n")+"\n}")
 			} else {
@@ -771,6 +847,10 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 			fmt.Fprintf(&b, "\t// %s is the place in the focus order the keyboard goes back to when\n\t// the overlay %s hides (-1: the next widget on screen).\n\t%s int\n", f, e.overlayName(o), f)
 		}
 	}
+	movers := e.screenMovers(s)
+	if len(movers) > 0 {
+		b.WriteString("\t// loop counts the loops of frames that move the springs of the screen,\n\t// and framing tells that a frame is on its way (see animate).\n\tloop    int\n\tframing bool\n")
+	}
 	if len(mi.nodes) > 0 {
 		b.WriteString("\n")
 		for _, n := range mi.nodes {
@@ -778,6 +858,7 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		}
 		e.contentFields(&b, mi)
 	}
+	e.motionFields(&b, mi)
 	b.WriteString("}\n\n")
 
 	// Focus: the widgets in overlays that can be hidden take the keyboard
@@ -887,6 +968,9 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		}
 		cases = append(cases, "case "+typ+":\n"+strings.Join(lines, "\n"))
 	}
+	if len(movers) > 0 {
+		cases = append(cases, "case frameMsg:\n\t\tm, cmd = m.frame(msg)")
+	}
 	if len(mi.updates) > 0 {
 		cases = append(cases, "default:\n\t\tm, cmd = m.updateAll(msg)")
 	}
@@ -977,7 +1061,7 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 				continue
 			}
 			for _, o := range s.Overlays {
-				if o.ID != k.Target || toggle[o] == "" {
+				if o.ID != k.Target || toggle[o] == "" || len(stopsIn[o]) == 0 {
 					continue
 				}
 				var holds []string
@@ -1150,12 +1234,54 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 			continue
 		}
 		idx := stopsIn[o]
+		if movers := moversIn[o]; len(movers) > 0 {
+			// It holds springs: those that appear from somewhere start
+			// there as it shows, and what was moving when it hid goes on.
+			var appear []string
+			for _, mv := range movers {
+				if from := mv.node.Motion.From; from != nil {
+					appear = append(appear, mv.expr+"."+e.gen.useMotion("Appear")+"("+strconv.Itoa(*from)+")")
+				}
+			}
+			shown := append(appear, "var next tea.Cmd", "if m.moving() {\n\t\t\tnext = m.animate()\n\t\t}")
+			comment := fmt.Sprintf("// %s shows or hides the overlay %s. Shown, the blocks in it\n// that appear from somewhere start there", f, e.overlayName(o))
+			hide := "return nil"
+			if len(idx) > 0 {
+				var cases []string
+				for _, i := range idx {
+					cases = append(cases, strconv.Itoa(i))
+				}
+				comment += ", and it takes the keyboard; hidden,\n// it gives the keyboard back to the widget that had it before, or to the\n// next one on screen."
+				shown = append(shown, "m."+ret[o]+" = m.focus", fmt.Sprintf("return tea.Batch(next, m.setFocus(%d, 1))", idx[0]))
+				hide = fmt.Sprintf("switch m.focus {\n\tcase %s:\n\t\tif m.%[2]s < 0 {\n\t\t\treturn m.setFocus(m.focus+1, 1)\n\t\t}\n\t\treturn m.setFocus(m.%[2]s, 1)\n\t}\n\treturn nil", strings.Join(cases, ", "), ret[o])
+			} else {
+				comment += "."
+				shown = append(shown, "return next")
+			}
+			fmt.Fprintf(&b, "%s\nfunc (m *%s) %s() tea.Cmd {\n\tm.%[4]s = !m.%[4]s\n\tif m.%[4]s {\n\t\t%[5]s\n\t}\n\t%[6]s\n}\n\n",
+				comment, t, f, mi.show[o], strings.Join(shown, "\n\t\t"), hide)
+			continue
+		}
 		var cases []string
 		for _, i := range idx {
 			cases = append(cases, strconv.Itoa(i))
 		}
 		fmt.Fprintf(&b, "// %s shows or hides the overlay %s. Shown, it takes the keyboard;\n// hidden, it gives the keyboard back to the widget that had it before, or\n// to the next one on screen.\nfunc (m *%s) %s() tea.Cmd {\n\tm.%[5]s = !m.%[5]s\n\tif m.%[5]s {\n\t\tm.%[8]s = m.focus\n\t\treturn m.setFocus(%[6]d, 1)\n\t}\n\tswitch m.focus {\n\tcase %[7]s:\n\t\tif m.%[8]s < 0 {\n\t\t\treturn m.setFocus(m.focus+1, 1)\n\t\t}\n\t\treturn m.setFocus(m.%[8]s, 1)\n\t}\n\treturn nil\n}\n\n",
 			f, e.overlayName(o), t, f, mi.show[o], idx[0], strings.Join(cases, ", "), ret[o])
+	}
+	// The springs of the screen and its loop of frames, and what goes on as
+	// the screen shows.
+	if e.gen.a.animates(roots...) {
+		var rest []restCode
+		for _, ev := range evs {
+			if ev.ev.trigger != onRest {
+				continue
+			}
+			rest = append(rest, restCode{node: ev.node, insts: ev.insts, at: ev.b.b.Event.At, expr: motionExpr(mi, e.gen, ev.insts, ev.node),
+				comment: e.eventSentence(ev), stmts: e.actionNext(s, ev.b.b, handlerName[ev.b.b], toggle)})
+		}
+		e.motionMethods(&b, t, allMovers, rest, e.resumeCode(mi, "m"))
+		sg.animates = true
 	}
 	b.WriteString(sg.takeReply)
 	if sg.wheel {
@@ -1221,7 +1347,7 @@ func (e *Emitter) recordWidgets(s *doc.Screen, mi *modelInfo) {
 // and moves between them, the messages that move between screens, and main.
 func (g *generator) mainFile(design string, screens []*screenGen, km *keyMaps) (string, error) {
 	members := map[string]bool{}
-	for _, m := range []string{"current", "history", "Init", "Update", "View", "keyPress", "updateScreen", "takesKey", "resize", "show", "back", "wheel"} {
+	for _, m := range []string{"current", "history", "Init", "Update", "View", "keyPress", "updateScreen", "takesKey", "resize", "show", "back", "wheel", "shown", "frame"} {
 		members[m] = true
 	}
 	var handlers []*doc.Binding
@@ -1239,12 +1365,22 @@ func (g *generator) mainFile(design string, screens []*screenGen, km *keyMaps) (
 		v.expr = strings.Replace(v.expr, "\x00", "a."+screenFieldOf(screens, strings.SplitN(k, " ", 2)[0]), 1)
 		g.widgets[k] = v
 	}
-	anyTakes, anySized, anyWheel, quitClaim := false, false, false, false
+	anyTakes, anySized, anyWheel, quitClaim, animates := false, false, false, false, false
 	for _, s := range screens {
 		anyTakes = anyTakes || s.takes
 		anySized = anySized || s.sized
 		anyWheel = anyWheel || s.wheel
 		quitClaim = quitClaim || s.quitClaim
+		animates = animates || s.animates
+	}
+	// What moves: springs (frames of the app's own), progress bars (frames
+	// of Bubbles'), or both.
+	springs, bars := false, false
+	for _, s := range screens {
+		springs = springs || e0springs(g, s.s)
+	}
+	for _, s := range screens {
+		bars = bars || s.animates && g.barsOn(s.s)
 	}
 
 	var b strings.Builder
@@ -1286,6 +1422,38 @@ func (g *generator) mainFile(design string, screens []*screenGen, km *keyMaps) (
 `)
 	}
 
+	if springs {
+		g.useMotion("FrameRate")
+		b.WriteString(`// frameMsg is the next frame of the springs of a screen: loop tells the
+// screen's current loop of frames from one it left (see animate).
+type frameMsg struct {
+	screen screenID
+	loop   int
+}
+
+// nextFrame is the command that asks for the next frame of the springs of a
+// screen, a frame from now.
+func nextFrame(s screenID, loop int) tea.Cmd {
+	return tea.Tick(time.Second/` + g.motionUsed["FrameRate"] + `, func(time.Time) tea.Msg {
+		return frameMsg{screen: s, loop: loop}
+	})
+}
+
+`)
+	}
+	if animates {
+		g.declNames["started"] = "started"
+		b.WriteString(`// startedMsg tells the app that the program started: the screen it shows is
+// shown for the first time.
+type startedMsg struct{}
+
+// started is the command that tells the app the program started.
+func started() tea.Msg {
+	return startedMsg{}
+}
+
+`)
+	}
 	b.WriteString("// app shows one screen at a time. Key presses and pastes go to the screen\n// shown, after the key bindings; every other message goes to every screen,\n// so that each keeps the terminal size and its spinners keep turning.\ntype app struct {\n\tcurrent screenID   // the screen shown\n\thistory []screenID // the screens shown before, the last one first to come back\n\n")
 	for _, s := range screens {
 		fmt.Fprintf(&b, "\t%s %s\n", s.field, s.info.Type)
@@ -1300,10 +1468,16 @@ func (g *generator) mainFile(design string, screens []*screenGen, km *keyMaps) (
 		}
 	}
 	fmt.Fprintf(&b, "// newApp returns the app on its start screen.\nfunc newApp(start screenID) app {\n\treturn app{\n\t\t%s,\n\t}\n}\n\n", strings.Join(fields, ",\n\t\t"))
-	switch len(inits) {
-	case 0:
+	if animates {
+		inits = append(inits, "started")
+		fmt.Fprintf(&b, "// Init starts what the screens need, and tells the app the program\n// started: what moves on the first screen starts there.\nfunc (a app) Init() tea.Cmd {\n\treturn %s\n}\n\n", batchOf(inits))
+		inits = nil
+	}
+	switch {
+	case animates:
+	case len(inits) == 0:
 		b.WriteString("// Init starts nothing: no screen has a spinner or a blinking cursor.\nfunc (a app) Init() tea.Cmd {\n\treturn nil\n}\n\n")
-	case 1:
+	case len(inits) == 1:
 		fmt.Fprintf(&b, "// Init starts what the screens need.\nfunc (a app) Init() tea.Cmd {\n\treturn %s\n}\n\n", inits[0])
 	default:
 		fmt.Fprintf(&b, "// Init starts what the screens need.\nfunc (a app) Init() tea.Cmd {\n\treturn tea.Batch(%s)\n}\n\n", strings.Join(inits, ", "))
@@ -1329,6 +1503,17 @@ func (g *generator) mainFile(design string, screens []*screenGen, km *keyMaps) (
 	if anySized {
 		resizeCall = "\ta.resize()\n"
 	}
+	moves := "\n\tcase showScreenMsg:\n\t\ta = a.show(msg.screen)\n\tcase backMsg:\n\t\ta = a.back()"
+	if animates {
+		var frames []string
+		if springs {
+			frames = append(frames, "frameMsg")
+		}
+		if bars {
+			frames = append(frames, "progress.FrameMsg")
+		}
+		moves = "\n\tcase showScreenMsg:\n\t\ta, cmd = a.show(msg.screen)\n\tcase backMsg:\n\t\ta, cmd = a.back()\n\tcase startedMsg:\n\t\ta, cmd = a.shown()\n\tcase " + strings.Join(frames, ", ") + ":\n\t\t// Only the screen shown moves: a frame of another one is dropped.\n\t\ta, cmd = a.frame(msg)"
+	}
 	fmt.Fprintf(&b, `// Update passes key presses and pastes to the screen shown, after the key
 // bindings, moves between screens, and passes every other message to every
 // screen.
@@ -1338,18 +1523,14 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		a, cmd = a.keyPress(msg)
 	case %s:
-		a, cmd = a.updateScreen(msg)%s
-	case showScreenMsg:
-		a = a.show(msg.screen)
-	case backMsg:
-		a = a.back()
+		a, cmd = a.updateScreen(msg)%s%s
 	default:
 		%s
 	}
 %s	return a, cmd
 }
 
-`, "tea.PasteMsg", wheelCase, all, resizeCall)
+`, "tea.PasteMsg", wheelCase, moves, all, resizeCall)
 
 	// keyPress
 	var body []string
@@ -1487,8 +1668,22 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		fmt.Fprintf(&b, "func (a app) View() tea.View {\n\tvar content string\n\tswitch a.current {\n\t%s\n\t}\n\tv := tea.NewView(content)\n\tv.AltScreen = true%s\n\treturn v\n}\n\n", strings.Join(cs, "\n\t"), mouse)
 	}
-	b.WriteString("// show shows a screen, and keeps the one it leaves for back.\nfunc (a app) show(s screenID) app {\n\tif s != a.current {\n\t\ta.history = append(a.history, a.current)\n\t\ta.current = s\n\t}\n\treturn a\n}\n\n")
-	b.WriteString("// back shows the screen shown before the current one, if any.\nfunc (a app) back() app {\n\tif n := len(a.history); n > 0 {\n\t\ta.current, a.history = a.history[n-1], a.history[:n-1]\n\t}\n\treturn a\n}\n\n")
+	if animates {
+		b.WriteString("// show shows a screen, and keeps the one it leaves for back.\nfunc (a app) show(s screenID) (app, tea.Cmd) {\n\tif s == a.current {\n\t\treturn a, nil\n\t}\n\ta.history = append(a.history, a.current)\n\ta.current = s\n\treturn a.shown()\n}\n\n")
+		b.WriteString("// back shows the screen shown before the current one, if any.\nfunc (a app) back() (app, tea.Cmd) {\n\tn := len(a.history)\n\tif n == 0 {\n\t\treturn a, nil\n\t}\n\ta.current, a.history = a.history[n-1], a.history[:n-1]\n\treturn a.shown()\n}\n\n")
+		var cs, fs []string
+		for _, s := range screens {
+			if s.animates {
+				cs = append(cs, fmt.Sprintf("case %s:\n\t\ta.%[2]s, cmd = a.%[2]s.shown()", s.info.Const, s.field))
+				fs = append(fs, fmt.Sprintf("case %s:\n\t\ta.%[2]s, cmd = a.%[2]s.Update(msg)", s.info.Const, s.field))
+			}
+		}
+		fmt.Fprintf(&b, "// shown tells the screen shown that it is: what appears there starts, and\n// what was moving when it was left goes on.\nfunc (a app) shown() (app, tea.Cmd) {\n\tvar cmd tea.Cmd\n\tswitch a.current {\n\t%s\n\t}\n\treturn a, cmd\n}\n\n", strings.Join(cs, "\n\t"))
+		fmt.Fprintf(&b, "// frame passes a frame to the screen shown: the others do not move, and\n// what moves there goes on when they show again.\nfunc (a app) frame(msg tea.Msg) (app, tea.Cmd) {\n\tvar cmd tea.Cmd\n\tswitch a.current {\n\t%s\n\t}\n\treturn a, cmd\n}\n\n", strings.Join(fs, "\n\t"))
+	} else {
+		b.WriteString("// show shows a screen, and keeps the one it leaves for back.\nfunc (a app) show(s screenID) app {\n\tif s != a.current {\n\t\ta.history = append(a.history, a.current)\n\t\ta.current = s\n\t}\n\treturn a\n}\n\n")
+		b.WriteString("// back shows the screen shown before the current one, if any.\nfunc (a app) back() app {\n\tif n := len(a.history); n > 0 {\n\t\ta.current, a.history = a.history[n-1], a.history[:n-1]\n\t}\n\treturn a\n}\n\n")
+	}
 
 	// The key lists of the widgets that keep keys.
 	for _, k := range g.keyKinds {
@@ -1558,6 +1753,13 @@ func stopExprOf(mi *modelInfo, g *generator, insts []*doc.Node, n *doc.Node) str
 // eventWhat says what fires an event binding: "the item of the list "Files"
 // is chosen (enter)".
 func (e *Emitter) eventWhat(ev eventBinding) string {
+	if ev.ev.trigger == onRest {
+		name := e.nameOfNode(ev.node)
+		if ev.node.Name == "" {
+			name = motionExpr(e.model, e.gen, ev.insts, ev.node)
+		}
+		return "the block " + name + " " + restWhat(ev.b.b.Event.At)
+	}
 	// An unnamed widget is named by its field (through the instances that
 	// hold it), which the code has.
 	name := e.nameOfNode(ev.node)
@@ -1632,6 +1834,9 @@ func (e *Emitter) actionReturn(s *doc.Screen, b *doc.Binding, handler, args, pri
 			cmd = e.gen.replyCall(n, e.gen.replyAddr(e.base+"."+strings.TrimPrefix(expr, "m."), ""), expr, cmd)
 		}
 		return strings.Join(append(out, ret(cmd)), "\n")
+	case doc.ActionAnimate:
+		stmts, cmd := e.animateStmts(s, b)
+		return strings.Join(append(stmts, "next := "+cmd, ret("next")), "\n")
 	case doc.ActionNone:
 		if prior == "" {
 			return "return m." + handler + "(" + args + ")"
@@ -1639,6 +1844,59 @@ func (e *Emitter) actionReturn(s *doc.Screen, b *doc.Binding, handler, args, pri
 		return "var next tea.Cmd\nm, next = m." + handler + "(" + args + ")\n" + ret("next")
 	}
 	return ret("nil")
+}
+
+// actionNext writes the statements that run a binding's action on a
+// screen model and set next to its command, without returning: the events
+// of springs that came to rest in one frame each run theirs.
+func (e *Emitter) actionNext(s *doc.Screen, b *doc.Binding, handler string, toggle map[*doc.Node]string) string {
+	switch b.Action {
+	case doc.ActionFocusNext, doc.ActionFocusPrev:
+		if len(e.gen.a.focusOrder(s)) == 0 {
+			return "// No widget on this screen takes the keyboard."
+		}
+		if b.Action == doc.ActionFocusNext {
+			return "next = m.focusNext()"
+		}
+		return "next = m.focusPrev()"
+	case doc.ActionOverlay:
+		for _, o := range s.Overlays {
+			if o.ID != b.Target {
+				continue
+			}
+			if f := toggle[o]; f != "" {
+				return "next = m." + f + "()"
+			}
+			f := e.model.show[o]
+			return "m." + f + " = !m." + f
+		}
+	case doc.ActionScreen:
+		return "next = showScreen(" + e.gen.screenConsts[b.Target] + ")"
+	case doc.ActionBack:
+		return "next = goBack"
+	case doc.ActionQuit:
+		return "next = tea.Quit"
+	case doc.ActionWidget:
+		n, insts := resolveWidget(e.gen.reg, e.gen.doc, s, b.Target)
+		k := e.gen.reg.Kind(n.Kind)
+		expr := stopExprOf(e.model, e.gen, insts, n)
+		stmts, cmd := k.Widget.verb(b.Verb).code(props{node: n, kind: k}, b)
+		var out []string
+		for _, st := range stmts {
+			out = append(out, fill(st, expr, ""))
+		}
+		cmd = fill(cmd, expr, "")
+		if e.gen.hasReplies(n) {
+			cmd = e.gen.replyCall(n, e.gen.replyAddr(e.base+"."+strings.TrimPrefix(expr, "m."), ""), expr, cmd)
+		}
+		return strings.Join(append(out, "next = "+cmd), "\n")
+	case doc.ActionAnimate:
+		stmts, cmd := e.animateStmts(s, b)
+		return strings.Join(append(stmts, "next = "+cmd), "\n")
+	case doc.ActionNone:
+		return "m, next = m." + handler + "()"
+	}
+	return ""
 }
 
 // usesAction reports whether a binding of the document, at app or screen
@@ -1681,7 +1939,7 @@ func (g *generator) wiredBindings(s *doc.Screen) map[*doc.Binding]bool {
 		w[b] = b.Event == nil
 	}
 	for _, ev := range g.a.eventBindings(s, g.a.focusOrder(s)) {
-		w[ev.b.b] = ev.ev.trigger == onMsg || ev.ev.trigger == onEdge || ev.stop >= 0
+		w[ev.b.b] = ev.ev.trigger == onMsg || ev.ev.trigger == onEdge || ev.ev.trigger == onRest || ev.stop >= 0
 	}
 	g.wired[s] = w
 	return w
