@@ -37,6 +37,12 @@
   // Warnings about a prop show under its field; the others at the top.
   const warnings = $derived(allWarnings.filter((w) => !w.prop).map((w) => w.message));
   const propWarnings = (name: string) => allWarnings.filter((w) => w.prop === name).map((w) => w.message);
+  // The name the export gives a form field's value.
+  const goName = $derived.by(() => {
+    const r = editor.result;
+    if (!place || !('ok' in r)) return undefined;
+    return r.ok.goNames?.[place.node.id];
+  });
   const box = $derived.by(() => {
     const r = editor.result;
     if (!place || !('ok' in r)) return undefined;
@@ -194,6 +200,11 @@
           {kind.label} of <button class="link" onclick={() => editor.select(owner.id)}>{nodeLabel(editor.doc, owner, editor.kind(owner.kind))}</button>. Drag it in the layers to
           move it.
         </p>
+        {#if goName}
+          <p class="note" data-testid="go-name">
+            In Go: <code>values.{goName}</code>{#if !place.node.name}, from its title; a layer name of its own names it instead{/if}.
+          </p>
+        {/if}
       {/if}
       {#if instanceOf}
         <p class="note">

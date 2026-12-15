@@ -121,12 +121,18 @@ async function runWasm(base: string, file: string, what: string, ready: (resolve
     throw await assetError(url, what, 0);
   }
   if (!res.ok) throw await assetError(url, what, res.status);
-  let bytes = await res.arrayBuffer();
-  // Some servers send .gz files with Content-Encoding: gzip, and the
-  // browser has already inflated them.
-  const head = new Uint8Array(bytes, 0, 2);
-  if (head[0] === 0x1f && head[1] === 0x8b) {
-    bytes = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  let bytes: ArrayBuffer;
+  try {
+    bytes = await res.arrayBuffer();
+    // Some servers send .gz files with Content-Encoding: gzip, and the
+    // browser has already inflated them.
+    const head = new Uint8Array(bytes, 0, 2);
+    if (head[0] === 0x1f && head[1] === 0x8b) {
+      bytes = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    }
+  } catch (e) {
+    console.error(`${what}:`, e);
+    throw new AssetError(`${what} did not arrive whole (the download may have been cut short)`, false);
   }
   const go = new window.Go!();
   const started = new Promise<void>((resolve) => ready(resolve));

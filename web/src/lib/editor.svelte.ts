@@ -368,6 +368,9 @@ export class Editor {
 
   /** Renders what a frame missed with Glamour (loading it the first time), then calls then. */
   private async renderExternal(missing: ExternalRequest[], then: () => void) {
+    // Once the renderer failed, only Retry loads it again: a frame does not
+    // download it anew.
+    if (this.markdown?.state === 'failed') return;
     const todo = missing.filter((m) => !this.external.has(m.key) && !this.rendering.has(m.key));
     if (!todo.length) return;
     todo.forEach((m) => this.rendering.add(m.key));
@@ -865,8 +868,9 @@ export class Editor {
     const holder = this.kind(over.node.kind)?.owns ? over.node : over.parent;
     const owns = holder ? this.kind(holder.kind) : undefined;
     if (owns?.owns) {
-      const parts = this.partsOf(owns.name).map((k) => k.label.toLowerCase());
-      return `A ${owns.label.toLowerCase()} holds only its ${parts.join(' and ')}: ${kind.label.toLowerCase()} goes outside the form`;
+      const parts = this.partsOf(owns.name);
+      const what = parts.length === 1 ? parts[0].label.toLowerCase() + 's' : 'fields';
+      return `A ${owns.label.toLowerCase()} holds only ${what}: a ${kind.label.toLowerCase()} goes outside the form`;
     }
     return 'It cannot go there';
   }

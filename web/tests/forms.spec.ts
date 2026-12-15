@@ -82,7 +82,7 @@ test('build a form: a group, each kind of field, options, a second group shown w
     ['Pro', 'pro'],
   ]) {
     await options.getByRole('button', { name: '+ Option' }).click();
-    const n = await options.locator('.item').count();
+    const n = await options.locator('.item:not(.head)').count();
     await options.getByLabel(`Label ${n}`).fill(label);
     await options.getByLabel(`Value ${n}`).fill(value);
   }
@@ -193,7 +193,7 @@ test('the forms sample: every panel at 1440x900, two forms and copies in Play, a
   await expect(screenKeys(page)).toContainText('Signup: start again');
   await page.screenshot({ path: testInfo.outputPath('forms-screen.png') });
   await layer(page, 'Plan').click();
-  await expect(page.getByRole('group', { name: 'Options' }).locator('.item')).toHaveCount(3);
+  await expect(page.getByRole('group', { name: 'Options' }).locator('.item:not(.head)')).toHaveCount(3);
   await page.screenshot({ path: testInfo.outputPath('forms-select.png') });
   await page.getByRole('button', { name: 'Feedback', exact: true }).click();
   await page.getByRole('button', { name: '▶ Play' }).click();

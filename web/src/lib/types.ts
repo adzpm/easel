@@ -199,6 +199,8 @@ export interface RenderResult {
   missing?: ExternalRequest[];
   /** The keys of the external content the frame drew: give them again with the next render. */
   external?: string[];
+  /** The Go names the export gives the fields of the frame's forms (their values), by node ID. */
+  goNames?: Record<string, string>;
 }
 
 /** Content the core asks another module for (core.ExternalRequest). */

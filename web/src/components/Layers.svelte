@@ -88,7 +88,7 @@
     if (root && holds(root.id) && (!moving || !isAncestor(moving, root.id))) {
       return { zone: 'layers', parentId: root.id, index: root.children?.length ?? 0, row: { id: root.id, pos: 'inside', depth: 0 } };
     }
-    return null;
+    return root ? editor.refusedDrop(item, root.id, 'layers') : null;
   }
 
   // Dragging a row to the top or bottom edge of the tree scrolls it, faster
