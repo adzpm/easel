@@ -1277,7 +1277,7 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 			if ev.ev.trigger != onRest {
 				continue
 			}
-			rest = append(rest, restCode{node: ev.node, insts: ev.insts, at: ev.b.b.Event.At, expr: motionExpr(mi, e.gen, ev.insts, ev.node),
+			rest = append(rest, restCode{at: ev.b.b.Event.At, expr: motionExpr(mi, e.gen, ev.insts, ev.node),
 				comment: e.eventSentence(ev), stmts: e.actionNext(s, ev.b.b, handlerName[ev.b.b], toggle)})
 		}
 		e.motionMethods(&b, t, allMovers, rest, e.resumeCode(mi, "m"))

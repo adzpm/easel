@@ -361,3 +361,78 @@ func TestMotionNames(t *testing.T) {
 	d := loadDocs(t, "testdata/adversarial/motion_names.json")["motion_names"]
 	checkInvariant(t, d, run{name: "moves", start: "s_frame", events: seq(resize(60, 12), wait(100), keys("f2", "f3"), wait(40), keys("f4", "f5"), wait(300), keys("f3"), ticks(10), keys("f2", "f5", "f4"), wait(4000))})
 }
+
+// TestRestEventsOfEveryCombination: the came-to-rest events of a screen,
+// for every combination of which copy of a component placed twice they
+// are on (the first, the second, both), where (anywhere, home, away, home
+// and away on one block), and an action that writes nothing (the keyboard
+// moving on a screen where no widget takes it), with a spring of the
+// screen itself beside them. Each screen is one combination; the exports
+// compile, lint and hold the invariant, and each copy's event fires on
+// its own copy's rest (the binding's overlay counts the firings). An
+// emitter that read one copy's rest for the other, or declared a rest it
+// did not read, fails here.
+func TestRestEventsOfEveryCombination(t *testing.T) {
+	type ev struct{ copy, at, action string }
+	combos := [][]ev{
+		{{"c1", "", "overlay"}},
+		{{"c2", "away", "overlay"}},
+		{{"c1", "", "overlay"}, {"c2", "", "focusNext"}},
+		{{"c1", "home", "overlay"}, {"c1", "away", "none"}},
+		{{"c1", "away", "focusNext"}, {"c2", "home", "overlay"}, {"c2", "away", "none"}},
+		{{"c2", "", "focusNext"}},
+		{{"self", "", "overlay"}, {"c2", "", "overlay"}},
+	}
+	var screens []string
+	var runs []run
+	for i, c := range combos {
+		var bindings []string
+		for j, e := range c {
+			path := fmt.Sprintf("s%d_%s/n_box", i, e.copy)
+			if e.copy == "self" {
+				path = fmt.Sprintf("s%d_self", i)
+			}
+			at := ""
+			if e.at != "" {
+				at = fmt.Sprintf(`,"at":%q`, e.at)
+			}
+			target := ""
+			if e.action == "overlay" {
+				target = fmt.Sprintf(`,"target":"s%d_o"`, i)
+			}
+			bindings = append(bindings, fmt.Sprintf(`{"id":"s%d_e%d","name":"Rest %d","event":{"path":%q,"name":"rest"%s},"action":%q%s}`, i, j, j, path, at, e.action, target))
+		}
+		bindings = append(bindings,
+			fmt.Sprintf(`{"id":"s%d_k1","name":"Away one","keys":["f2"],"action":"animate","target":"s%d_c1/n_box","verb":"toggle","value":7}`, i, i),
+			fmt.Sprintf(`{"id":"s%d_k2","name":"Away two","keys":["f3"],"action":"animate","target":"s%d_c2/n_box","verb":"toggle","value":5}`, i, i),
+			fmt.Sprintf(`{"id":"s%d_k3","name":"Self","keys":["f4"],"action":"animate","target":"s%d_self","verb":"toggle","value":3}`, i, i))
+		screens = append(screens, fmt.Sprintf(`{"id":"s%[1]d","name":"S%[1]d","root":{"id":"s%[1]d_r","kind":"container","children":[
+			{"id":"s%[1]d_c1","kind":"instance","props":{"component":"c_box"}},
+			{"id":"s%[1]d_c2","kind":"instance","props":{"component":"c_box"}},
+			{"id":"s%[1]d_self","kind":"text","props":{"text":"self"},"motion":{"prop":"x","frequency":12,"damping":1}}]},
+			"overlays":[{"id":"s%[1]d_o","kind":"text","props":{"text":"fired","hidden":true}}],
+			"keys":[%[2]s]}`, i, strings.Join(bindings, ",")))
+		runs = append(runs, run{name: fmt.Sprintf("S%d rests", i), start: fmt.Sprintf("s%d", i), events: seq(resize(40, 8),
+			keys("f2"), wait(1200), keys("f3"), wait(1200), keys("f2", "f3"), wait(1200), keys("f4"), wait(800), keys("f2"), wait(300), keys("f2"), wait(1200))})
+	}
+	d := mustDoc(t, `{"format":"easel","version":5,"name":"t","components":[{"id":"c_box","name":"Box","root":{"id":"n_box","kind":"text","props":{"text":"box"},"motion":{"prop":"x","frequency":12,"damping":1}}}],
+		"screens":[`+strings.Join(screens, ",")+`]}`)
+	// The core: each copy's event fires on its own copy's rest. On S0 only
+	// the first copy has an event; its overlay flips with the first copy's
+	// rests alone.
+	flips := 0
+	shown := false
+	playOn(t, d, "s0", seq(resize(40, 8), keys("f3"), wait(1200), keys("f3"), wait(1200), keys("f2"), wait(1200)), func(i int, app *App) {
+		if now := !app.byID["s0"].hidden["s0_o"]; now != shown {
+			flips++
+			shown = now
+		}
+	})
+	if flips != 1 {
+		t.Fatalf("the first copy's event fired %d times over two rests of the second copy and one of its own: want 1", flips)
+	}
+	if testing.Short() {
+		return
+	}
+	checkInvariant(t, d, runs...)
+}

@@ -301,21 +301,24 @@ func (e *Emitter) motionMethods(b *strings.Builder, t string, movers []smover, r
 		}
 	}
 	rest = acting
+	// A spring's "rested" variable is declared exactly when an event reads
+	// it: both sides go by the spring's expression, which tells a block of
+	// a component placed twice in one copy from the other.
+	need := map[string]bool{}
+	for _, r := range rest {
+		need[r.expr] = true
+	}
 	var steps []string
-	rested := map[*doc.Node]string{}
+	rested := map[string]string{}
 	locals := map[string]bool{"m": true, "msg": true, "cmds": true, "next": true}
 	for _, mv := range movers {
 		step := mv.expr + "." + e.gen.useMotion("Step") + "()"
-		used := false
-		for _, r := range rest {
-			used = used || r.node == mv.node && sameInsts(r.insts, mv.insts)
-		}
-		if !used {
+		if !need[mv.expr] {
 			steps = append(steps, guarded(e.shownWhen(mv), step))
 			continue
 		}
 		v := unique(localName(lowerCamel(strings.ReplaceAll(strings.TrimPrefix(mv.expr, "m."), ".", " "), "spring")+"Rested", "rested"), locals)
-		rested[mv.node] = v
+		rested[mv.expr] = v
 		if w := e.shownWhen(mv); w != "" {
 			steps = append(steps, v+" := "+w+" && "+step)
 		} else {
@@ -324,7 +327,10 @@ func (e *Emitter) motionMethods(b *strings.Builder, t string, movers []smover, r
 	}
 	var events []string
 	for _, r := range rest {
-		cond := rested[r.node]
+		cond, ok := rested[r.expr]
+		if !ok {
+			panic("easel: a came-to-rest event of a spring the screen does not step: " + r.expr)
+		}
 		switch r.at {
 		case doc.RestHome:
 			cond += " && " + r.expr + "." + e.gen.useMotion("AtHome") + "()"
@@ -370,24 +376,10 @@ func (e *Emitter) motionMethods(b *strings.Builder, t string, movers []smover, r
 
 // restCode is a "came to rest" event binding of a screen, for frame.
 type restCode struct {
-	node    *doc.Node
-	insts   []*doc.Node
 	at      string
 	expr    string
 	comment string
 	stmts   string // the action, which sets next
-}
-
-func sameInsts(a, b []*doc.Node) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // resumeCode are the statements of shown that start again the frames of
