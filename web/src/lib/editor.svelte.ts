@@ -778,6 +778,7 @@ export class Editor {
     const droppedKeys = D.dropDanglingBindings(this.doc);
     const droppedEvents = D.pruneEvents(this.doc, (k, ev) => !!this.kind(k)?.widget?.events?.some((e) => e.name === ev));
     const droppedTells = D.pruneWidgetActions(this.doc, (k, verb) => !!this.kind(k)?.widget?.verbs?.some((v) => v.name === verb));
+    const droppedMoves = D.pruneAnimations(this.doc);
     D.pruneFocus(this.doc, (k) => !!this.kind(k)?.widget?.focusable);
     // Nothing the core rejects enters the history or the browser storage:
     // a document that does not validate could not be opened again.
@@ -802,6 +803,7 @@ export class Editor {
       droppedKeys ? `${droppedKeys} key binding${droppedKeys > 1 ? 's' : ''} that showed what was deleted` : '',
       droppedEvents ? `${droppedEvents} event binding${droppedEvents > 1 ? 's' : ''} whose widget is gone` : '',
       droppedTells ? `${droppedTells} binding${droppedTells > 1 ? 's' : ''} that told a deleted widget what to do` : '',
+      droppedMoves ? `${droppedMoves} binding${droppedMoves > 1 ? 's' : ''} that animated a block without motion` : '',
     ].filter(Boolean);
     if (removed.length) this.say(`Removed ${removed.join(' and ')}`);
     return true;

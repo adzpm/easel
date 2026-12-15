@@ -148,7 +148,27 @@ export function pruneEvents(doc: EaselDocument, hasEvent: (kind: string, event: 
     s.keys = s.keys.filter((b) => {
       if (!b.event) return true;
       const w = widgetAt(doc, s, b.event.path);
-      const ok = !!w && hasEvent(w.kind, b.event.name);
+      // "Came to rest" is the event of any block with motion.
+      const ok = !!w && (b.event.name === 'rest' ? !!w.motion : hasEvent(w.kind, b.event.name));
+      if (!ok) n++;
+      return ok;
+    });
+    if (!s.keys.length) delete s.keys;
+  }
+  return n;
+}
+
+/**
+ * Drops the bindings that animate a block when the block is gone or has no
+ * motion any more, and returns how many.
+ */
+export function pruneAnimations(doc: EaselDocument): number {
+  let n = 0;
+  for (const s of doc.screens) {
+    if (!s.keys?.some((b) => b.action === 'animate')) continue;
+    s.keys = s.keys.filter((b) => {
+      if (b.action !== 'animate') return true;
+      const ok = !!widgetAt(doc, s, b.target ?? '')?.motion;
       if (!ok) n++;
       return ok;
     });
