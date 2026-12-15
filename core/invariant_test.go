@@ -423,6 +423,9 @@ func TestEaselBehaviour(t *testing.T) {
 					if quit != s.quit {
 						t.Errorf("%s: step %d: the program quit: %t, the core: %t", r.name, i+1, quit, s.quit)
 					}
+					// The program stops here: what its commands still had to
+					// give never arrives.
+					queue = nil
 					done = true
 					break steps
 				}
@@ -434,6 +437,7 @@ func TestEaselBehaviour(t *testing.T) {
 					break
 				}
 				if crashed {
+					queue = nil
 					done = true
 					break
 				}
