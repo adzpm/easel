@@ -134,7 +134,7 @@ func (e *Emitter) setupFields(mi *modelInfo) []string {
 			continue
 		}
 		k := e.gen.reg.Kind(n.Kind)
-		p := props{node: n, kind: k}
+		p := e.gen.a.widgetProps(n)
 		e.declare(n, k.Widget.impl.decls(p))
 		addInit(fill(k.Widget.impl.initCmd(p), "m."+f, ""))
 		if k.Widget.impl.updates() {

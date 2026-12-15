@@ -113,6 +113,9 @@ func intp(v int) *int { return &v }
 type Props struct {
 	node *doc.Node
 	kind *Kind
+	// bg is the background a widget sits on: its own, or the one it
+	// inherits from its containers (see behind).
+	bg string
 }
 
 type props = Props

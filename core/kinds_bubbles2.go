@@ -8,10 +8,12 @@ import (
 	"time"
 
 	"charm.land/bubbles/v2/filepicker"
+	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/list"
 	"charm.land/bubbles/v2/paginator"
 	"charm.land/bubbles/v2/stopwatch"
 	"charm.land/bubbles/v2/table"
+	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/timer"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -160,6 +162,11 @@ func listSetup(p Props) []op[list.Model] {
 	// The delegate draws the items.
 	var dlines []string
 	var dops []func(*list.DefaultDelegate)
+	// On a background, the items carry it (see behind).
+	for _, o := range behind(list.NewDefaultItemStyles(true), p.bg, "d.Styles.") {
+		dlines = append(dlines, o.code)
+		dops = append(dops, func(d *list.DefaultDelegate) { o.apply(&d.Styles) })
+	}
 	if !p.Bool("showDescription") {
 		dlines = append(dlines, "d.ShowDescription = false")
 		dops = append(dops, func(d *list.DefaultDelegate) { d.ShowDescription = false })
@@ -191,6 +198,24 @@ func listSetup(p Props) []op[list.Model] {
 	})
 	if v := p.String("title"); v != "List" {
 		ops = append(ops, opf(func(t *T) { t.Title = v }, "\x00.Title = %s", strconv.Quote(v)))
+	}
+	// On a background, the list's own parts carry it too: its title bar,
+	// status bar, pagination and help, and its filter input (whose styles
+	// the list copied when it was made).
+	if p.bg != "" {
+		ops = append(ops, onField(behind(list.DefaultStyles(true), p.bg, fieldTok+".Styles.", "Filter"), func(t *T) *list.Styles { return &t.Styles })...)
+		ops = append(ops, onField(behind(help.New().Styles, p.bg, fieldTok+".Help.Styles."), func(t *T) *help.Styles { return &t.Help.Styles })...)
+		fops := behind(textinput.DefaultDarkStyles(), p.bg, "s.")
+		ops = append(ops, op[T]{
+			code: "s := " + fieldTok + ".FilterInput.Styles()\n" + behindCode(fops) + "\n" + fieldTok + ".FilterInput.SetStyles(s)",
+			apply: func(t *T) {
+				s := t.FilterInput.Styles()
+				for _, o := range fops {
+					o.apply(&s)
+				}
+				t.FilterInput.SetStyles(s)
+			},
+		})
 	}
 	if c := p.String("titleColor"); c != "" {
 		ops = append(ops, opf(func(t *T) { t.Styles.Title = t.Styles.Title.Background(lipgloss.Color(c)) },
@@ -363,7 +388,8 @@ func tableSetup(p Props) []op[table.Model] {
 		apply: func(t *T) { *t = table.New(table.WithColumns(cols), table.WithRows(trows)) },
 	}}
 	type S = table.Styles
-	var sops []op[S]
+	// On a background, every cell carries it (see behind).
+	sops := behind(table.DefaultStyles(), p.bg, "s.")
 	if p.Bool("headerBorder") {
 		sops = append(sops, op[S]{
 			code:  "s.Header = s.Header.BorderStyle(lipgloss.NormalBorder()).BorderBottom(true)",
@@ -434,8 +460,14 @@ func paginatorSetup(p Props) []op[paginator.Model] {
 	}
 	dot := func(prop, field string, glyph string, set func(*T, string)) {
 		if c := p.String(prop); c != "" {
-			v := lipgloss.NewStyle().Foreground(lipgloss.Color(c)).Render(glyph)
-			ops = append(ops, opf(func(t *T) { set(t, v) }, "\x00.%s = lipgloss.NewStyle().Foreground(%s).Render(%s)", field, colorCode(c), strconv.Quote(glyph)))
+			// A colored dot ends with a reset: on a background, it carries
+			// the background, as the dots after it then do (see behind).
+			st, code := lipgloss.NewStyle().Foreground(lipgloss.Color(c)), "lipgloss.NewStyle().Foreground("+colorCode(c)+")"
+			if p.bg != "" {
+				st, code = st.Background(lipgloss.Color(p.bg)), code+".Background("+colorCode(p.bg)+")"
+			}
+			v := st.Render(glyph)
+			ops = append(ops, opf(func(t *T) { set(t, v) }, "\x00.%s = %s.Render(%s)", field, code, strconv.Quote(glyph)))
 		}
 	}
 	dot("activeColor", "ActiveDot", "•", func(t *T, v string) { t.ActiveDot = v })
@@ -715,6 +747,7 @@ func filePickerSetup(p Props) []op[filepicker.Model] {
 	flag("showHidden", "ShowHidden", false, func(t *T, v bool) { t.ShowHidden = v })
 	flag("showPermissions", "ShowPermissions", true, func(t *T, v bool) { t.ShowPermissions = v })
 	flag("showSize", "ShowSize", true, func(t *T, v bool) { t.ShowSize = v })
+	ops = append(ops, onField(behind(filepicker.DefaultStyles(), p.bg, fieldTok+".Styles."), func(t *T) *filepicker.Styles { return &t.Styles })...)
 	if c := p.String("selectedColor"); c != "" {
 		for _, f := range []string{"Cursor", "Selected"} {
 			ops = append(ops, opf(func(t *T) {

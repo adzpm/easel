@@ -31,6 +31,8 @@ type analysis struct {
 	stateful  map[string]bool    // component ID -> it has widgets
 	sized     map[string]bool    // component ID -> its layout sizes widgets
 	nodeSized map[*doc.Node]bool // node -> its subtree holds widgets the layout sizes
+	// bgs holds the background each widget sits on (see widgetProps).
+	bgs map[*doc.Node]string
 }
 
 func analyze(reg *Registry, d *doc.Document) *analysis {
@@ -311,9 +313,43 @@ func (a *analysis) newModel(roots ...*doc.Node) *modelState {
 			continue
 		}
 		k := a.reg.Kind(n.Kind)
-		m.widgets[n.ID] = k.Widget.impl.newLive(props{node: n, kind: k})
+		m.widgets[n.ID] = k.Widget.impl.newLive(a.widgetProps(n))
 	}
 	return m
+}
+
+// widgetProps are the props a widget is set up from, with the background
+// it sits on: its own, or what its containers give it, as the canvas draws
+// it. A component's blocks inherit nothing from where it is placed.
+func (a *analysis) widgetProps(n *doc.Node) Props {
+	if a.bgs == nil {
+		a.bgs = map[*doc.Node]string{}
+		var walk func(n *doc.Node, inh inherit)
+		walk = func(n *doc.Node, inh inherit) {
+			k := a.reg.Kind(n.Kind)
+			if k == nil || n.Kind == "instance" {
+				return
+			}
+			b := resolveBox(n, k, inh)
+			if k.Widget != nil {
+				a.bgs[n] = b.bg
+			}
+			for _, ch := range n.Children {
+				walk(ch, b.child())
+			}
+		}
+		for _, s := range a.doc.Screens {
+			walk(s.Root, inherit{})
+			for _, o := range s.Overlays {
+				walk(o, inherit{})
+			}
+		}
+		for _, c := range a.doc.Components {
+			walk(c.Root, inherit{})
+		}
+	}
+	k := a.reg.Kind(n.Kind)
+	return Props{node: n, kind: k, bg: a.bgs[n]}
 }
 
 // copy is the model's struct value copied, as Go copies a model passed by

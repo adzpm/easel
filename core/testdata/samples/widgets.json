@@ -147,7 +147,6 @@
           "height": {
             "mode": "fill"
           },
-          "background": "#1a1b26",
           "foreground": "#c0caf5",
           "padding": [
             1,
@@ -254,7 +253,14 @@
                   "gap": 1,
                   "width": {
                     "mode": "fill"
-                  }
+                  },
+                  "background": "#1a1b26",
+                  "padding": [
+                    1,
+                    2,
+                    1,
+                    2
+                  ]
                 },
                 "children": [
                   {

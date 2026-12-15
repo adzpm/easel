@@ -236,7 +236,9 @@ func textInputSetup(p Props) []op[textinput.Model] {
 	}
 	type S = textinput.Styles
 	field := func(path string, get func(*S) *lipgloss.Style) styleField[S] { return styleField[S]{path, get} }
-	var sops []op[S]
+	// On a background, the prompt, the text and the placeholder carry it
+	// (see behind).
+	sops := behind(textinput.DefaultDarkStyles(), p.bg, "s.")
 	sops = append(sops, fg([]styleField[S]{
 		field("Focused.Prompt", func(s *S) *lipgloss.Style { return &s.Focused.Prompt }),
 		field("Blurred.Prompt", func(s *S) *lipgloss.Style { return &s.Blurred.Prompt }),
@@ -398,7 +400,8 @@ func textAreaSetup(p Props) []op[textarea.Model] {
 			field("Blurred."+name, func(s *S) *lipgloss.Style { return get(&s.Blurred) }),
 		}
 	}
-	var sops []op[S]
+	// On a background, every part of the text area carries it (see behind).
+	sops := behind(textarea.DefaultDarkStyles(), p.bg, "s.")
 	sops = append(sops, fg(both("Text", func(s *textarea.StyleState) *lipgloss.Style { return &s.Text }), p.String("textColor"), false)...)
 	sops = append(sops, fg(both("Placeholder", func(s *textarea.StyleState) *lipgloss.Style { return &s.Placeholder }), p.String("placeholderColor"), false)...)
 	sops = append(sops, fg(both("Prompt", func(s *textarea.StyleState) *lipgloss.Style { return &s.Prompt }), p.String("promptColor"), false)...)
@@ -613,6 +616,9 @@ func helpSetup(p Props) []op[help.Model] {
 			}, "\x00.Styles.%[1]s = \x00.Styles.%[1]s.Foreground(%[2]s)", f, colorCode(c)))
 		}
 	}
+	// On a background, the keys and their descriptions carry it (see
+	// behind).
+	ops = append(ops, onField(behind(help.New().Styles, p.bg, fieldTok+".Styles."), func(t *T) *help.Styles { return &t.Styles })...)
 	set(p.String("keyColor"), "ShortKey", "FullKey")
 	set(p.String("descColor"), "ShortDesc", "FullDesc")
 	set(p.String("separatorColor"), "ShortSeparator", "FullSeparator", "Ellipsis")
