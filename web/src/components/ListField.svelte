@@ -66,16 +66,19 @@
 </script>
 
 <div class="list" class:grid={!!spec.follows} class:scroll={!!spec.follows && fields.length > 5} role="group" aria-label={spec.label} style="--cols: {fields.length}">
-  {#if spec.follows && fields.length > 1 && items.length > 0}
+  <!-- Column titles, over the cells they name, once a list has items of
+       more than one field (an option's label, value and whether it is
+       selected). -->
+  {#if fields.length > 1 && items.length > 0}
     <div class="item head" aria-hidden="true">
-      {#each fields as f (f.name)}<span>{f.label}</span>{/each}
+      {#each fields as f, j (f.name)}<span class={f.type} class:first={j === 0 && !spec.follows}>{f.label}</span>{/each}
     </div>
   {/if}
   {#each items as item, i (i)}
     <div class="item">
-      {#each fields as f (f.name)}
+      {#each fields as f, j (f.name)}
         {#if f.type === 'bool'}
-          <input type="checkbox" aria-label="{f.label} {i + 1}" checked={!!item[f.name]} onchange={(e) => set(i, f.name, e.currentTarget.checked)} />
+          <span class="bool"><input type="checkbox" aria-label="{f.label} {i + 1}" checked={!!item[f.name]} onchange={(e) => set(i, f.name, e.currentTarget.checked)} /></span>
         {:else if f.type === 'int'}
           <input
             type="number"
@@ -95,6 +98,8 @@
         {:else}
           <input
             type="text"
+            class:first={j === 0 && !spec.follows}
+            title={String(item[f.name] ?? '')}
             aria-label="{f.label} {i + 1}"
             placeholder={spec.follows ? '' : f.label}
             value={String(item[f.name] ?? '')}
@@ -157,6 +162,28 @@
   .item .num {
     width: 46px;
     flex: none;
+  }
+
+  /* The first text of an item (an option's label) takes twice the room of
+     the others (its value), so that it shows whole more often; the cell
+     shows it whole as its tooltip. */
+  .item input.first,
+  .head span.first {
+    flex: 2;
+  }
+
+  /* A flag (an option selected) is a narrow column under its title. */
+  .item .bool,
+  .head span.bool {
+    flex: 0 0 52px;
+    width: 52px;
+    display: flex;
+    justify-content: center;
+    padding-left: 0;
+  }
+
+  .head span.int {
+    flex: 0 0 46px;
   }
 
   .head span {

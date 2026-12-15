@@ -141,27 +141,44 @@ func TestOverlayPlacement(t *testing.T) {
 	}
 }
 
+// TestExternalContent: a Markdown block is laid out from content the host
+// renders, under a key made of what it is rendered from: its text, style,
+// options and width. Content of an edited text, or of another width, never
+// stands for it.
 func TestExternalContent(t *testing.T) {
-	reg := NewRegistry()
-	registerLipgloss(reg)
-	reg.Register(&Kind{Name: "markdown", Label: "Markdown", Module: "glamour",
-		Props: sizeProps(Fill, Hug),
-		Emit:  func(*Emitter, *Leaf) string { return `""` }})
-	d := mustDoc(t, `{"format":"easel","version":1,"name":"t","screens":[{"id":"s","name":"S","root":
-	{"id":"r","kind":"container","props":{"width":{"mode":"fill"}},"children":[{"id":"md","kind":"markdown"}]}}]}`)
-	r, err := Render(reg, d, RenderRequest{Screen: "s", Width: 30, Height: 5})
+	d := mustDoc(t, `{"format":"easel","version":3,"name":"t","screens":[{"id":"s","name":"S","root":
+	{"id":"r","kind":"container","props":{"width":{"mode":"fill"}},"children":[{"id":"md","kind":"markdown","props":{"source":"# Hi"}}]}}]}`)
+	r, err := Render(Builtin, d, RenderRequest{Screen: "s", Width: 30, Height: 5, Renderer: AskHost})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.Missing) != 1 || r.Missing[0].Key != "md@30x0" || r.Missing[0].Module != "glamour" {
+	if len(r.Missing) != 1 || r.Missing[0].Module != "glamour" || r.Missing[0].Args["source"] != "# Hi" || r.Missing[0].Args["width"] != 30 {
 		t.Fatalf("missing = %+v", r.Missing)
 	}
-	r, err = Render(reg, d, RenderRequest{Screen: "s", Width: 30, Height: 5, External: map[string]string{"md@30x0": "# Hi"}})
+	key := r.Missing[0].Key
+	r, err = Render(Builtin, d, RenderRequest{Screen: "s", Width: 30, Height: 5, External: map[string]string{key: "HI"}, Renderer: AskHost})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.Missing) != 0 || !strings.HasPrefix(r.View, "# Hi") {
+	if len(r.Missing) != 0 || !strings.HasPrefix(r.View, "HI") {
 		t.Fatalf("view %q missing %+v", r.View, r.Missing)
+	}
+	// Another width, another text, another style: other keys.
+	for _, change := range []func(){
+		func() {},
+		func() { d.Screens[0].Root.Children[0].Props["source"] = "# Ho" },
+		func() { d.Screens[0].Root.Children[0].Props["style"] = "light" },
+		func() { d.Screens[0].Root.Children[0].Props["emoji"] = true },
+	} {
+		change()
+		r, err = Render(Builtin, d, RenderRequest{Screen: "s", Width: 31, Height: 5, External: map[string]string{key: "HI"}, Renderer: AskHost})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Missing) != 1 || r.Missing[0].Key == key || strings.Contains(r.View, "HI") {
+			t.Fatalf("stale content: view %q missing %+v", r.View, r.Missing)
+		}
+		key = r.Missing[0].Key
 	}
 }
 

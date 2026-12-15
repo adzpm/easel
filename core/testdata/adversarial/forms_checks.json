@@ -1,0 +1,433 @@
+{
+  "format": "easel",
+  "version": 4,
+  "name": "Forms with checks no value passes",
+  "keys": [
+    {
+      "id": "k_quit",
+      "name": "Quit",
+      "keys": [
+        "ctrl+q"
+      ],
+      "help": "quit",
+      "action": "quit"
+    },
+    {
+      "id": "k_next",
+      "name": "Next",
+      "keys": [
+        "tab"
+      ],
+      "action": "focusNext"
+    }
+  ],
+  "screens": [
+    {
+      "id": "s_sign",
+      "name": "Sign up",
+      "root": {
+        "id": "r1",
+        "kind": "container",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "t1",
+            "kind": "text",
+            "props": {
+              "text": "Sign up"
+            }
+          },
+          {
+            "id": "f_signup",
+            "kind": "form",
+            "name": "Sign up",
+            "props": {
+              "abortKey": "esc",
+              "width": {
+                "mode": "fill"
+              },
+              "theme": "dracula"
+            },
+            "children": [
+              {
+                "id": "g_account",
+                "kind": "formgroup",
+                "props": {
+                  "title": "Account"
+                },
+                "children": [
+                  {
+                    "id": "i_name",
+                    "kind": "forminput",
+                    "props": {
+                      "title": "Name",
+                      "required": true,
+                      "minLength": 5,
+                      "maxLength": 3
+                    }
+                  },
+                  {
+                    "id": "i_name2",
+                    "kind": "forminput",
+                    "props": {
+                      "title": "Name",
+                      "placeholder": "again"
+                    }
+                  },
+                  {
+                    "id": "i_func",
+                    "kind": "forminput",
+                    "props": {
+                      "title": "func",
+                      "ownCheck": true
+                    }
+                  },
+                  {
+                    "id": "i_empty",
+                    "kind": "forminput",
+                    "props": {
+                      "title": ""
+                    }
+                  },
+                  {
+                    "id": "i_ru",
+                    "kind": "forminput",
+                    "props": {
+                      "title": "Имя пользователя"
+                    }
+                  },
+                  {
+                    "id": "i_type",
+                    "kind": "forminput",
+                    "props": {
+                      "title": "type",
+                      "echo": "password",
+                      "charLimit": 1
+                    }
+                  },
+                  {
+                    "id": "t_bio",
+                    "kind": "formtext",
+                    "props": {
+                      "title": "Bio",
+                      "required": true,
+                      "maxLength": 10,
+                      "lines": 1
+                    }
+                  },
+                  {
+                    "id": "s_plan",
+                    "kind": "formselect",
+                    "props": {
+                      "title": "Plan",
+                      "ownCheck": true,
+                      "options": [
+                        {
+                          "label": "Free",
+                          "value": "x"
+                        },
+                        {
+                          "label": "Also free",
+                          "value": "x"
+                        },
+                        {
+                          "label": "",
+                          "value": ""
+                        },
+                        {
+                          "label": "Pro",
+                          "value": "pro",
+                          "selected": true
+                        },
+                        {
+                          "label": "Team",
+                          "value": "team",
+                          "selected": true
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "g_more",
+                "kind": "formgroup",
+                "props": {
+                  "title": "More",
+                  "description": "Last things"
+                },
+                "children": [
+                  {
+                    "id": "m_tags",
+                    "kind": "formmultiselect",
+                    "props": {
+                      "title": "Tags",
+                      "limit": 0,
+                      "minSelected": 5,
+                      "ownCheck": true,
+                      "options": [
+                        {
+                          "label": "a",
+                          "value": "a"
+                        },
+                        {
+                          "label": "b",
+                          "value": "b"
+                        },
+                        {
+                          "label": "c",
+                          "value": "c"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "c_terms",
+                    "kind": "formconfirm",
+                    "props": {
+                      "title": "Terms",
+                      "mustAccept": true,
+                      "ownCheck": true,
+                      "negative": ""
+                    }
+                  },
+                  {
+                    "id": "n_note",
+                    "kind": "formnote",
+                    "props": {
+                      "title": "Note",
+                      "next": true,
+                      "nextLabel": "Go on"
+                    }
+                  },
+                  {
+                    "id": "p_file",
+                    "kind": "formfilepicker",
+                    "props": {
+                      "title": "File",
+                      "directory": "../..",
+                      "files": "a.txt 10\nsub/\n  b.md 20"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "keys": [
+        {
+          "id": "e_done",
+          "name": "Done",
+          "event": {
+            "path": "f_signup",
+            "name": "completed"
+          },
+          "action": "screen",
+          "target": "s_welcome"
+        },
+        {
+          "id": "e_abort",
+          "name": "Gave up",
+          "event": {
+            "path": "f_signup",
+            "name": "aborted"
+          },
+          "action": "none"
+        },
+        {
+          "id": "k_q",
+          "name": "Letter q",
+          "keys": [
+            "q"
+          ],
+          "action": "none"
+        }
+      ]
+    },
+    {
+      "id": "s_welcome",
+      "name": "Welcome",
+      "root": {
+        "id": "r2",
+        "kind": "container",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "vp",
+            "kind": "viewport",
+            "name": "Reader",
+            "props": {
+              "width": {
+                "mode": "fill"
+              },
+              "height": {
+                "mode": "fill"
+              }
+            },
+            "children": [
+              {
+                "id": "md",
+                "kind": "markdown",
+                "name": "Doc",
+                "props": {
+                  "source": "# Welcome\n\nSome **text** and a [link](https://example.com).\n\n```go\nfmt.Println(1)\n```\nLong line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. Long line. "
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "keys": [
+        {
+          "id": "k_back",
+          "name": "Back",
+          "keys": [
+            "esc"
+          ],
+          "action": "back"
+        }
+      ]
+    },
+    {
+      "id": "s_cards",
+      "name": "Cards",
+      "root": {
+        "id": "r3",
+        "kind": "container",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "inst1",
+            "kind": "instance",
+            "name": "One",
+            "props": {
+              "component": "c_card"
+            }
+          },
+          {
+            "id": "w0",
+            "kind": "markdown",
+            "name": "Tiny",
+            "props": {
+              "source": "# x",
+              "width": {
+                "mode": "fixed",
+                "value": 1
+              }
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "ov",
+          "kind": "container",
+          "name": "Pop",
+          "props": {
+            "border": "rounded"
+          },
+          "children": [
+            {
+              "id": "inst2",
+              "kind": "instance",
+              "name": "Two",
+              "props": {
+                "component": "c_card"
+              }
+            }
+          ]
+        }
+      ],
+      "keys": [
+        {
+          "id": "e_c1",
+          "name": "Card one done",
+          "event": {
+            "path": "inst1/cf",
+            "name": "completed"
+          },
+          "action": "overlay",
+          "target": "ov"
+        },
+        {
+          "id": "e_c2",
+          "name": "Card two done",
+          "event": {
+            "path": "inst2/cf",
+            "name": "completed"
+          },
+          "action": "none"
+        }
+      ]
+    }
+  ],
+  "components": [
+    {
+      "id": "c_card",
+      "name": "Card",
+      "root": {
+        "id": "cr",
+        "kind": "container",
+        "props": {
+          "border": "rounded",
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "cf",
+            "kind": "form",
+            "name": "Card form",
+            "props": {
+              "width": {
+                "mode": "fill"
+              }
+            },
+            "children": [
+              {
+                "id": "cg",
+                "kind": "formgroup",
+                "props": {
+                  "title": "Card"
+                },
+                "children": [
+                  {
+                    "id": "ci",
+                    "kind": "forminput",
+                    "props": {
+                      "title": "Comment",
+                      "required": true
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

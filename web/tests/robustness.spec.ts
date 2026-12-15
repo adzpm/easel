@@ -111,12 +111,12 @@ test('opening an invalid file leaves the project as it was', async ({ page }) =>
 test('paste into another window brings the components the block uses', async ({ browser }) => {
   const a = await (await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] })).newPage();
   await openEditor(a, nestedComponentsDoc());
-  // The first window saves the project it migrated to version 3. Wait for
+  // The first window saves the project it migrated to version 4. Wait for
   // that save: a save landing after the second window opened would make
   // the second window stop saving, and the end of this test wait forever.
   await expect
     .poll(() => a.evaluate(() => (JSON.parse(localStorage.getItem('easel.document.v1') ?? '{}').doc ?? {}).version))
-    .toBe(3);
+    .toBe(4);
   await clickText(a, 'outer part');
   await expect(a.locator('.inspector .kind')).toContainText('Instance');
   await a.keyboard.press('ControlOrMeta+C');
@@ -346,7 +346,7 @@ test('a stage 1 project in this browser opens, migrated, and its text is kept', 
   expect(await page.evaluate(() => localStorage.getItem('easel.document.v1.before-version-1'))).toBe(raw);
   await page.waitForTimeout(400);
   const saved = JSON.parse((await page.evaluate(() => localStorage.getItem('easel.document.v1')))!);
-  expect(saved.doc.version).toBe(3);
+  expect(saved.doc.version).toBe(4);
 });
 
 test('a project this browser cannot keep says so', async ({ page }) => {

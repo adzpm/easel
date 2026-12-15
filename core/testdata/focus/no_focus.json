@@ -1,0 +1,68 @@
+{
+  "format": "easel",
+  "version": 4,
+  "name": "A form that takes no focus",
+  "keys": [
+    {
+      "id": "kq",
+      "name": "Quit",
+      "keys": [
+        "ctrl+q"
+      ],
+      "action": "quit"
+    }
+  ],
+  "screens": [
+    {
+      "id": "s",
+      "name": "Main",
+      "root": {
+        "id": "r",
+        "kind": "container",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "f",
+            "kind": "form",
+            "name": "F",
+            "props": {
+              "focusable": false
+            },
+            "children": [
+              {
+                "id": "g",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "i",
+                    "kind": "forminput",
+                    "name": "Name",
+                    "props": {
+                      "title": "Name",
+                      "required": true
+                    }
+                  },
+                  {
+                    "id": "i2",
+                    "kind": "forminput",
+                    "name": "Other",
+                    "props": {
+                      "title": "Other"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -285,6 +285,10 @@ func checkPickerDir(dir string) error {
 	return nil
 }
 
+// readsSamples reports whether a kind is a file picker, which the canvas and
+// Play give the sample files: the widget, or a form's field.
+func readsSamples(kind string) bool { return kind == "filepicker" || kind == "formfilepicker" }
+
 // samples merges the sample files of every file picker of the document,
 // each below its directory, in document order: what a picker defines
 // first stays. What a later picker loses that way is said on it (see
@@ -345,7 +349,7 @@ func (a *analysis) mergeSamples() (virtualFS, map[*doc.Node][]string) {
 	}
 	each := func(root *doc.Node) {
 		doc.Walk(root, func(n *doc.Node) bool {
-			if n.Kind != "filepicker" {
+			if !readsSamples(n.Kind) {
 				return true
 			}
 			picker = n

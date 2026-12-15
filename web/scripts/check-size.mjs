@@ -21,19 +21,35 @@ const MiB = 1024 * 1024;
 // reach 12.11 MiB raw, 2.97 MiB gzip: the raw budget goes to 12.25 MiB.
 // Nothing large is dead (the packages table is compacted, the verb and
 // background walks are not generic); gzip stays within its budget.
-export const budget = { raw: 12.25 * MiB, gzip: 3.1 * MiB };
+// Stage 3 adds Huh to the core (its fields, themes and key maps, with
+// catppuccin and hashstructure): 0.91 MiB raw on its own, measured with
+// every field, theme and layout in use. The forms and Markdown kinds, their
+// code generation and the run-time key claims add 0.77 MiB more: 13.80 MiB
+// raw, 3.29 MiB gzip. The budget goes to 14 MiB raw, 3.4 MiB gzip. Glamour
+// is not in the core (see glamourBudget).
+export const budget = { raw: 14.0 * MiB, gzip: 3.4 * MiB };
+// The Markdown renderer (Glamour, with its syntax highlighter's lexers and
+// its image support) is its own binary, which the editor loads only for a
+// design that has a Markdown block: it never counts towards the first
+// load. Stage 3 measures 29.35 MiB raw, 6.71 MiB gzip.
+export const glamourBudget = { raw: 29.6 * MiB, gzip: 6.8 * MiB };
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const size = JSON.parse(readFileSync(join(web, 'node_modules', '.easel', 'size.json'), 'utf8'));
 const mib = (n) => (n / MiB).toFixed(2) + ' MiB';
 let ok = true;
-for (const k of ['raw', 'gzip']) {
-  const line = `${k}: ${mib(size[k])} of ${mib(budget[k])} budget`;
-  if (size[k] > budget[k]) {
-    console.error('over budget: ' + line);
-    ok = false;
-  } else {
-    console.log(line);
+for (const [name, got, limit] of [
+  ['easel.wasm', size, budget],
+  ['glamour.wasm', size.glamour ?? {}, glamourBudget],
+]) {
+  for (const k of ['raw', 'gzip']) {
+    const line = `${name} ${k}: ${mib(got[k])} of ${mib(limit[k])} budget`;
+    if (!(got[k] <= limit[k])) {
+      console.error('over budget: ' + line);
+      ok = false;
+    } else {
+      console.log(line);
+    }
   }
 }
 process.exit(ok ? 0 : 1);

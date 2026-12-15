@@ -116,6 +116,18 @@
     </button>
   </header>
 
+  {#if editor.updated}
+    <div class="banner updated" role="alert">
+      <span>easel was updated while this page was open, and some of its files are gone. Your project is saved in this browser: reload to get the new version.</span>
+      <button
+        class="ghost"
+        onclick={() => {
+          editor.flush();
+          location.reload();
+        }}>Reload</button
+      >
+    </div>
+  {/if}
   {#if editor.unsavedOriginal}
     <div class="banner" role="alert">
       <span
@@ -141,6 +153,14 @@
     {#if editor.status}
       <div class="status {editor.status.tone}" class:visible={statusVisible} role="status" aria-live="polite">{editor.status.text}</div>
     {/if}
+    {#if editor.markdown?.state === 'loading'}
+      <div class="module-note" role="status" data-testid="markdown-loading">Loading the Markdown renderer…</div>
+    {:else if editor.markdown?.state === 'failed'}
+      <div class="module-note failed" role="alert" data-testid="markdown-failed">
+        <span>Markdown blocks show “…”: {editor.markdown.message}.</span>
+        {#if !editor.updated}<button class="ghost" onclick={() => editor.retryMarkdown()}>Retry</button>{/if}
+      </div>
+    {/if}
   </div>
 </section>
 
@@ -151,6 +171,26 @@
     min-width: 0;
     min-height: 0;
     background: var(--sunk);
+  }
+
+  .module-note {
+    position: absolute;
+    left: 12px;
+    bottom: 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: calc(100% - 24px);
+    padding: 4px 10px;
+    border-radius: 4px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    color: var(--text-faint);
+    font-size: 11.5px;
+  }
+
+  .module-note.failed {
+    color: var(--danger);
   }
 
   .bar {

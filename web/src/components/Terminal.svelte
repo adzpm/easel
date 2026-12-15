@@ -4,7 +4,7 @@
   import type { Box, Grid, RenderResult } from '../lib/types';
   import { cssColor, TERMINAL_BG, TERMINAL_FG } from '../lib/colors';
   import { drawBoxChar, isBoxChar } from '../lib/boxdraw';
-  import { findNode, isAncestor, nodeLabel } from '../lib/doc';
+  import { canHold, findNode, isAncestor, nodeLabel } from '../lib/doc';
   import { keystroke } from '../lib/keys';
 
   let { editor }: { editor: Editor } = $props();
@@ -167,9 +167,14 @@
     if (!p) return null;
     const moving = item.type === 'move' ? findNode(editor.doc, item.id)?.node : undefined;
     const skip = (b: Box) => !!moving && isAncestor(moving, b.id);
+    const dragged = editor.kind(item.type === 'new' ? item.kind : item.type === 'instance' ? 'instance' : (moving?.kind ?? ''));
+    // The parts of a form (groups, fields) are not drawn as blocks: they move
+    // in the layers only.
+    if (dragged?.parents?.length) return { zone: 'canvas', parentId: '', index: 0, refused: `${dragged.label} moves in the layers, between the groups of a form` };
     let b = hit(p, skip);
+    const over = b;
     while (b) {
-      const isContainer = !!editor.kind(b.kind)?.container;
+      const isContainer = canHold(editor.kind(b.kind), dragged);
       const parent = b.parent ? byId.get(b.parent) : undefined;
       const kids = childrenOf(b.id);
       const nearEdge =
@@ -181,15 +186,17 @@
         const index = kids.filter((k) => (b!.dir === 'row' ? k.x + k.w / 2 : k.y + k.h / 2) < along).length;
         return { zone: 'canvas', parentId: b.id, index };
       }
-      if (!parent) return null;
+      if (!parent) break;
       const place = findNode(editor.doc, b.id);
-      if (!place?.parent) return null;
+      if (!place?.parent) break;
       const mid = parent.dir === 'row' ? b.x + b.w / 2 : b.y + b.h / 2;
       const after = (parent.dir === 'row' ? p.x : p.y) >= mid;
-      if (!skip(parent)) return { zone: 'canvas', parentId: parent.id, index: place.index + (after ? 1 : 0) };
+      if (!skip(parent) && canHold(editor.kind(parent.kind), dragged)) return { zone: 'canvas', parentId: parent.id, index: place.index + (after ? 1 : 0) };
       b = parent;
     }
-    return null;
+    // Over the screen where it cannot go: the status line says why on drop.
+    const at = over?.id ?? editor.roots[0]?.id;
+    return at ? editor.refusedDrop(item, at, 'canvas') : null;
   }
 
   // The drop indicator, in cells.

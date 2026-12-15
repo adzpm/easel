@@ -59,6 +59,17 @@ type PropSpec struct {
 	// those ids. Renaming or moving a column keeps the cells; the editor
 	// drops the cells of a column it deletes.
 	Follows string `json:"follows,omitempty"`
+	// When, if set, is when the prop does anything: while another prop of
+	// the node has one of these values. The editor shows it only then; the
+	// value is kept either way.
+	When *PropWhen `json:"when,omitempty"`
+}
+
+// PropWhen is a condition on another prop of the same node: its value is
+// one of Values.
+type PropWhen struct {
+	Prop   string   `json:"prop"`
+	Values []string `json:"values"`
 }
 
 // Size modes.
@@ -116,6 +127,9 @@ type Props struct {
 	// bg is the background a widget sits on: its own, or the one it
 	// inherits from its containers (see behind).
 	bg string
+	// files are the sample files a widget's file pickers read (a form's), or
+	// nil.
+	files sampleFS
 }
 
 type props = Props

@@ -1,6 +1,6 @@
 {
   "format": "easel",
-  "version": 3,
+  "version": 4,
   "name": "Widgets",
   "module": "example.com/widgets",
   "keys": [

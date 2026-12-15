@@ -88,6 +88,8 @@ export interface PropSpec {
   item?: string;
   /** A list whose items hold a text for each item (by its id) of this other list prop: table rows and their columns. */
   follows?: string;
+  /** The prop does anything only while another prop has one of these values (a form's columns, for its columns and grid layouts). */
+  when?: { prop: string; values: string[] };
 }
 
 /** An event of a widget kind (core.EventSpec). */
@@ -115,6 +117,12 @@ export interface Kind {
   icon: string;
   module?: string;
   container?: boolean;
+  /** Its children are parts of its widget (a form's groups, a group's fields), not blocks of the layout. */
+  owns?: boolean;
+  /** The kinds a part sits in (a field sits in a group). */
+  parents?: string[];
+  /** The children a new node of the kind starts with. */
+  template?: Template[];
   palette: boolean;
   props: PropSpec[];
   create?: Record<string, PropValue>;
@@ -127,6 +135,13 @@ export interface Kind {
   nameProp?: string;
   /** Set on stateful kinds (Bubbles widgets). */
   widget?: { focusable?: boolean; text?: boolean; keys?: string[]; events?: EventSpec[]; verbs?: VerbSpec[] };
+}
+
+/** A child a new node starts with (core.Template). */
+export interface Template {
+  kind: string;
+  props?: Record<string, PropValue>;
+  children?: Template[];
 }
 
 export interface Rect {
@@ -180,8 +195,20 @@ export interface RenderResult {
   focus?: FocusEntry[];
   /** The widgets of the screen that have events. */
   events?: { path: string; label: string; kind: string }[];
-  /** Content another module renders, still to be sent. */
-  missing?: { key: string; module: string; kind: string; width: number; height: number }[];
+  /** Content another module renders (Markdown), still to be sent: the host renders it from args and gives it back under key. */
+  missing?: ExternalRequest[];
+  /** The keys of the external content the frame drew: give them again with the next render. */
+  external?: string[];
+  /** The Go names the export gives the fields of the frame's forms (their values), by node ID. */
+  goNames?: Record<string, string>;
+}
+
+/** Content the core asks another module for (core.ExternalRequest). */
+export interface ExternalRequest {
+  key: string;
+  module: string;
+  kind: string;
+  args: Record<string, unknown>;
 }
 
 /** One place of a screen's focus order (core.FocusEntry). */

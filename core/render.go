@@ -28,6 +28,13 @@ type RenderRequest struct {
 	// Show lists overlays to draw even though they start hidden: the editor
 	// shows the one being edited.
 	Show []string `json:"show,omitempty"`
+
+	// Select is the node selected in the editor: a form shows the group
+	// that holds it.
+	Select string `json:"select,omitempty"`
+
+	// Renderer renders external content natively (see Renderer).
+	Renderer Renderer `json:"-"`
 }
 
 // Rect is a rectangle of cells.
@@ -67,20 +74,21 @@ type Warning struct {
 }
 
 // ExternalRequest asks the host for the content of a node rendered by
-// another module, at an inner size.
+// another module: the module renders it from Args (for Markdown, the
+// arguments of markdown.Render), and the host gives it back under Key,
+// which is made of the module and the arguments.
 type ExternalRequest struct {
 	Key    string         `json:"key"`
 	Module string         `json:"module"`
 	Kind   string         `json:"kind"`
-	Props  map[string]any `json:"props,omitempty"`
-	Width  int            `json:"width"`
-	Height int            `json:"height"`
+	Args   map[string]any `json:"args"`
 }
 
-// ExternalKey is the key of externally rendered content.
-func ExternalKey(id string, w, h int) string {
-	return fmt.Sprintf("%s@%dx%d", id, w, h)
-}
+// Renderer renders external content where the core runs natively (the
+// command-line tool, the tests): what it gives is used as if the host had
+// sent it, and nothing is missing. ok is false for a module it does not
+// render.
+type Renderer func(r ExternalRequest) (content string, ok bool)
 
 // RenderResult is what the canvas shows.
 type RenderResult struct {
@@ -97,12 +105,19 @@ type RenderResult struct {
 	Boxes         []Box             `json:"boxes"`
 	Warnings      []Warning         `json:"warnings"`
 	Missing       []ExternalRequest `json:"missing,omitempty"`
+	// External lists the keys of the external content the frame drew from
+	// what the host gave: the host gives them again with the next render.
+	External []string `json:"external,omitempty"`
 	// Focus lists the screen's focus order: the focus path and the label of
 	// each widget that takes the keyboard.
 	Focus []FocusEntry `json:"focus,omitempty"`
 	// Events lists the widgets of the screen that have events (a list, a
 	// timer...), for event bindings.
 	Events []EventSource `json:"events,omitempty"`
+	// GoNames are the Go names the export gives the parts of the frame's
+	// forms, by node ID: each field's value (values.Email), so the editor can
+	// show it.
+	GoNames map[string]string `json:"goNames,omitempty"`
 }
 
 // EventSource is a widget of a screen whose kind has events.
@@ -130,6 +145,7 @@ type RenderContext struct {
 	reg      *Registry
 	doc      *doc.Document
 	external map[string]string
+	used     []string // the keys of external content drawn
 	warnings []Warning
 	missing  []ExternalRequest
 	stack    []string // component IDs being rendered, against runaway recursion
@@ -161,7 +177,33 @@ func (c *RenderContext) result(view string, boxes []Box, width, height int) *Ren
 		Boxes:         boxes,
 		Warnings:      c.warnings,
 		Missing:       c.missing,
+		External:      c.used,
+		GoNames:       goNames(c.model, nil),
 	}
+}
+
+// goNames collects the Go names of the fields of a model's forms, through
+// its components, into out.
+func goNames(m *modelState, out map[string]string) map[string]string {
+	if m == nil {
+		return out
+	}
+	for _, w := range m.widgets {
+		if f := valueOf[formState](w); f != nil && f.plan != nil {
+			for _, fp := range f.plan.fields {
+				if fp.value != nil {
+					if out == nil {
+						out = map[string]string{}
+					}
+					out[fp.node.ID] = fp.value.name
+				}
+			}
+		}
+	}
+	for _, p := range m.parts {
+		out = goNames(p, out)
+	}
+	return out
 }
 
 // MaxTerminal is the largest terminal size the core renders.
@@ -183,6 +225,12 @@ func RenderValid(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResu
 		return nil, fmt.Errorf("terminal size %dx%d is out of range", req.Width, req.Height)
 	}
 	a := analyze(reg, d)
+	if req.Renderer != nil {
+		a.renderer = req.Renderer
+	}
+	// The sizing of the widgets reads the content too (a viewport lays out
+	// a Markdown block).
+	a.external = req.External
 	c := a.context(req.External)
 	var view string
 	var boxes []Box
@@ -197,9 +245,14 @@ func RenderValid(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResu
 		// The screen as the program shows it after it started (its Init
 		// and what that leads to) and its first window size: a screen in
 		// its initial state. Play mode draws running ones (App.Render).
+		a.files = a.samples()
 		st := a.newScreen(s)
-		st.start(a.samples())
+		st.start(a.files)
 		st.send(tea.WindowSizeMsg{Width: req.Width, Height: req.Height})
+		if req.Select != "" && a.showGroups(st.model, req.Select) && st.sized {
+			// The form shows another group: lay it out again.
+			st.resize()
+		}
 		if st.sized {
 			st.resize()
 		}
@@ -238,6 +291,9 @@ func RenderValid(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResu
 			return nil, fmt.Errorf("no component %q", req.Component)
 		}
 		c.model = a.newModel(comp.Root)
+		if req.Select != "" {
+			a.showGroups(c.model, req.Select)
+		}
 		r := c.node(comp.Root, req.Width, req.Height, true, true, inherit{}, 0, "")
 		view, boxes = r.s, r.boxes
 	default:
@@ -282,6 +338,9 @@ func (a *analysis) eventSources(s *doc.Screen) []EventSource {
 				ids[i] = in.ID
 			}
 			out = append(out, EventSource{Path: doc.FocusPath(ids, n.ID), Label: a.focusLabel(focusStop{node: n, kind: k, insts: insts}), Kind: n.Kind})
+		}
+		if a.reg.owns(n) {
+			return
 		}
 		for _, ch := range n.Children {
 			walk(ch, insts)
@@ -478,9 +537,32 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 			c.warnProp(n.ID, w.Prop, w.Message)
 		}
 	}
-	if n.Kind == "filepicker" && c.a != nil {
+	if readsSamples(n.Kind) && c.a != nil {
 		for _, m := range c.a.sampleConflicts()[n] {
 			c.warnProp(n.ID, "files", m)
+		}
+	}
+	if k.Owns {
+		// The parts of a widget (a form's groups and fields) are not laid
+		// out: what is wrong with them is said here.
+		for _, ch := range n.Children {
+			doc.Walk(ch, func(p *doc.Node) bool {
+				pk := c.reg.Kind(p.Kind)
+				if pk == nil {
+					return false
+				}
+				if pk.Warn != nil {
+					for _, w := range pk.Warn(props{node: p, kind: pk}) {
+						c.warnProp(p.ID, w.Prop, w.Message)
+					}
+				}
+				if readsSamples(p.Kind) && c.a != nil {
+					for _, m := range c.a.sampleConflicts()[p] {
+						c.warnProp(p.ID, "files", m)
+					}
+				}
+				return true
+			})
 		}
 	}
 
@@ -508,7 +590,7 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 	var content string
 	var kids []Box
 	var lv live
-	if k.Widget != nil {
+	if k.Widget != nil && c.model != nil {
 		lv = c.model.widgets[n.ID]
 	}
 	l := &Leaf{Node: n, P: b.p, text: b.text, fg: b.fg, bg: b.bg, InnerW: innerW, InnerH: innerH, KnownW: knownW, KnownH: knownH, keys: keyScope{runtime: c.keys}}
@@ -525,9 +607,15 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 			laid := lv.laid()
 			if w := innerW; w != laid.width && k.Layout.Get(lv) == laid.shown {
 				laid.width = w
+				missing := len(c.missing)
 				text, _ := c.content(n, b, innerW, knownW, depth)
 				k.Layout.Set(lv, text)
 				laid.shown = k.Layout.Get(lv)
+				if len(c.missing) > missing {
+					// Content the host has not rendered yet (a Markdown
+					// block): laid out again once it has.
+					laid.width = -1
+				}
 			}
 		}
 		content = k.Widget.impl.render(l, lv, wd, hd, c.sizing)
@@ -537,12 +625,23 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 		kids = clipBoxes(kids, -dx, -dy, cw, ch)
 	case k.Container:
 		content, kids = c.layout(n, b, innerW, innerH, knownW, knownH, depth, false)
+	case k.Module != "":
+		// Rendered by another module (Markdown), at the block's inner
+		// width; the export renders it at the same width when sized.
+		if lv != nil && c.sizing {
+			k.Widget.impl.render(l, lv, wd, hd, true)
+		}
+		content = c.externalContent(n, k, innerW, knownW)
+		if knownH && lv != nil {
+			// A block of a set height shows its first lines (see the
+			// export's markdown.View).
+			lines := strings.SplitN(content, "\n", innerH+1)
+			content = strings.Join(lines[:min(innerH, len(lines))], "\n")
+		}
 	case k.Widget != nil:
 		content = k.Widget.impl.render(l, lv, wd, hd, c.sizing)
 	case k.Content != nil:
 		content = k.Content(c, l)
-	default:
-		content = c.externalContent(n, k, innerW, innerH)
 	}
 
 	spec := b.style
@@ -674,14 +773,49 @@ func (c *RenderContext) instance(n *doc.Node, aw, ah int, hasW, hasH bool, depth
 	return r
 }
 
-func (c *RenderContext) externalContent(n *doc.Node, k *Kind, w, h int) string {
-	key := ExternalKey(n.ID, w, h)
+// externalContent is the content of a node another module renders, from
+// the content the host gave (or the native renderer, when there is one);
+// what neither has is listed in missing, and a placeholder stands for it.
+func (c *RenderContext) externalContent(n *doc.Node, k *Kind, w int, known bool) string {
+	args := k.External(props{node: n, kind: k}, w, known)
+	key := externalKeyOf(k.Module, args)
+	if c.a != nil && c.a.used != nil {
+		c.a.used[key] = true
+	}
 	if s, ok := c.external[key]; ok {
+		if !slices.Contains(c.used, key) {
+			c.used = append(c.used, key)
+		}
 		return s
 	}
-	c.missing = append(c.missing, ExternalRequest{Key: key, Module: k.Module, Kind: k.Name, Props: n.Props, Width: w, Height: h})
-	return "…"
+	req := ExternalRequest{Key: key, Module: k.Module, Kind: k.Name, Args: args}
+	if c.a != nil && c.a.renderer != nil {
+		if s, ok := c.a.rendered[key]; ok {
+			return s
+		}
+		if s, ok := c.a.renderer(req); ok {
+			if c.a.rendered == nil {
+				c.a.rendered = map[string]string{}
+			}
+			c.a.rendered[key] = s
+			return s
+		}
+	}
+	for _, m := range c.missing {
+		if m.Key == key {
+			return externalPlaceholder
+		}
+	}
+	c.missing = append(c.missing, req)
+	return externalPlaceholder
 }
+
+// AskHost is a Renderer that renders nothing: every piece of external
+// content is asked of the host, as in the browser.
+func AskHost(ExternalRequest) (string, bool) { return "", false }
+
+// externalPlaceholder stands for content the host has not rendered yet.
+const externalPlaceholder = "…"
 
 // child placement on the main axis of a container.
 type slot struct {

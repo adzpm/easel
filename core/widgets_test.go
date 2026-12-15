@@ -333,18 +333,13 @@ func TestCommandsAreKnown(t *testing.T) {
 }
 
 // TestPlayAsksForExternalContent: Play draws content another module
-// renders (Glamour in a later stage) the way render does: a frame lists
-// what it misses, and the next frame with the content draws it.
+// renders (Markdown, by Glamour in the second binary) the way render does:
+// a frame lists what it misses, and the next frame with the content draws
+// it.
 func TestPlayAsksForExternalContent(t *testing.T) {
-	reg := NewRegistry()
-	registerLipgloss(reg)
-	reg.Register(&Kind{Name: "markdown", Label: "Markdown", Category: "Test", Module: "glamour", Word: "md",
-		Props: []PropSpec{{Name: "source", Label: "Source", Type: TypeText, Group: "Content", Default: "# Hi"}},
-		Emit:  func(*Emitter, *Leaf) string { return `""` }})
-	registerInstance(reg)
 	d := mustDoc(t, `{"format":"easel","version":3,"name":"t","screens":[
-		{"id":"s","name":"S","root":{"id":"r","kind":"container","children":[{"id":"m","kind":"markdown"}]}}]}`)
-	app, err := NewApp(reg, d, "s")
+		{"id":"s","name":"S","root":{"id":"r","kind":"container","children":[{"id":"m","kind":"markdown","props":{"width":{"mode":"hug"}}}]}}]}`)
+	app, err := NewApp(Builtin, d, "s", WithRenderer(AskHost))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,4 +525,25 @@ func TestWarningWords(t *testing.T) {
 			t.Errorf("interval %v ms: %+v", interval, ws)
 		}
 	}
+}
+
+// TestPickerFullListingKeepsItsHeight: a file picker whose files fill its
+// height keeps its height (Bubbles v2.2.2 ends such a listing with an empty
+// line more; see pickerView), in the core and in the program.
+func TestPickerFullListingKeepsItsHeight(t *testing.T) {
+	d := mustDoc(t, `{"format":"easel","version":3,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"container","props":{"width":{"mode":"fill"},"height":{"mode":"fill"}},"children":[
+		{"id":"p","kind":"filepicker","props":{"files":"a/\nb/\n.env 2700000\nc.md\nd e.txt\ngo.mod 2300000\nmain.go\nnotes.txt","showHidden":true,"padding":[2,1,0,1],"width":{"mode":"fill"}}},
+		{"id":"t","kind":"text","props":{"text":"below"}}]}}]}`)
+	for _, size := range [][2]int{{80, 24}, {40, 30}} {
+		r, err := Render(Builtin, d, RenderRequest{Screen: "s", Width: size[0], Height: size[1]})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range r.Boxes {
+			if b.ID == "p" && b.H != pickerHeight {
+				t.Errorf("at %v the picker with eight files in eight rows is %d high, not %d", size, b.H, pickerHeight)
+			}
+		}
+	}
+	checkInvariant(t, d, run{name: "down", start: "s", events: seq(resize(80, 24), keys("down", "down", "end", "up"))})
 }

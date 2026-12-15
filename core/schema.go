@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/adzpm/easel/core/doc"
 )
@@ -23,7 +24,18 @@ func DocumentSchema(reg *Registry) ([]byte, error) {
 				"props": map[string]any{"type": "object", "properties": props, "additionalProperties": false},
 			},
 		}
-		if !k.Container {
+		switch {
+		case k.Owns:
+			// Its children are its parts: the kinds that name it as their parent.
+			var parts []string
+			for _, pk := range reg.Kinds() {
+				if slices.Contains(pk.Parents, k.Name) {
+					parts = append(parts, pk.Name)
+				}
+			}
+			then["properties"].(map[string]any)["children"] = map[string]any{"minItems": 1,
+				"items": map[string]any{"properties": map[string]any{"kind": map[string]any{"enum": parts}}}}
+		case !k.Container:
 			then["properties"].(map[string]any)["children"] = map[string]any{"maxItems": 0}
 		}
 		if k.Name == "instance" {

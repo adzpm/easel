@@ -1,0 +1,300 @@
+{
+  "format": "easel",
+  "version": 4,
+  "name": "Nested forms",
+  "keys": [
+    {
+      "id": "kq",
+      "name": "Quit",
+      "keys": [
+        "ctrl+q"
+      ],
+      "action": "quit"
+    },
+    {
+      "id": "kn",
+      "name": "Next",
+      "keys": [
+        "tab"
+      ],
+      "action": "focusNext"
+    },
+    {
+      "id": "kp",
+      "name": "Prev",
+      "keys": [
+        "shift+tab"
+      ],
+      "action": "focusPrev"
+    }
+  ],
+  "screens": [
+    {
+      "id": "s1",
+      "name": "One",
+      "root": {
+        "id": "r1",
+        "kind": "container",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "ti1",
+            "kind": "textinput",
+            "name": "Line",
+            "props": {
+              "placeholder": "line"
+            },
+            "children": []
+          },
+          {
+            "id": "ta1",
+            "kind": "textarea",
+            "name": "Area",
+            "props": {
+              "placeholder": "area",
+              "height": {
+                "mode": "fixed",
+                "value": 3
+              }
+            },
+            "children": []
+          },
+          {
+            "id": "outer1",
+            "kind": "instance",
+            "name": "Outer",
+            "props": {
+              "component": "c_outer"
+            },
+            "children": []
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "ov1",
+          "kind": "container",
+          "name": "Pop",
+          "props": {
+            "border": "rounded",
+            "hidden": true
+          },
+          "children": [
+            {
+              "id": "inner_ov",
+              "kind": "instance",
+              "name": "InOv",
+              "props": {
+                "component": "c_inner"
+              }
+            }
+          ]
+        }
+      ],
+      "keys": [
+        {
+          "id": "k2",
+          "name": "Two",
+          "keys": [
+            "f2"
+          ],
+          "action": "screen",
+          "target": "s2"
+        },
+        {
+          "id": "kov",
+          "name": "Pop",
+          "keys": [
+            "f5"
+          ],
+          "action": "overlay",
+          "target": "ov1"
+        },
+        {
+          "id": "kra",
+          "name": "Again outer",
+          "keys": [
+            "f6"
+          ],
+          "action": "widget",
+          "target": "outer1/inner1/cf",
+          "verb": "reset"
+        },
+        {
+          "id": "krb",
+          "name": "Again ov",
+          "keys": [
+            "f7"
+          ],
+          "action": "widget",
+          "target": "inner_ov/cf",
+          "verb": "reset"
+        },
+        {
+          "id": "ket",
+          "name": "Esc back",
+          "keys": [
+            "esc"
+          ],
+          "action": "none"
+        },
+        {
+          "id": "ec",
+          "name": "Done inner",
+          "event": {
+            "path": "outer1/inner1/cf",
+            "name": "completed"
+          },
+          "action": "none"
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "name": "Two",
+      "root": {
+        "id": "r2",
+        "kind": "container",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "ti2",
+            "kind": "textinput",
+            "name": "Other",
+            "props": {
+              "placeholder": "other"
+            },
+            "children": []
+          },
+          {
+            "id": "ta2",
+            "kind": "textarea",
+            "name": "Area2",
+            "props": {
+              "placeholder": "area2",
+              "height": {
+                "mode": "fixed",
+                "value": 2
+              }
+            },
+            "children": []
+          }
+        ]
+      },
+      "keys": [
+        {
+          "id": "k3",
+          "name": "Back",
+          "keys": [
+            "f3"
+          ],
+          "action": "back"
+        }
+      ]
+    }
+  ],
+  "components": [
+    {
+      "id": "c_inner",
+      "name": "Inner",
+      "root": {
+        "id": "cir",
+        "kind": "container",
+        "props": {
+          "border": "rounded",
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "cf",
+            "kind": "form",
+            "name": "Card",
+            "props": {
+              "width": {
+                "mode": "fill"
+              }
+            },
+            "children": [
+              {
+                "id": "cfg",
+                "kind": "formgroup",
+                "children": [
+                  {
+                    "id": "cfi",
+                    "kind": "forminput",
+                    "name": "CardIn",
+                    "props": {
+                      "title": "Card in",
+                      "required": true
+                    }
+                  },
+                  {
+                    "id": "cfs",
+                    "kind": "formselect",
+                    "name": "CardSel",
+                    "props": {
+                      "title": "Card sel",
+                      "options": [
+                        {
+                          "label": "Apple",
+                          "value": "a"
+                        },
+                        {
+                          "label": "Banana",
+                          "value": "b"
+                        },
+                        {
+                          "label": "Cherry",
+                          "value": "c"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "c_outer",
+      "name": "Outer",
+      "root": {
+        "id": "cor",
+        "kind": "container",
+        "props": {
+          "width": {
+            "mode": "fill"
+          }
+        },
+        "children": [
+          {
+            "id": "inner1",
+            "kind": "instance",
+            "name": "Nested",
+            "props": {
+              "component": "c_inner"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

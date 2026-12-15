@@ -35,6 +35,13 @@ const (
 	cmdTime    // waits for time: left out
 	cmdEnv     // reads the environment: left out
 	cmdDir     // a file picker reads a directory
+	// cmdExec hands the terminal to another program (tea.Exec,
+	// tea.ExecProcess): its callback's message arrives later, outside any
+	// command's return value, so no reply routing sees it, and neither the
+	// canvas nor Play can show it. No generated code may give one: the
+	// runtime reports it like an unknown command, and the generated tests
+	// fail on it.
+	cmdExec
 )
 
 // commandKinds classifies the commands of Bubble Tea and Bubbles by the name
@@ -62,6 +69,20 @@ var commandKinds = []struct {
 	{"charm.land/bubbles/v2/stopwatch.Model.Reset.", cmdRun},
 	{"charm.land/bubbles/v2/list.filterItems.", cmdRun},
 	{"charm.land/bubbles/v2/filepicker.Model.readDir.", cmdDir},
+	// Huh: moving between fields and groups, and the refresh of the fields
+	// of the group shown (their TitleFunc and the like, which easel does not
+	// design: they answer nothing).
+	{"charm.land/huh/v2.NextField", cmdRun},
+	{"charm.land/huh/v2.PrevField", cmdRun},
+	{"charm.land/huh/v2.nextGroup", cmdRun},
+	{"charm.land/huh/v2.prevGroup", cmdRun},
+	{"charm.land/huh/v2.(*Group).Init.func1", cmdRun},
+	// The size of the window, which a form asks for when it starts: the
+	// program has it already, and the tests send sizes of their own.
+	{"charm.land/bubbletea/v2.RequestWindowSize", cmdEnv},
+	// Another program in the terminal (a text field's external editor).
+	{"charm.land/bubbletea/v2.ExecProcess.", cmdExec},
+	{"charm.land/bubbletea/v2.Exec.", cmdExec},
 }
 
 // coreCommands are the runtime's own commands: the messages a binding asks
@@ -74,6 +95,9 @@ var coreCommands = []struct {
 	{"github.com/adzpm/easel/core.readSamples.", cmdRun},
 	// routeTo wraps only commands that answer at once (see routeTo).
 	{"github.com/adzpm/easel/core.(*routed).run-fm", cmdRun},
+	// A form's command whose directory reads go to the sample files (see
+	// redirect).
+	{"github.com/adzpm/easel/core.(*dirRedirect).run-fm", cmdRun},
 }
 
 // funcName is the name of a command's function.
@@ -132,6 +156,11 @@ func expand(cmd tea.Cmd, out []tea.Msg, unknown func(string)) []tea.Msg {
 	case cmdRun:
 	case cmdTime, cmdEnv:
 		return out
+	case cmdExec:
+		if unknown != nil {
+			unknown(funcName(cmd) + " (hands the terminal to another program)")
+		}
+		return out
 	default:
 		if unknown != nil {
 			unknown(funcName(cmd))
@@ -155,11 +184,12 @@ func expand(cmd tea.Cmd, out []tea.Msg, unknown func(string)) []tea.Msg {
 // would answer each other forever.
 const maxFollowUps = 1000
 
-// Replies. Some messages a widget's command answers with carry no address
-// (a list's filter matches): Bubble Tea delivers them whenever the command
-// ends, by which time the keyboard, or the screen shown, may have moved on.
-// The runtime and the exported program wrap the commands of such a widget
-// (routed) so that those messages come back addressed to it (replyMsg),
+// Replies. Most messages a widget's command answers with carry no address
+// (a list's filter matches, a text input's paste): Bubble Tea delivers them
+// whenever the command ends, to the whole program, by which time the
+// keyboard, or the screen shown, may have moved on. The runtime and the
+// exported program wrap the commands of every widget whose messages do not
+// carry its ID (routed) so that they come back addressed to it (replyMsg),
 // whatever has the keyboard when they arrive. The generated code declares
 // the same three things (replyTo, routed, reply), and the executor of the
 // tests sees through a routed command to the one it wraps.
@@ -168,14 +198,15 @@ const maxFollowUps = 1000
 // screen, then the focus path of the widget.
 type replyMsg struct {
 	screen, path string
+	from         any // the widget's instance (see widgetImpl.instance)
 	msg          tea.Msg
 }
 
 // routed is a command whose replies go back to one widget.
 type routed struct {
 	screen, path string
+	from         any
 	cmd          tea.Cmd
-	isReply      func(tea.Msg) bool
 }
 
 // routeTo wraps a widget's command so that its replies come back to it.
@@ -184,27 +215,46 @@ type routed struct {
 // executor runs the wrapper like any command that answers at once); one
 // that waits for time, reads the environment or is unknown stays as it is,
 // for the executor to leave out or report by its own name.
-func routeTo(screen, path string, isReply func(tea.Msg) bool, cmd tea.Cmd) tea.Cmd {
-	if cmd == nil || isReply == nil || classify(cmd) != cmdRun {
+func routeTo(screen, path string, from any, cmd tea.Cmd) tea.Cmd {
+	if cmd == nil || classify(cmd) != cmdRun {
 		return cmd
 	}
-	return (&routed{screen: screen, path: path, cmd: cmd, isReply: isReply}).run
+	return (&routed{screen: screen, path: path, from: from, cmd: cmd}).run
 }
 
-// run is what the generated routed.run does: it runs the command, addresses
-// a reply, and wraps the commands of a batch or a sequence the same way.
+// run is what the generated routed.run does: it runs the command, wraps the
+// commands of a batch or a sequence the same way, and addresses every
+// other message but Bubble Tea's own (see isReply).
 func (r *routed) run() tea.Msg {
 	msg := r.cmd()
-	if r.isReply(msg) {
-		return replyMsg{screen: r.screen, path: r.path, msg: msg}
-	}
 	if cmds, ok := cmdSlice(msg); ok {
 		v := reflect.ValueOf(msg)
 		out := reflect.MakeSlice(v.Type(), len(cmds), len(cmds))
 		for i, c := range cmds {
-			out.Index(i).Set(reflect.ValueOf(routeTo(r.screen, r.path, r.isReply, c)))
+			out.Index(i).Set(reflect.ValueOf(routeTo(r.screen, r.path, r.from, c)))
 		}
 		return out.Interface()
 	}
+	if isReply(msg) {
+		return replyMsg{screen: r.screen, path: r.path, from: r.from, msg: msg}
+	}
 	return msg
 }
+
+// isReply reports whether a message a widget's command gave answers that
+// widget alone: every message but Bubble Tea's own (quitting, the window's
+// size). A list's filter matches, a text input's clipboard paste and Huh's
+// moves between a form's fields carry no address of their own.
+func isReply(msg tea.Msg) bool {
+	t := reflect.TypeOf(msg)
+	if t == nil {
+		return false
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t.PkgPath() != teaPkg
+}
+
+// teaPkg is Bubble Tea's package path.
+const teaPkg = "charm.land/bubbletea/v2"

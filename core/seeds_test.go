@@ -46,11 +46,19 @@ func TestInvariantSeeds(t *testing.T) {
 	// average means the sessions stopped reaching them, and the sweep would
 	// pass for nothing.
 	var stats replyStats
+	// It must really reach forms too: forms completed and aborted, checks
+	// failing, fields taking the focus.
+	var forms formStats
 	t.Cleanup(func() {
 		r, h := stats.replies.Load(), stats.held.Load()
 		t.Logf("replies: %d, held past an input: %d", r, h)
 		if r < 10*int64(seeds) || h < 5*int64(seeds) {
 			t.Errorf("only %d replies (%d held) over %d seeds: the sessions no longer filter lists", r, h, seeds)
+		}
+		c, a, e, v := forms.completed.Load(), forms.aborted.Load(), forms.errors.Load(), forms.visits.Load()
+		t.Logf("forms: %d completed, %d aborted, %d checks failed, %d fields focused", c, a, e, v)
+		if c < int64(seeds) || a < int64(seeds) || e < int64(seeds) || v < 10*int64(seeds) {
+			t.Errorf("over %d seeds the forms were completed %d times, aborted %d, failed a check %d and moved between fields %d: the sessions no longer fill forms in", seeds, c, a, e, v)
 		}
 	})
 	for i := range seeds {
@@ -60,6 +68,7 @@ func TestInvariantSeeds(t *testing.T) {
 			g := &randomDoc{r: rand.New(rand.NewPCG(seed, seed*7+1)), reg: Builtin}
 			d := g.doc(8)
 			withFilteredLists(g, d)
+			withForms(g, d)
 			var runs []run
 			for _, s := range d.Screens {
 				evs := g.events(d, s, 40)
@@ -79,7 +88,7 @@ func TestInvariantSeeds(t *testing.T) {
 				}
 				// Replies arrive up to three inputs late, as they can in Bubble
 				// Tea, where commands run in goroutines.
-				runs = append(runs, run{name: s.Name + " sweep", start: s.ID, events: evs, hold: holdSome(seed*131 + uint64(len(runs))), stats: &stats})
+				runs = append(runs, run{name: s.Name + " sweep", start: s.ID, events: evs, hold: holdSome(seed*131 + uint64(len(runs))), stats: &stats, forms: &forms, nodraw: drawSome(seed*17 + uint64(len(runs)))})
 			}
 			checkRunsLint(t, Builtin, d, runs, seed%uint64(every) == 0)
 		})
@@ -131,5 +140,79 @@ func withFilteredLists(g *randomDoc, d *doc.Document) {
 		if len(s.Focus) > 0 {
 			s.Focus = append([]string{lid}, append(s.Focus, i1+"/czl", i2+"/czl")...)
 		}
+	}
+}
+
+// withForms gives every screen of a random document a form first in its
+// focus order, so that the sessions find it with the keyboard, and a
+// component holding a small form placed twice (the second copy in an
+// overlay), with event bindings on each copy's completion and abort and a
+// key that starts the first copy again: the sweep fills forms in, sees
+// their checks fail, completes and aborts them, on screens and through
+// instances, while their moves between fields (replies) are held.
+func withForms(g *randomDoc, d *doc.Document) {
+	r := g.r
+	field := func(kind string) *doc.Node {
+		n := g.part(kind)
+		// Checks that a burst of typing can pass, so that forms complete.
+		delete(n.Props, "minLength")
+		delete(n.Props, "maxLength")
+		delete(n.Props, "minSelected")
+		if kind == "formconfirm" && r.IntN(2) == 0 {
+			delete(n.Props, "mustAccept")
+		}
+		return n
+	}
+	form := func() *doc.Node {
+		f := &doc.Node{ID: g.id(), Kind: "form", Props: map[string]any{"abortKey": []string{"esc", "esc", "ctrl+c", "none"}[r.IntN(4)]}}
+		for i := range 1 + r.IntN(2) {
+			grp := &doc.Node{ID: g.id(), Kind: "formgroup", Props: map[string]any{"title": g.text(2, 1)}}
+			if i == 0 {
+				// A required input first: enter on it empty fails its check.
+				in := field("forminput")
+				in.Props["required"] = true
+				grp.Children = append(grp.Children, in)
+			}
+			for range 1 + r.IntN(3) {
+				grp.Children = append(grp.Children, field(fieldKinds[r.IntN(len(fieldKinds))]))
+			}
+			f.Children = append(f.Children, grp)
+		}
+		if r.IntN(3) == 0 {
+			f.Props["layout"] = []string{"stack", "columns", "grid"}[r.IntN(3)]
+		}
+		return f
+	}
+	inner := form()
+	comp := &doc.Component{ID: g.id(), Name: "Form card", Root: &doc.Node{ID: g.id(), Kind: "container", Children: []*doc.Node{inner}}}
+	d.Components = append(d.Components, comp)
+	acts := []string{doc.ActionNone, doc.ActionScreen, doc.ActionBack, doc.ActionFocusNext, doc.ActionOverlay, doc.ActionWidget}
+	for _, s := range d.Screens {
+		if s.Root.Kind != "container" {
+			continue
+		}
+		f := form()
+		i1, i2, ov := g.id(), g.id(), g.id()
+		s.Root.Children = append([]*doc.Node{f}, s.Root.Children...)
+		s.Root.Children = append(s.Root.Children, &doc.Node{ID: i1, Kind: "instance", Props: map[string]any{"component": comp.ID}})
+		s.Overlays = append(s.Overlays, &doc.Node{ID: ov, Kind: "container", Props: map[string]any{"hidden": r.IntN(2) == 0},
+			Children: []*doc.Node{{ID: i2, Kind: "instance", Props: map[string]any{"component": comp.ID}}}})
+		for _, ev := range []doc.Event{{Path: f.ID, Name: "completed"}, {Path: f.ID, Name: "aborted"}, {Path: i1 + "/" + inner.ID, Name: "completed"}, {Path: i2 + "/" + inner.ID, Name: "aborted"}} {
+			b := &doc.Binding{ID: g.id(), Name: "On " + ev.Name, Event: &doc.Event{Path: ev.Path, Name: ev.Name}, Action: acts[r.IntN(len(acts))]}
+			switch b.Action {
+			case doc.ActionScreen:
+				b.Target = d.Screens[r.IntN(len(d.Screens))].ID
+			case doc.ActionOverlay:
+				b.Target = ov
+			case doc.ActionWidget:
+				b.Target, b.Verb = []string{f.ID, i1 + "/" + inner.ID}[r.IntN(2)], "reset"
+			}
+			s.Keys = append(s.Keys, b)
+		}
+		if !bindsKey(s.Keys, "ctrl+r") && !bindsKey(d.Keys, "ctrl+r") {
+			s.Keys = append(s.Keys, &doc.Binding{ID: g.id(), Name: "Again", Keys: []string{"ctrl+r"}, Action: doc.ActionWidget, Target: f.ID, Verb: "reset"})
+		}
+		// The form has the keyboard at start.
+		s.Focus = append([]string{f.ID}, s.Focus...)
 	}
 }

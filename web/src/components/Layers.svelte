@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import type { DragItem, DropTarget, Editor } from '../lib/editor.svelte';
-  import { findNode, isAncestor, nodeLabel } from '../lib/doc';
+  import { canHold, findNode, isAncestor, nodeLabel } from '../lib/doc';
   import { pressToDrag } from './drag';
 
   let { editor }: { editor: Editor } = $props();
@@ -48,25 +48,40 @@
     });
   });
 
+  /**
+   * The drop target under the pointer, when it is over the tree: where the
+   * dragged item goes, or, where it cannot go, why (the status line says it
+   * on drop). Every place over the tree is one or the other.
+   */
   function dropAt(x: number, y: number, item: DragItem): DropTarget | null {
     if (!list) return null;
     const box = list.getBoundingClientRect();
     if (x < box.left || x > box.right || y < box.top || y > box.bottom) return null;
+    const { target, over } = placeAt(y, item);
+    return target ?? (over ? editor.refusedDrop(item, over, 'layers') : null);
+  }
+
+  /** Where the item goes over the tree at y, if anywhere, and the row it is over. */
+  function placeAt(y: number, item: DragItem): { target: DropTarget | null; over?: string } {
     const doc = editor.doc;
     const moving = item.type === 'move' ? findNode(doc, item.id)?.node : null;
-    for (const el of list.querySelectorAll<HTMLElement>('[data-id]')) {
+    // What is dragged, and where it may go: a block into a container, a
+    // form's group into a form, a field into a group.
+    const dragged = editor.kind(item.type === 'new' ? item.kind : item.type === 'instance' ? 'instance' : (moving?.kind ?? ''));
+    const holds = (id: string) => canHold(editor.kind(findNode(doc, id)?.node.kind ?? ''), dragged);
+    for (const el of list!.querySelectorAll<HTMLElement>('[data-id]')) {
       const r = el.getBoundingClientRect();
       if (y < r.top || y >= r.bottom) continue;
       const id = el.dataset.id!;
       const place = findNode(doc, id);
-      if (!place) return null;
+      if (!place) return { target: null, over: id };
       const depth = Number(el.dataset.depth);
-      const container = !!editor.kind(place.node.kind)?.container;
+      const container = holds(id);
       const rel = (y - r.top) / r.height;
-      const ok = (parentId: string) => !moving || !isAncestor(moving, parentId);
+      const ok = (parentId: string) => (!moving || !isAncestor(moving, parentId)) && holds(parentId);
       const inside = (): DropTarget | null =>
         container && ok(id) ? { zone: 'layers', parentId: id, index: place.node.children?.length ?? 0, row: { id, pos: 'inside', depth } } : null;
-      if (!place.parent) return inside();
+      if (!place.parent) return { target: inside(), over: id };
       const before = (): DropTarget | null =>
         ok(place.parent!.id) ? { zone: 'layers', parentId: place.parent!.id, index: place.index, row: { id, pos: 'before', depth } } : null;
       const after = (): DropTarget | null => {
@@ -75,20 +90,38 @@
         }
         return ok(place.parent!.id) ? { zone: 'layers', parentId: place.parent!.id, index: place.index + 1, row: { id, pos: 'after', depth } } : null;
       };
-      if (container) {
-        if (rel < 0.28) return before();
-        if (rel > 0.72) return after();
-        return inside();
-      }
-      return rel < 0.5 ? before() : after();
+      return { target: container ? (rel < 0.28 ? before() : rel > 0.72 ? after() : inside()) : rel < 0.5 ? before() : after(), over: id };
     }
     // Below the last row: the end of the first root.
     const root = editor.roots[0];
-    if (root && editor.kind(root.kind)?.container && (!moving || !isAncestor(moving, root.id))) {
-      return { zone: 'layers', parentId: root.id, index: root.children?.length ?? 0, row: { id: root.id, pos: 'inside', depth: 0 } };
+    if (!root) return { target: null };
+    if (holds(root.id) && (!moving || !isAncestor(moving, root.id))) {
+      return { target: { zone: 'layers', parentId: root.id, index: root.children?.length ?? 0, row: { id: root.id, pos: 'inside', depth: 0 } }, over: root.id };
     }
-    return null;
+    return { target: null, over: root.id };
   }
+
+  // Dragging a row to the top or bottom edge of the tree scrolls it, faster
+  // the closer to the edge.
+  $effect(() => {
+    if (!editor.drag || !list) return;
+    const el = list;
+    let frame = 0;
+    const step = () => {
+      const d = editor.drag;
+      if (!d) return;
+      const box = el.getBoundingClientRect();
+      const EDGE = 28;
+      if (d.x >= box.left && d.x <= box.right) {
+        if (d.y < box.top + EDGE && d.y > box.top - EDGE) el.scrollTop -= Math.ceil((box.top + EDGE - d.y) / 3);
+        else if (d.y > box.bottom - EDGE && d.y < box.bottom + EDGE) el.scrollTop += Math.ceil((d.y - (box.bottom - EDGE)) / 3);
+        editor.drop = editor.findDrop(d.x, d.y);
+      }
+      frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  });
 
   onMount(() => {
     editor.dropZones.push(dropAt);
@@ -122,7 +155,7 @@
   </header>
   <div class="tree" role="tree" aria-label="Layer tree" bind:this={list} bind:clientHeight={viewHeight} onscroll={(e) => (scrollTop = e.currentTarget.scrollTop)}>
     <div style="height: {first * ROW}px" aria-hidden="true"></div>
-    {#each shown as { node, depth } (node.id)}
+    {#each shown as { node, depth, size, pos } (node.id)}
       {@const kind = editor.kind(node.kind)}
       {@const hasKids = !!node.children?.length}
       {#if drop && drop.id === node.id && drop.pos === 'before'}
@@ -134,6 +167,8 @@
         aria-selected={editor.selection === node.id}
         aria-expanded={hasKids ? !editor.collapsed[node.id] : undefined}
         aria-level={depth + 1}
+        aria-setsize={size}
+        aria-posinset={pos}
         tabindex="-1"
         data-id={node.id}
         data-depth={depth}

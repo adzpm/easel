@@ -331,3 +331,59 @@ describe('hasBackgrounds', () => {
     expect(D.hasBackgrounds(d)).toBe(true);
   });
 });
+
+describe('parts of a widget (a form, its groups and fields)', () => {
+  const kinds: Record<string, import('./types').Kind> = {
+    container: { name: 'container', label: 'Container', description: '', category: 'Layout', icon: '', container: true, palette: true, props: [], word: 'box' },
+    text: { name: 'text', label: 'Text', description: '', category: 'Content', icon: '', palette: true, props: [], word: 'text' },
+    form: {
+      name: 'form',
+      label: 'Form',
+      description: '',
+      category: 'Input',
+      icon: '',
+      owns: true,
+      palette: true,
+      props: [],
+      word: 'form',
+      template: [{ kind: 'formgroup', children: [{ kind: 'forminput', props: { title: 'Name' } }] }],
+    },
+    formgroup: { name: 'formgroup', label: 'Group', description: '', category: 'Input', icon: '', owns: true, parents: ['form'], palette: false, props: [], word: 'group', template: [{ kind: 'forminput' }] },
+    forminput: { name: 'forminput', label: 'Input', description: '', category: 'Input', icon: '', parents: ['formgroup'], palette: false, props: [], word: 'input', create: { title: 'Input' } },
+  };
+  const kindOf = (n: string) => kinds[n];
+
+  it('a form starts with the children of its template, each with a fresh id and its kind’s props', () => {
+    const d = doc();
+    const f = D.createNode(d, kinds.form, {}, kindOf);
+    expect(f.children).toHaveLength(1);
+    const g = f.children![0];
+    expect(g.kind).toBe('formgroup');
+    expect(g.children![0].kind).toBe('forminput');
+    expect(g.children![0].props).toEqual({ title: 'Name' });
+    const ids = new Set([f.id, g.id, g.children![0].id, ...D.allIds(d)]);
+    expect(ids.size).toBe(3 + D.allIds(d).size);
+    // A group added on its own takes its own template.
+    expect(D.createNode(d, kinds.formgroup, {}, kindOf).children![0].props).toEqual({ title: 'Input' });
+  });
+
+  it('a container takes blocks, a form only its groups, a group only its fields', () => {
+    expect(D.canHold(kinds.container, kinds.text)).toBe(true);
+    expect(D.canHold(kinds.container, kinds.form)).toBe(true);
+    expect(D.canHold(kinds.container, kinds.forminput)).toBe(false);
+    expect(D.canHold(kinds.form, kinds.formgroup)).toBe(true);
+    expect(D.canHold(kinds.form, kinds.forminput)).toBe(false);
+    expect(D.canHold(kinds.form, kinds.text)).toBe(false);
+    expect(D.canHold(kinds.formgroup, kinds.forminput)).toBe(true);
+    expect(D.canHold(kinds.text, kinds.text)).toBe(false);
+  });
+
+  it('finds the form that owns a field', () => {
+    const d = doc();
+    const f = D.createNode(d, kinds.form, {}, kindOf);
+    D.insertNode(d, 'n_root', 0, f);
+    const input = f.children![0].children![0];
+    expect(D.ownerOf(d, input.id, kindOf)?.id).toBe(f.id);
+    expect(D.ownerOf(d, f.id, kindOf)).toBeNull();
+  });
+});

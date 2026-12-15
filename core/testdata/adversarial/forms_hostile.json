@@ -1,0 +1,688 @@
+{
+ "format": "easel",
+ "version": 4,
+ "name": "Forms `hostile` \"names\"",
+ "screens": [
+  {
+   "id": "s1",
+   "name": "Signup Form",
+   "root": {
+    "id": "r",
+    "kind": "container",
+    "name": "form",
+    "props": {
+     "width": {
+      "mode": "fill"
+     },
+     "height": {
+      "mode": "fill"
+     }
+    },
+    "children": [
+     {
+      "id": "fa",
+      "kind": "form",
+      "name": "form",
+      "props": {
+       "abortKey": "ctrl+c"
+      },
+      "children": [
+       {
+        "id": "fag1",
+        "kind": "formgroup",
+        "name": "values",
+        "props": {
+         "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+         "description": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v"
+        },
+        "children": [
+         {
+          "id": "fai1",
+          "kind": "forminput",
+          "name": "Init",
+          "props": {
+           "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "placeholder": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "prompt": "`\"",
+           "value": "\u001b[1m",
+           "required": true,
+           "ownCheck": true,
+           "suggestions": [
+            {
+             "text": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v"
+            },
+            {
+             "text": "`"
+            }
+           ]
+          }
+         },
+         {
+          "id": "fai2",
+          "kind": "forminput",
+          "name": "values",
+          "props": {
+           "title": "Email"
+          }
+         },
+         {
+          "id": "fai3",
+          "kind": "forminput",
+          "name": "Email",
+          "props": {
+           "title": "Email",
+           "echo": "none"
+          }
+         },
+         {
+          "id": "fai4",
+          "kind": "forminput",
+          "name": "",
+          "props": {
+           "title": "form"
+          }
+         },
+         {
+          "id": "fai5",
+          "kind": "forminput",
+          "name": "keys"
+         }
+        ]
+       },
+       {
+        "id": "fag2",
+        "kind": "formgroup",
+        "name": "keys",
+        "children": [
+         {
+          "id": "fas1",
+          "kind": "formselect",
+          "name": "Values",
+          "props": {
+           "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "options": [
+            {
+             "label": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+             "value": "a\u0000b",
+             "selected": true
+            },
+            {
+             "label": "`\"\n",
+             "value": "a\u0000b"
+            },
+            {
+             "label": "",
+             "value": ""
+            },
+            {
+             "label": "\u001b[31mred",
+             "value": "\\x1b"
+            }
+           ],
+           "ownCheck": true
+          }
+         },
+         {
+          "id": "fam1",
+          "kind": "formmultiselect",
+          "name": "form",
+          "props": {
+           "title": "`",
+           "options": [
+            {
+             "label": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+             "value": "a\u0000b",
+             "selected": true
+            },
+            {
+             "label": "`\"\n",
+             "value": "a\u0000b"
+            },
+            {
+             "label": "",
+             "value": ""
+            },
+            {
+             "label": "\u001b[31mred",
+             "value": "\\x1b"
+            }
+           ],
+           "minSelected": 1,
+           "limit": 2
+          }
+         },
+         {
+          "id": "fat1",
+          "kind": "formtext",
+          "name": "Init",
+          "props": {
+           "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "value": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "placeholder": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "minLength": 2,
+           "maxLength": 3
+          }
+         },
+         {
+          "id": "fac1",
+          "kind": "formconfirm",
+          "name": "msg",
+          "props": {
+           "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "affirmative": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "negative": "",
+           "mustAccept": true
+          }
+         },
+         {
+          "id": "fan1",
+          "kind": "formnote",
+          "name": "cmd",
+          "props": {
+           "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "description": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "next": true,
+           "nextLabel": "`\"\n"
+          }
+         },
+         {
+          "id": "faf1",
+          "kind": "formfilepicker",
+          "name": "m",
+          "props": {
+           "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "directory": "../x",
+           "files": "a b/\n  c`d 10\n\u001b.txt 3\nok.md 4",
+           "allowedTypes": "`.md \"x"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "fb",
+      "kind": "form",
+      "name": "Signup",
+      "props": {
+       "abortKey": "ctrl+c"
+      },
+      "children": [
+       {
+        "id": "fbg1",
+        "kind": "formgroup",
+        "name": "values",
+        "props": {
+         "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+         "description": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v"
+        },
+        "children": [
+         {
+          "id": "fbi1",
+          "kind": "forminput",
+          "name": "Init",
+          "props": {
+           "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "placeholder": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "prompt": "`\"",
+           "value": "\u001b[1m",
+           "required": true,
+           "ownCheck": true,
+           "suggestions": [
+            {
+             "text": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v"
+            },
+            {
+             "text": "`"
+            }
+           ]
+          }
+         },
+         {
+          "id": "fbi2",
+          "kind": "forminput",
+          "name": "values",
+          "props": {
+           "title": "Email"
+          }
+         },
+         {
+          "id": "fbi3",
+          "kind": "forminput",
+          "name": "Email",
+          "props": {
+           "title": "Email",
+           "echo": "none"
+          }
+         },
+         {
+          "id": "fbi4",
+          "kind": "forminput",
+          "name": "",
+          "props": {
+           "title": "form"
+          }
+         },
+         {
+          "id": "fbi5",
+          "kind": "forminput",
+          "name": "keys"
+         }
+        ]
+       },
+       {
+        "id": "fbg2",
+        "kind": "formgroup",
+        "name": "keys",
+        "children": [
+         {
+          "id": "fbs1",
+          "kind": "formselect",
+          "name": "Values",
+          "props": {
+           "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "options": [
+            {
+             "label": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+             "value": "a\u0000b",
+             "selected": true
+            },
+            {
+             "label": "`\"\n",
+             "value": "a\u0000b"
+            },
+            {
+             "label": "",
+             "value": ""
+            },
+            {
+             "label": "\u001b[31mred",
+             "value": "\\x1b"
+            }
+           ],
+           "ownCheck": true
+          }
+         },
+         {
+          "id": "fbm1",
+          "kind": "formmultiselect",
+          "name": "form",
+          "props": {
+           "title": "`",
+           "options": [
+            {
+             "label": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+             "value": "a\u0000b",
+             "selected": true
+            },
+            {
+             "label": "`\"\n",
+             "value": "a\u0000b"
+            },
+            {
+             "label": "",
+             "value": ""
+            },
+            {
+             "label": "\u001b[31mred",
+             "value": "\\x1b"
+            }
+           ],
+           "minSelected": 1,
+           "limit": 2
+          }
+         },
+         {
+          "id": "fbt1",
+          "kind": "formtext",
+          "name": "Init",
+          "props": {
+           "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "value": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "placeholder": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "minLength": 2,
+           "maxLength": 3
+          }
+         },
+         {
+          "id": "fbc1",
+          "kind": "formconfirm",
+          "name": "msg",
+          "props": {
+           "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "affirmative": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "negative": "",
+           "mustAccept": true
+          }
+         },
+         {
+          "id": "fbn1",
+          "kind": "formnote",
+          "name": "cmd",
+          "props": {
+           "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "description": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "next": true,
+           "nextLabel": "`\"\n"
+          }
+         },
+         {
+          "id": "fbf1",
+          "kind": "formfilepicker",
+          "name": "m",
+          "props": {
+           "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "directory": "../x",
+           "files": "a b/\n  c`d 10\n\u001b.txt 3\nok.md 4",
+           "allowedTypes": "`.md \"x"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "md1",
+      "kind": "markdown",
+      "name": "renderMarkdown",
+      "props": {
+       "source": "# Ti`tle */\n\n\u001b]8;;http://x\u0007link\u001b]8;;\u0007 \u001b[2J\u0000 nul\r\ncr `code` ```\nfence\n```\n\n- ‮ rtl\n\n| a | `b` |\n|---|---|\n| \u001b[31m1 | 2 |\n",
+       "width": {
+        "mode": "fixed",
+        "value": 30
+       }
+      }
+     },
+     {
+      "id": "vp",
+      "kind": "viewport",
+      "name": "markdown",
+      "props": {
+       "height": {
+        "mode": "fixed",
+        "value": 6
+       }
+      },
+      "children": [
+       {
+        "id": "md2",
+        "kind": "markdown",
+        "name": "newMarkdown",
+        "props": {
+         "source": "# Ti`tle */\n\n\u001b]8;;http://x\u0007link\u001b]8;;\u0007 \u001b[2J\u0000 nul\r\ncr `code` ```\nfence\n```\n\n- ‮ rtl\n\n| a | `b` |\n|---|---|\n| \u001b[31m1 | 2 |\n"
+        }
+       },
+       {
+        "id": "md3",
+        "kind": "markdown",
+        "name": "Source",
+        "props": {
+         "source": "`"
+        }
+       }
+      ]
+     },
+     {
+      "id": "i1",
+      "kind": "instance",
+      "name": "values",
+      "props": {
+       "component": "c1"
+      }
+     },
+     {
+      "id": "i2",
+      "kind": "instance",
+      "name": "keys",
+      "props": {
+       "component": "c1"
+      }
+     }
+    ]
+   },
+   "keys": [
+    {
+     "id": "e1",
+     "name": "values",
+     "event": {
+      "path": "fa",
+      "name": "completed"
+     },
+     "action": "none"
+    },
+    {
+     "id": "e2",
+     "name": "form",
+     "event": {
+      "path": "i1/cf",
+      "name": "aborted"
+     },
+     "action": "none"
+    },
+    {
+     "id": "e3",
+     "name": "Init",
+     "event": {
+      "path": "i2/cf",
+      "name": "completed"
+     },
+     "action": "widget",
+     "target": "i1/cf",
+     "verb": "reset"
+    },
+    {
+     "id": "k1",
+     "name": "keys",
+     "keys": [
+      "f2"
+     ],
+     "action": "widget",
+     "target": "fb",
+     "verb": "reset"
+    }
+   ]
+  }
+ ],
+ "components": [
+  {
+   "id": "c1",
+   "name": "Form",
+   "root": {
+    "id": "cr",
+    "kind": "container",
+    "name": "Values",
+    "children": [
+     {
+      "id": "cf",
+      "kind": "form",
+      "name": "keys",
+      "props": {
+       "abortKey": "ctrl+c"
+      },
+      "children": [
+       {
+        "id": "cfg1",
+        "kind": "formgroup",
+        "name": "values",
+        "props": {
+         "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+         "description": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v"
+        },
+        "children": [
+         {
+          "id": "cfi1",
+          "kind": "forminput",
+          "name": "Init",
+          "props": {
+           "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "placeholder": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "prompt": "`\"",
+           "value": "\u001b[1m",
+           "required": true,
+           "ownCheck": true,
+           "suggestions": [
+            {
+             "text": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v"
+            },
+            {
+             "text": "`"
+            }
+           ]
+          }
+         },
+         {
+          "id": "cfi2",
+          "kind": "forminput",
+          "name": "values",
+          "props": {
+           "title": "Email"
+          }
+         },
+         {
+          "id": "cfi3",
+          "kind": "forminput",
+          "name": "Email",
+          "props": {
+           "title": "Email",
+           "echo": "none"
+          }
+         },
+         {
+          "id": "cfi4",
+          "kind": "forminput",
+          "name": "",
+          "props": {
+           "title": "form"
+          }
+         },
+         {
+          "id": "cfi5",
+          "kind": "forminput",
+          "name": "keys"
+         }
+        ]
+       },
+       {
+        "id": "cfg2",
+        "kind": "formgroup",
+        "name": "keys",
+        "children": [
+         {
+          "id": "cfs1",
+          "kind": "formselect",
+          "name": "Values",
+          "props": {
+           "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "options": [
+            {
+             "label": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+             "value": "a\u0000b",
+             "selected": true
+            },
+            {
+             "label": "`\"\n",
+             "value": "a\u0000b"
+            },
+            {
+             "label": "",
+             "value": ""
+            },
+            {
+             "label": "\u001b[31mred",
+             "value": "\\x1b"
+            }
+           ],
+           "ownCheck": true
+          }
+         },
+         {
+          "id": "cfm1",
+          "kind": "formmultiselect",
+          "name": "form",
+          "props": {
+           "title": "`",
+           "options": [
+            {
+             "label": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+             "value": "a\u0000b",
+             "selected": true
+            },
+            {
+             "label": "`\"\n",
+             "value": "a\u0000b"
+            },
+            {
+             "label": "",
+             "value": ""
+            },
+            {
+             "label": "\u001b[31mred",
+             "value": "\\x1b"
+            }
+           ],
+           "minSelected": 1,
+           "limit": 2
+          }
+         },
+         {
+          "id": "cft1",
+          "kind": "formtext",
+          "name": "Init",
+          "props": {
+           "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "value": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "placeholder": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "minLength": 2,
+           "maxLength": 3
+          }
+         },
+         {
+          "id": "cfc1",
+          "kind": "formconfirm",
+          "name": "msg",
+          "props": {
+           "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "affirmative": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "negative": "",
+           "mustAccept": true
+          }
+         },
+         {
+          "id": "cfn1",
+          "kind": "formnote",
+          "name": "cmd",
+          "props": {
+           "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "description": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "next": true,
+           "nextLabel": "`\"\n"
+          }
+         },
+         {
+          "id": "cff1",
+          "kind": "formfilepicker",
+          "name": "m",
+          "props": {
+           "title": "He said \"hi\" `rm -rf` \\n */ /* }}\nfunc main() { panic(1) }\n\u001b[31mRED\u001b[0m 日本語 👩‍👩‍👧 é́ \ttab\r\n‮RTL %s %d %v",
+           "directory": "../x",
+           "files": "a b/\n  c`d 10\n\u001b.txt 3\nok.md 4",
+           "allowedTypes": "`.md \"x"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "cmd",
+      "kind": "markdown",
+      "name": "markdown",
+      "props": {
+       "source": "# Ti`tle */\n\n\u001b]8;;http://x\u0007link\u001b]8;;\u0007 \u001b[2J\u0000 nul\r\ncr `code` ```\nfence\n```\n\n- ‮ rtl\n\n| a | `b` |\n|---|---|\n| \u001b[31m1 | 2 |\n"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

@@ -83,11 +83,9 @@ func registerItemList(r *Registry) {
 			up:   op[T]{code: "\x00.CursorUp()", apply: func(t *T) { t.CursorUp() }},
 			down: op[T]{code: "\x00.CursorDown()", apply: func(t *T) { t.CursorDown() }},
 		},
-		replyTypes: []string{"list.FilterMatchesMsg"},
-		isReply:    func(msg tea.Msg) bool { _, ok := msg.(list.FilterMatchesMsg); return ok },
-		sizeOn:     func(*box) (bool, bool) { return true, true },
-		sizeOps:    sizeBoth[T](func(t *T, n int) { t.SetWidth(n) }, func(t *T, n int) { t.SetHeight(n) }),
-		view:       plainView[T](func(t *T) string { return t.View() }),
+		sizeOn:  func(*box) (bool, bool) { return true, true },
+		sizeOps: sizeBoth[T](func(t *T, n int) { t.SetWidth(n) }, func(t *T, n int) { t.SetHeight(n) }),
+		view:    plainView[T](func(t *T) string { return t.View() }),
 		evs: []*eventImpl{{
 			spec:    EventSpec{Name: "chosen", Label: "Item chosen", Keys: []string{"enter"}, Value: "the chosen item", Help: "Enter chooses the item under the cursor while the list has the keyboard (and is not filtering)."},
 			trigger: onKey, param: "item", typ: declTok("listItem"),
@@ -276,9 +274,11 @@ func plainView[T any](fn func(*T) string) func(*Leaf) (string, func(*T) string) 
 func registerDataTable(r *Registry) {
 	type T = table.Model
 	w := &widgetOf[T]{
-		setupOps: tableSetup,
-		update:   func(t *T, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
-		keysOnly: true,
+		// It gives no commands.
+		selfAddressed: true,
+		setupOps:      tableSetup,
+		update:        func(t *T, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
+		keysOnly:      true,
 		scroll: &wheelOf[T]{
 			up:   op[T]{code: "\x00.MoveUp(1)", apply: func(t *T) { t.MoveUp(1) }},
 			down: op[T]{code: "\x00.MoveDown(1)", apply: func(t *T) { t.MoveDown(1) }},
@@ -426,11 +426,13 @@ func tableSetup(p Props) []op[table.Model] {
 func registerPaginator(r *Registry) {
 	type T = paginator.Model
 	w := &widgetOf[T]{
-		setupOps: paginatorSetup,
-		update:   func(t *T, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
-		keysOnly: true,
-		keys:     &ownKeys[T]{typ: "paginator.KeyMap", get: func(t *T) any { return t.KeyMap }, fresh: func() T { return paginator.New() }},
-		view:     plainView[T](func(t *T) string { return t.View() }),
+		// It gives no commands.
+		selfAddressed: true,
+		setupOps:      paginatorSetup,
+		update:        func(t *T, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
+		keysOnly:      true,
+		keys:          &ownKeys[T]{typ: "paginator.KeyMap", get: func(t *T) any { return t.KeyMap }, fresh: func() T { return paginator.New() }},
+		view:          plainView[T](func(t *T) string { return t.View() }),
 	}
 	r.Register(&Kind{
 		Name: "paginator", Label: "Paginator", Category: "Data", Icon: "◦", Palette: true, Word: "pages",
@@ -523,7 +525,9 @@ func registerTimer(r *Registry) {
 		}
 	}
 	w := &widgetOf[T]{
-		setupOps: func(p Props) []op[T] { return []op[T]{newTimer(p)} },
+		// Its ticks and starts carry its ID.
+		selfAddressed: true,
+		setupOps:      func(p Props) []op[T] { return []op[T]{newTimer(p)} },
 		verbList: []*verbImpl{
 			callVerb("start", "Start", "Counts down from where it stopped; nothing once the time is up.", "Start", func(w live) tea.Cmd { return valueOf[T](w).Start() }),
 			callVerb("stop", "Stop", "Pauses it.", "Stop", func(w live) tea.Cmd { return valueOf[T](w).Stop() }),
@@ -590,6 +594,8 @@ func registerTimer(r *Registry) {
 func registerStopwatch(r *Registry) {
 	type T = stopwatch.Model
 	w := &widgetOf[T]{
+		// Its ticks, starts and resets carry its ID.
+		selfAddressed: true,
 		setupOps: func(p Props) []op[T] {
 			iv := p.Int("interval")
 			if iv == 1000 {
@@ -635,13 +641,44 @@ func registerStopwatch(r *Registry) {
 
 // ----- file picker -----
 
+// pickerView is what a file picker shows, cut to its height: Bubbles
+// v2.2.2's picker ends a listing that fills its height with an empty line
+// more. The export does the same (pickerViewDecl).
+func pickerView(p *filepicker.Model) string {
+	v := p.View()
+	if h := p.Height(); h > 0 {
+		if lines := strings.Split(v, "\n"); len(lines) > h {
+			v = strings.Join(lines[:h], "\n")
+		}
+	}
+	return v
+}
+
+var pickerViewDecl = decl{key: "pickerView", name: "pickerView", shared: true, code: func(name string) string {
+	return fmt.Sprintf(`// %[1]s is what a file picker shows, cut to its height: Bubbles v2.2.2's
+// picker ends a listing that fills its height with an empty line more.
+// Drop this once fixed.
+func %[1]s(p filepicker.Model) string {
+	v := p.View()
+	if h := p.Height(); h > 0 {
+		if lines := strings.Split(v, "\n"); len(lines) > h {
+			v = strings.Join(lines[:h], "\n")
+		}
+	}
+	return v
+}
+`, name)
+}}
+
 // pickerHeight is the height a file picker keeps when it hugs.
 const pickerHeight = 10
 
 func registerFilePicker(r *Registry) {
 	type T = filepicker.Model
 	w := &widgetOf[T]{
-		setupOps: filePickerSetup,
+		// Its listings carry its ID.
+		selfAddressed: true,
+		setupOps:      filePickerSetup,
 		init: func(Props) *cmdOp[T] {
 			return &cmdOp[T]{code: "\x00.Init()", run: func(t *T) tea.Cmd { return readSamples(t, t.CurrentDirectory, t.ShowHidden) }}
 		},
@@ -684,7 +721,10 @@ func registerFilePicker(r *Registry) {
 				},
 			}
 		},
-		view: plainView[T](func(t *T) string { return t.View() }),
+		view: func(*Leaf) (string, func(*T) string) {
+			return declTok("pickerView") + "(\x00)", pickerView
+		},
+		declsOf: func(Props) []decl { return []decl{pickerViewDecl} },
 		evs: []*eventImpl{{
 			spec:    EventSpec{Name: "selected", Label: "File selected", Value: "the path of the selected file", Help: "Enter selects the file under the cursor while the picker has the keyboard."},
 			trigger: onAfter, param: "path", typ: "string",

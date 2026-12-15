@@ -34,6 +34,14 @@ var holesKnown = map[string]string{
 	// which pads every row of a table wider than its columns with plain
 	// spaces.
 	"datatable": "table pads its rows in an unexported viewport with plain spaces",
+	// Huh draws a form with its theme's styles: its group pads the fields
+	// in a viewport with plain spaces, and joins the title, the fields and
+	// the help with plain line breaks and spaces.
+	"form": "Huh pads a group's fields in its viewport with plain spaces",
+	// Glamour writes the margins and the padding of a document, and the
+	// space a line leaves to the wrap width, as plain spaces after its own
+	// resets.
+	"markdown": "Glamour pads its lines and margins with plain spaces",
 }
 
 // TestWidgetsCarryTheirBackground puts every widget kind on a background:
@@ -62,6 +70,7 @@ func TestWidgetsCarryTheirBackground(t *testing.T) {
 				props[name] = v
 			}
 			n := &doc.Node{ID: "w", Kind: k.Name, Props: props}
+			withTemplate(Builtin, n)
 			if trial > 0 {
 				for _, spec := range k.Props {
 					// The widget's own background would stand for the
