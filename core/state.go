@@ -828,6 +828,9 @@ type App struct {
 	// Unknown lists the commands the executor did not know (none, unless
 	// Bubbles grew one): they were left out.
 	Unknown []string
+	// Truncated is set when a chain of commands answering each other ran
+	// past maxFollowUps messages: the rest were left out.
+	Truncated bool
 	// shownChanged is set when a message reached the screen shown (or the
 	// screen shown changed) since the last frame.
 	shownChanged bool
@@ -969,7 +972,11 @@ func (app *App) Run(msg tea.Msg) {
 // follow delivers the messages a command leads to, in order.
 func (app *App) follow(cmd tea.Cmd) {
 	queue := app.expand(cmd, nil)
-	for n := 0; len(queue) > 0 && n < maxFollowUps && !app.Quit && app.Crash == ""; n++ {
+	for n := 0; len(queue) > 0 && !app.Quit && app.Crash == ""; n++ {
+		if n == maxFollowUps {
+			app.Truncated = true
+			return
+		}
 		msg := queue[0]
 		queue = app.expand(app.Send(msg), queue[1:])
 	}

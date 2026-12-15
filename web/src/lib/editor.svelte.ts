@@ -4,7 +4,7 @@
 import { untrack } from 'svelte';
 import { Core, CoreError } from './core';
 import * as D from './doc';
-import { MOD as MOD_KEY } from './files';
+import { download, MOD as MOD_KEY } from './files';
 import type { Action, Binding, Component, EaselDocument, EaselNode, Frame, Kind, PlayEvent, PropValue, RenderResult, Target } from './types';
 
 export const STORAGE_KEY = 'easel.document.v1';
@@ -72,9 +72,16 @@ export function recoveryFile(raw: string): string {
 }
 
 /** What changed for a design made with an earlier version of easel. */
-export function migrationNote(version: number): string {
-  if (version <= 1) return 'It was made with an earlier easel: it now quits on q and ctrl+c through an app key binding, and backgrounds fill the gaps between blocks.';
-  return 'It was made with an earlier easel: backgrounds now fill the gaps between blocks.';
+/**
+ * What changed for a document made with an earlier easel: the note about
+ * backgrounds only when the document has one.
+ */
+export function migrationNote(version: number, backgrounds: boolean): string {
+  const changes: string[] = [];
+  if (version <= 1) changes.push('it now quits on q and ctrl+c through an app key binding');
+  if (version <= 2 && backgrounds) changes.push('backgrounds now fill the gaps between blocks');
+  if (!changes.length) return 'It was made with an earlier easel and opens as it was.';
+  return `It was made with an earlier easel: ${changes.join(', and ')}.`;
 }
 
 export class Editor {
@@ -130,6 +137,27 @@ export class Editor {
   private lastWritten: string | null = null;
   private saveFailed = false;
 
+  /**
+   * The project as an earlier easel stored it, when this browser had no
+   * room to keep it beside the migrated one: the editor saves nothing here
+   * (which would overwrite it) until the user downloads it or lets it go.
+   */
+  unsavedOriginal = $state<{ raw: string; version: number } | null>(null);
+
+  /** Downloads the original the browser could not keep, then saves as usual. */
+  downloadOriginal() {
+    const o = this.unsavedOriginal;
+    if (!o) return;
+    download(`project-before-version-${o.version + 1}.easel.json`, recoveryFile(o.raw), 'application/json');
+    this.releaseOriginal();
+  }
+
+  /** Lets the original go: the project saves in this browser again. */
+  releaseOriginal() {
+    this.unsavedOriginal = null;
+    this.flush();
+  }
+
   /** The version of the stored project when it had to be migrated. */
   private savedVersion = 0;
 
@@ -156,8 +184,10 @@ export class Editor {
             if (localStorage.getItem(key) === null) localStorage.setItem(key, saved);
             migrated = true;
           } catch {
-            // Storage is full: keep the stored text as it is; the migrated
-            // project saves on the next edit.
+            // Storage is full: the original cannot be kept beside the
+            // project. Saving here would overwrite it, so nothing is saved
+            // until the user has a copy (see unsavedOriginal).
+            this.unsavedOriginal = { raw: saved, version };
           }
         }
         this.doc = doc;
@@ -197,7 +227,7 @@ export class Editor {
     // The original is kept: save the project in the current version.
     if (migrated) {
       this.persist();
-      this.say(migrationNote(this.savedVersion) + ' The original is kept in this browser.');
+      this.say(migrationNote(this.savedVersion, D.hasBackgrounds(this.doc)) + ' The original is kept in this browser.');
     }
     if (typeof window !== 'undefined') {
       window.addEventListener('storage', (e) => {
@@ -309,12 +339,37 @@ export class Editor {
     try {
       const frame = this.core.playStart(this.doc, t.id, this.size.w, this.size.h);
       this.play = { session: frame.session, frame };
+      if (this.stopsOn(frame)) return;
     } catch (e) {
       return this.say('Cannot play: ' + (e as Error).message, 'error');
     }
     this.playStarted = performance.now();
     this.ticked = {};
-    this.playTimer = setInterval(() => this.tick(), 50);
+    this.playTimer = setInterval(() => this.tick(), 16);
+  }
+
+  /**
+   * Stops Play, with a message, on a frame the program would not go past:
+   * it quit or crashed, or the core met what it cannot follow faithfully.
+   */
+  private stopsOn(frame: Frame): boolean {
+    let msg: string;
+    let tone: 'info' | 'error' = 'error';
+    if (frame.quit) {
+      msg = 'The program quit: Play stopped';
+      tone = 'info';
+    } else if (frame.crash) {
+      msg = `The program would crash here (${frame.crash}): Play stopped`;
+    } else if (frame.unknown?.length) {
+      msg = `The program gave a command easel does not know (${frame.unknown.join(', ')}): Play stopped, since the canvas may no longer match the program. Please report it.`;
+    } else if (frame.truncated) {
+      msg = "The program's commands kept answering each other without end: Play stopped, since the canvas may no longer match the program.";
+    } else {
+      return false;
+    }
+    this.stopPlay();
+    this.say(msg, tone);
+    return true;
   }
 
   stopPlay() {
@@ -329,33 +384,38 @@ export class Editor {
     try {
       const frame = this.core.playSend(this.play.session, events);
       this.play = { session: frame.session, frame };
-      if (frame.quit) {
-        this.stopPlay();
-        this.say('The program quit: Play stopped');
-      } else if (frame.crash) {
-        this.stopPlay();
-        this.say(`The program would crash here (${frame.crash}): Play stopped`, 'error');
-      }
+      this.stopsOn(frame);
     } catch (e) {
       this.stopPlay();
       this.say('Play stopped: ' + (e as Error).message, 'error');
     }
   }
 
-  /** Sends the spinner ticks that are due. */
+  /**
+   * Sends every tick that is due, so that widgets keep real time whatever
+   * their interval (a 10 ms timer, 60 fps animation frames) and however
+   * late the poll runs. Ticks are sent in time order across widgets. A tab
+   * the browser throttled or put to sleep would owe thousands at once: past
+   * maxCatchUp ms of backlog, the clock skips ahead instead, as if Play had
+   * been paused (the program would have run on, but a burst of that size
+   * would freeze the editor).
+   */
   private tick() {
     if (!this.play) return;
+    const maxCatchUp = 2000;
     const now = performance.now() - this.playStarted;
-    const events: PlayEvent[] = [];
+    const due: { at: number; event: PlayEvent }[] = [];
     for (const sp of this.play.frame.tickers ?? []) {
       const key = sp.screen + ' ' + sp.path;
-      const due = Math.floor(now / Math.max(16, sp.interval));
-      if (due > (this.ticked[key] ?? 0)) {
-        this.ticked[key] = due;
-        events.push({ type: 'tick', screen: sp.screen, path: sp.path });
-      }
+      const interval = Math.max(1, sp.interval);
+      const last = Math.floor(now / interval);
+      let from = (this.ticked[key] ?? 0) + 1;
+      if ((last - from) * interval > maxCatchUp) from = last - Math.floor(maxCatchUp / interval);
+      for (let n = from; n <= last; n++) due.push({ at: n * interval, event: { type: 'tick', screen: sp.screen, path: sp.path } });
+      this.ticked[key] = Math.max(this.ticked[key] ?? 0, last);
     }
-    this.sendPlay(events);
+    due.sort((a, b) => a.at - b.at);
+    this.sendPlay(due.map((d) => d.event));
   }
 
   kind(name: string): Kind | undefined {
@@ -389,16 +449,18 @@ export class Editor {
   }
 
   /**
-   * Runs one edit of the document. Edits with the same coalesce key in quick
-   * succession (typing, dragging a handle) undo as one step.
+   * Runs one edit of the document. Edits with the same coalesce key undo as
+   * one step: text typed into one field in quick succession ("type:" keys),
+   * or the moves of one drag ("drag:" keys, one per gesture). Every other
+   * edit (a button, a choice, + Row, Remove) is a step of its own.
    */
   edit(fn: (doc: EaselDocument) => void, coalesce?: string, what = 'That change'): boolean {
     const before = this.snapshot();
     fn(this.doc);
     // Deleting a screen or an overlay takes the bindings that show it along,
     // and focus paths that lead nowhere go.
-    const dropped =
-      D.dropDanglingBindings(this.doc) + D.pruneEvents(this.doc, (k, ev) => !!this.kind(k)?.widget?.events?.some((e) => e.name === ev));
+    const droppedKeys = D.dropDanglingBindings(this.doc);
+    const droppedEvents = D.pruneEvents(this.doc, (k, ev) => !!this.kind(k)?.widget?.events?.some((e) => e.name === ev));
     D.pruneFocus(this.doc, (k) => !!this.kind(k)?.widget?.focusable);
     // Nothing the core rejects enters the history or the browser storage:
     // a document that does not validate could not be opened again.
@@ -410,7 +472,8 @@ export class Editor {
       return false;
     }
     const now = performance.now();
-    if (!(coalesce && coalesce === this.lastKey && now - this.lastTime < 1200)) {
+    const joins = !!coalesce && coalesce === this.lastKey && (coalesce.startsWith('drag:') || now - this.lastTime < 1200);
+    if (!joins) {
       this.past.push(before);
       if (this.past.length > 300) this.past.shift();
     }
@@ -418,7 +481,11 @@ export class Editor {
     this.lastTime = now;
     this.future = [];
     this.afterChange();
-    if (dropped) this.say(`Removed ${dropped} key binding${dropped > 1 ? 's' : ''} that showed what was deleted`);
+    const removed = [
+      droppedKeys ? `${droppedKeys} key binding${droppedKeys > 1 ? 's' : ''} that showed what was deleted` : '',
+      droppedEvents ? `${droppedEvents} event binding${droppedEvents > 1 ? 's' : ''} whose widget or event is gone` : '',
+    ].filter(Boolean);
+    if (removed.length) this.say(`Removed ${removed.join(' and ')}`);
     return true;
   }
 
@@ -457,7 +524,7 @@ export class Editor {
   /** Saves to this browser now, unless that would overwrite other work. */
   flush() {
     clearTimeout(this.saveTimer);
-    if (this.recovery || this.conflict) return;
+    if (this.recovery || this.conflict || this.unsavedOriginal) return;
     try {
       // The document's JSON is the one the core holds: it is not encoded
       // again.
@@ -620,7 +687,12 @@ export class Editor {
     this.select(id);
   }
 
-  setProp(id: string, name: string, value: PropValue | undefined) {
+  /**
+   * Sets a prop. typing names the text field the value was typed into (a
+   * cell of a list has its own): typing there in quick succession undoes as
+   * one step. Without it, the change is a step of its own.
+   */
+  setProp(id: string, name: string, value: PropValue | undefined, typing?: string) {
     this.edit((doc) => {
       const p = D.findNode(doc, id);
       if (!p) return;
@@ -630,26 +702,27 @@ export class Editor {
       for (const spec of this.kind(p.node.kind)?.props ?? []) {
         if (spec.follows === name) D.pruneFollowing(p.node, spec.name, name);
       }
-    }, `prop:${id}:${name}`);
+    }, typing === undefined ? undefined : `type:prop:${id}:${name}:${typing}`);
   }
 
-  rename(id: string, name: string) {
+  /** Renames a block; typed says it is typed into the name field as it goes. */
+  rename(id: string, name: string, typed = false) {
     this.edit((doc) => {
       const p = D.findNode(doc, id);
       if (!p) return;
       if (name.trim()) p.node.name = name.trim();
       else delete p.node.name;
-    }, `name:${id}`);
+    }, typed ? `type:name:${id}` : undefined);
   }
 
-  /** Sets fixed sizes in whole cells. */
-  resize(id: string, w: number | null, h: number | null) {
+  /** Sets fixed sizes in whole cells; the moves of one drag (gesture) undo as one step. */
+  resize(id: string, w: number | null, h: number | null, gesture = 0) {
     this.edit((doc) => {
       const p = D.findNode(doc, id);
       if (!p) return;
       if (w !== null) D.setProp(p.node, 'width', { mode: 'fixed', value: Math.max(0, Math.round(w)) });
       if (h !== null) D.setProp(p.node, 'height', { mode: 'fixed', value: Math.max(0, Math.round(h)) });
-    }, `resize:${id}`);
+    }, `drag:resize:${id}:${gesture}`);
   }
 
   deleteSelection() {
@@ -834,7 +907,7 @@ export class Editor {
     this.edit((doc) => {
       const s = doc.screens.find((x) => x.id === id) ?? doc.components?.find((x) => x.id === id);
       if (s) s.name = name.trim();
-    }, `rename:${id}`);
+    });
   }
 
   addOverlay() {
@@ -951,9 +1024,33 @@ export class Editor {
         if (patch.action && patch.action !== 'screen' && patch.action !== 'overlay') delete b.target;
         if (b.help === '') delete b.help;
       },
-      coalesce ? `binding:${id}:${Object.keys(patch).join()}` : undefined,
+      coalesce ? `type:binding:${id}:${Object.keys(patch).join()}` : undefined,
       'That key binding',
     );
+  }
+
+  /**
+   * Points an event binding at another event. A binding still named after
+   * its event, as it was made ("Item chosen", or "Item chosen 2"), takes the
+   * name of the new one; a name the user chose stays.
+   */
+  setBindingEvent(scope: string, id: string, event: { path: string; name: string }) {
+    const sc = this.doc.screens.find((s) => s.id === scope);
+    const b = this.bindingsOf(this.doc, scope)?.find((x) => x.id === id);
+    if (!sc || !b?.event) return;
+    const labelOf = (ev: { path: string; name: string }) => {
+      const w = D.widgetAt(this.doc, sc, ev.path);
+      return (w && this.kind(w.kind)?.widget?.events?.find((e) => e.name === ev.name)?.label) ?? '';
+    };
+    const old = labelOf(b.event);
+    const patch: Partial<Binding> = { event };
+    const name = b.name ?? '';
+    if (old && (name === old || (name.startsWith(old + ' ') && /^\d+$/.test(name.slice(old.length + 1))))) {
+      const all = [...(this.doc.keys ?? []), ...this.doc.screens.flatMap((x) => x.keys ?? [])].filter((x) => x.id !== id);
+      const label = labelOf(event);
+      if (label) patch.name = D.uniqueName(all.map((x) => x.name ?? ''), label);
+    }
+    this.updateBinding(scope, id, patch, false);
   }
 
   /** Sets the action of a binding, with a target it can take. */
@@ -995,7 +1092,7 @@ export class Editor {
   setDocName(name: string) {
     this.edit((doc) => {
       doc.name = name;
-    }, 'docname');
+    });
   }
 
   /** Why a Go module path cannot be used, or "" when it can. */
@@ -1010,7 +1107,7 @@ export class Editor {
     this.edit((doc) => {
       if (module.trim()) doc.module = module.trim();
       else delete doc.module;
-    }, 'module');
+    });
   }
 
   // ----- files -----
@@ -1038,7 +1135,7 @@ export class Editor {
     this.recovery = null;
     this.edit((d) => D.replaceDocument(d, doc));
     this.show({ type: 'screen', id: doc.screens[0].id });
-    this.say(version && version < doc.version ? `Opened ${fileName}. ${migrationNote(version)} The file is unchanged.` : `Opened ${fileName}`);
+    this.say(version && version < doc.version ? `Opened ${fileName}. ${migrationNote(version, D.hasBackgrounds(doc))} The file is unchanged.` : `Opened ${fileName}`);
   }
 
   fileName(): string {

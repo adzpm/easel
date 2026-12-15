@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -59,7 +60,9 @@ type Box struct {
 
 // Warning points at a node that renders in a way the user may not expect.
 type Warning struct {
-	ID      string `json:"id"`
+	ID string `json:"id"`
+	// Prop is the prop the warning is about, shown under its field, or "".
+	Prop    string `json:"prop,omitempty"`
 	Message string `json:"message"`
 }
 
@@ -469,6 +472,11 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 	}
 	k := c.reg.Kind(n.Kind)
 	b := resolveBox(n, k, inh)
+	if k.Warn != nil {
+		for _, w := range k.Warn(props{node: n, kind: k}) {
+			c.warnProp(n.ID, w.Prop, w.Message)
+		}
+	}
 
 	// Box size (0 = hug) and inner size (known only when the box size is).
 	boxW, boxH := 0, 0
@@ -609,7 +617,15 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 }
 
 func (c *RenderContext) warn(id, msg string) {
-	c.warnings = append(c.warnings, Warning{ID: id, Message: msg})
+	c.warnProp(id, "", msg)
+}
+
+// warnProp adds a warning once, however many times the node is laid out.
+func (c *RenderContext) warnProp(id, prop, msg string) {
+	w := Warning{ID: id, Prop: prop, Message: msg}
+	if !slices.Contains(c.warnings, w) {
+		c.warnings = append(c.warnings, w)
+	}
 }
 
 // instance renders a component in place. Components are self-contained:

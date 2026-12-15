@@ -13,7 +13,8 @@
   }: {
     spec: PropSpec;
     value: PropValue;
-    onchange: (v: PropValue) => void;
+    /** typing names the text field typed into, for undo (see Editor.setProp). */
+    onchange: (v: PropValue, typing?: string) => void;
     components?: { id: string; name: string }[];
     autofocus?: boolean;
     /** The items of the list prop a list follows (a table's columns). */
@@ -52,9 +53,9 @@
 </script>
 
 {#if spec.type === 'list'}
-  <ListField {spec} value={value as ListItem[]} onchange={(v) => onchange(v)} {columns} />
+  <ListField {spec} value={value as ListItem[]} onchange={(v, typing) => onchange(v, typing)} {columns} />
 {:else if spec.type === 'string'}
-  <input {id} type="text" value={value as string} spellcheck="false" use:focus oninput={(e) => onchange(e.currentTarget.value)} />
+  <input {id} type="text" value={value as string} spellcheck="false" use:focus oninput={(e) => onchange(e.currentTarget.value, 'text')} />
 {:else if spec.type === 'text'}
   <textarea
     {id}
@@ -63,7 +64,7 @@
     value={value as string}
     spellcheck="false"
     use:focus
-    oninput={(e) => onchange(e.currentTarget.value)}
+    oninput={(e) => onchange(e.currentTarget.value, 'text')}
   ></textarea>
 {:else if spec.type === 'int'}
   <input
@@ -73,7 +74,7 @@
     max={spec.max}
     value={value as number}
     use:focus
-    oninput={(e) => e.currentTarget.value !== '' && onchange(clampInt(e.currentTarget.value))}
+    oninput={(e) => e.currentTarget.value !== '' && onchange(clampInt(e.currentTarget.value), 'text')}
   />
 {:else if spec.type === 'bool'}
   <button
@@ -122,7 +123,7 @@
       spellcheck="false"
       oninput={(e) => {
         colorDraft = e.currentTarget.value.trim();
-        if (validColor(colorDraft)) onchange(colorDraft);
+        if (validColor(colorDraft)) onchange(colorDraft, 'text');
       }}
     />
     {#if color}
@@ -146,7 +147,7 @@
         ></button>
       {/each}
       <label class="native" title="Any color">
-        <input type="color" value={docColor(color) ?? '#a796ff'} oninput={(e) => onchange(e.currentTarget.value)} />
+        <input type="color" value={docColor(color) ?? '#a796ff'} oninput={(e) => onchange(e.currentTarget.value, 'picker')} />
         <span>…</span>
       </label>
     </div>
@@ -166,7 +167,7 @@
             if (e.currentTarget.value === '') return;
             const next = [...sides];
             next[i] = clampInt(e.currentTarget.value);
-            onchange(next);
+            onchange(next, 'side' + i);
           }}
         />
       </label>
@@ -207,7 +208,7 @@
         max={spec.max}
         aria-label="{spec.label} in cells"
         value={size.value ?? 0}
-        oninput={(e) => e.currentTarget.value !== '' && onchange({ mode: 'fixed', value: clampInt(e.currentTarget.value) })}
+        oninput={(e) => e.currentTarget.value !== '' && onchange({ mode: 'fixed', value: clampInt(e.currentTarget.value) }, 'text')}
       />
     {/if}
   </div>

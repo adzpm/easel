@@ -328,11 +328,15 @@
     if (p && editor.kind(p.node.kind)?.props.some((s) => s.group === 'Content')) editor.focusProp = 'content';
   }
 
+  // Each drag of a handle is one undo step.
+  let resizeGestures = 0;
+
   function startResize(e: PointerEvent, axis: 'x' | 'y' | 'xy') {
     if (!selectedBox || !editor.selection) return;
     e.stopPropagation();
     e.preventDefault();
     const id = editor.selection;
+    const gesture = ++resizeGestures;
     const { w: w0, h: h0 } = selectedBox;
     const x0 = e.clientX;
     const y0 = e.clientY;
@@ -345,7 +349,7 @@
       const key = `${w}x${h}`;
       if (key !== last) {
         last = key;
-        editor.resize(id, w, h);
+        editor.resize(id, w, h, gesture);
       }
     };
     const up = () => {

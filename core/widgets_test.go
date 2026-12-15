@@ -3,6 +3,7 @@ package core
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -212,20 +213,41 @@ func TestFilePickerReadsLikeBubbles(t *testing.T) {
 }
 
 // TestSampleFilesAreChecked: the sample files and the directory of a file
-// picker are names any file system holds.
+// picker are names any file system holds. The text is a draft: what is not
+// valid is left out, line by line, and said; the rest stays.
 func TestSampleFilesAreChecked(t *testing.T) {
-	for text, want := range map[string]string{
-		"a/b":                "slash",
-		"..":                 "cannot name",
-		"A.txt\na.txt":       "two sample files",
-		"x.txt\n  y.txt":     "holds files",
-		"big 99999999999999": "larger than",
-		"tab\tname":          "control character",
-		"ok/\n  fine.go 12":  "",
+	for _, c := range []struct {
+		text, problem string
+		kept          []string
+	}{
+		{"a/b\nc.txt", "Line 1: the sample file name \"a/b\" holds a slash", []string{"c.txt"}},
+		{"..", "Line 1: \"..\" cannot name", nil},
+		{"A.txt\na.txt", "Line 2: two sample files are named \"a.txt\"", []string{"A.txt"}},
+		{"x.txt\n  y.txt", "Line 2: the sample file \"x.txt\" holds files", []string{"x.txt"}},
+		{"big 99999999999999", "larger than", nil},
+		{"tab\tname", "control character", nil},
+		{"src/\n  m/\n    deep.go\n  ok.go", "", []string{"src/", "src/m/", "src/m/deep.go", "src/ok.go"}},
+		{"src/\n  a/b\n    under.go\n  ok.go", "Line 2:", []string{"src/", "src/ok.go"}},
 	} {
-		_, err := parseSamples(text)
-		if (err == nil) != (want == "") || (err != nil && !strings.Contains(err.Error(), want)) {
-			t.Errorf("%q: %v", text, err)
+		nodes, problems := parseSamples(c.text)
+		var kept []string
+		var walk func(prefix string, ns []*sampleNode)
+		walk = func(prefix string, ns []*sampleNode) {
+			for _, n := range ns {
+				name := prefix + n.entry.name
+				if n.entry.dir {
+					name += "/"
+				}
+				kept = append(kept, name)
+				walk(name, n.children)
+			}
+		}
+		walk("", nodes)
+		if c.problem == "" && len(problems) > 0 || c.problem != "" && (len(problems) != 1 || !strings.Contains(problems[0], c.problem)) {
+			t.Errorf("%q: problems %q, want one with %q", c.text, problems, c.problem)
+		}
+		if !slices.Equal(kept, c.kept) {
+			t.Errorf("%q: kept %q, want %q", c.text, kept, c.kept)
 		}
 	}
 	for dir, ok := range map[string]bool{".": true, "docs": true, "a/b": true, "../x": false, "/etc": false, `a\b`: false} {
@@ -233,6 +255,46 @@ func TestSampleFilesAreChecked(t *testing.T) {
 			t.Errorf("directory %q: %v", dir, checkPickerDir(dir))
 		}
 	}
+}
+
+// TestDraftsAreNeverRefused: a document whose picker has sample files and a
+// directory that are not valid loads, renders with a warning under each
+// field, and exports a program that starts in the directory it runs in.
+func TestDraftsAreNeverRefused(t *testing.T) {
+	d := &doc.Document{Format: doc.Format, Version: doc.Version, Name: "drafts", Screens: []*doc.Screen{{
+		ID: "s", Name: "Main", Root: &doc.Node{ID: "root", Kind: "container", Children: []*doc.Node{
+			{ID: "p", Kind: "filepicker", Name: "Files", Props: map[string]any{"directory": "../up", "files": "src/m\nok.txt 12"}},
+		}},
+	}}}
+	if err := Builtin.Validate(d); err != nil {
+		t.Fatalf("a draft is refused: %v", err)
+	}
+	r, err := Render(Builtin, d, RenderRequest{Screen: "s", Width: 40, Height: 12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	props := map[string]bool{}
+	for _, w := range r.Warnings {
+		if w.ID == "p" {
+			props[w.Prop] = true
+		}
+	}
+	if !props["directory"] || !props["files"] {
+		t.Errorf("warnings %+v: want one under the directory and one under the sample files", r.Warnings)
+	}
+	if !strings.Contains(r.View, "ok.txt") || strings.Contains(r.View, "src") {
+		t.Errorf("the canvas shows what is not valid, or leaves out what is:\n%s", r.View)
+	}
+	ex, err := Generate(Builtin, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range ex.Files {
+		if strings.Contains(f.Content, "../up") {
+			t.Errorf("%s exports the directory that is not valid", f.Path)
+		}
+	}
+	checkRuns(t, d, []run{{name: "drafts", start: "s", events: []Event{{Type: "key", Key: "down"}, {Type: "key", Key: "enter"}}}})
 }
 
 // TestCommandsAreKnown: every command the widgets of the samples and random

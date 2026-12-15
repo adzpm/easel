@@ -68,9 +68,9 @@ test('a list property: suggestions of a text input', async ({ page }) => {
   await page.getByLabel('Suggestion 1').fill('Ada Lovelace');
   await page.getByRole('button', { name: '+ Suggestion' }).click();
   await page.getByLabel('Suggestion 2').fill('Alan Turing');
-  await page.getByRole('button', { name: 'Move item 2 up' }).click();
+  await page.getByRole('button', { name: 'Move suggestion 2 up' }).click();
   await expect(page.getByLabel('Suggestion 1')).toHaveValue('Alan Turing');
-  await page.getByRole('button', { name: 'Remove item 2' }).click();
+  await page.getByRole('button', { name: 'Remove suggestion 2' }).click();
   await expect(page.getByLabel('Suggestion 2')).toHaveCount(0);
   // Play: typing the start of the suggestion shows the rest.
   await page.getByRole('button', { name: '▶ Play' }).click();

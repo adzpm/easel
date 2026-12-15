@@ -12,7 +12,13 @@
     value,
     onchange,
     columns = [],
-  }: { spec: PropSpec; value: ListItem[]; onchange: (v: ListItem[]) => void; columns?: ListItem[] } = $props();
+  }: {
+    spec: PropSpec;
+    value: ListItem[];
+    /** typing names the cell typed into (see Editor.setProp); + Row, Remove and Move have none. */
+    onchange: (v: ListItem[], typing?: string) => void;
+    columns?: ListItem[];
+  } = $props();
 
   const fields = $derived.by((): PropSpec[] => {
     if (spec.follows) {
@@ -37,7 +43,7 @@
     return item;
   }
 
-  function set(i: number, name: string, v: string | number | boolean) {
+  function set(i: number, name: string, v: string | number | boolean, typed = false) {
     onchange(
       items.map((it, j) => {
         if (j !== i) return it;
@@ -46,6 +52,7 @@
         if (spec.follows && v === '') delete next[name];
         return next;
       }),
+      typed ? `${i}:${name}` : undefined,
     );
   }
 
@@ -55,7 +62,7 @@
     onchange(next);
   }
 
-  const noun = $derived(spec.follows ? 'row' : 'item');
+  const noun = $derived((spec.item ?? 'Item').toLowerCase());
 </script>
 
 <div class="list" class:grid={!!spec.follows} role="group" aria-label={spec.label} style="--cols: {fields.length}">
@@ -77,7 +84,7 @@
             value={item[f.name] as number}
             min={f.min}
             max={f.max}
-            oninput={(e) => set(i, f.name, Math.max(f.min ?? -Infinity, Math.min(f.max ?? Infinity, Math.round(+e.currentTarget.value || 0))))}
+            oninput={(e) => set(i, f.name, Math.max(f.min ?? -Infinity, Math.min(f.max ?? Infinity, Math.round(+e.currentTarget.value || 0))), true)}
           />
         {:else if f.type === 'enum'}
           <select aria-label="{f.label} {i + 1}" value={item[f.name]} onchange={(e) => set(i, f.name, e.currentTarget.value)}>
@@ -92,7 +99,7 @@
             placeholder={spec.follows ? '' : f.label}
             value={String(item[f.name] ?? '')}
             spellcheck="false"
-            oninput={(e) => set(i, f.name, e.currentTarget.value)}
+            oninput={(e) => set(i, f.name, e.currentTarget.value, true)}
           />
         {/if}
       {/each}
@@ -103,20 +110,25 @@
   {#if spec.follows && fields.length === 0}
     <p class="empty">Add a column first.</p>
   {:else}
-    <button class="ghost add" disabled={full} onclick={() => onchange([...items, blank()])}>+ {spec.follows ? 'Row' : (fields[0]?.label ?? 'Item')}</button>
+    <button class="ghost add" disabled={full} onclick={() => onchange([...items, blank()])}>+ {spec.item ?? 'Item'}</button>
   {/if}
 </div>
 
 <style>
+  /* The list takes the panel's width, never its items': with many columns
+     the cells shrink, so the row's buttons stay in reach. */
   .list {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 3px;
+    min-width: 0;
   }
 
   .item {
     display: flex;
     gap: 2px;
     align-items: center;
+    min-width: 0;
   }
 
   .item input[type='text'],

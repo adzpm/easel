@@ -105,7 +105,7 @@ func registerItemList(r *Registry) {
 		Name: "itemlist", Label: "List", Category: "Data", Icon: "☰", Palette: true, Word: "list",
 		Description: "A list the user moves through and filters (bubbles/list): items with a title and a description, pages, a status bar and its own help. Enter chooses an item.",
 		Props: group([]PropSpec{
-			{Name: "items", Label: "Items", Type: TypeList, Group: "Content", Default: []any{}, MaxItems: 1000,
+			{Name: "items", Label: "Items", Type: TypeList, Group: "Content", Default: []any{}, MaxItems: 1000, Item: "Item",
 				Fields: []PropSpec{
 					{Name: "title", Label: "Title", Type: TypeString, Default: ""},
 					{Name: "description", Label: "Description", Type: TypeString, Default: ""},
@@ -283,13 +283,13 @@ func registerDataTable(r *Registry) {
 		Name: "datatable", Label: "Table", Category: "Data", Icon: "▤", Palette: true, Word: "table",
 		Description: "A table the user moves through (bubbles/table): columns, rows and a selected row. Enter chooses a row.",
 		Props: group([]PropSpec{
-			{Name: "columns", Label: "Columns", Type: TypeList, Group: "Content", Default: []any{}, MaxItems: 20,
+			{Name: "columns", Label: "Columns", Type: TypeList, Group: "Content", Default: []any{}, MaxItems: 20, Item: "Column",
 				Fields: []PropSpec{
 					{Name: "id", Label: "ID", Type: TypeString, Default: ""},
 					{Name: "title", Label: "Title", Type: TypeString, Default: ""},
 					{Name: "width", Label: "Width", Type: TypeInt, Default: 10.0, Min: intp(1), Max: intp(200)},
 				}},
-			{Name: "rows", Label: "Rows", Type: TypeList, Group: "Content", Default: []any{}, MaxItems: 500, Follows: "columns"},
+			{Name: "rows", Label: "Rows", Type: TypeList, Group: "Content", Default: []any{}, MaxItems: 500, Item: "Row", Follows: "columns"},
 			{Name: "headerBorder", Label: "Header line", Type: TypeBool, Group: "Content", Default: false, Help: "A line under the header."},
 			colorProp("headerColor", "Header", "Empty keeps the Bubbles default."),
 			colorProp("selectedColor", "Selected", "The selected row's text. Empty keeps the Bubbles default."),
@@ -623,12 +623,17 @@ func registerFilePicker(r *Registry) {
 	r.Register(&Kind{
 		Name: "filepicker", Label: "File picker", Category: "Input", Icon: "▸", Palette: true, Word: "picker",
 		Description: "Files and directories to choose from (bubbles/filepicker). The exported program lists its directory; the canvas and Play list the sample files.",
-		Check: func(p Props) error {
+		// Both are drafts: what is not valid is left out, and said quietly.
+		Warn: func(p Props) []PropWarning {
+			var out []PropWarning
 			if err := checkPickerDir(p.String("directory")); err != nil {
-				return err
+				out = append(out, PropWarning{Prop: "directory", Message: upperFirst(err.Error()) + ": the picker starts in the directory the program runs in."})
 			}
-			_, err := parseSamples(p.String("files"))
-			return err
+			_, problems := parseSamples(p.String("files"))
+			for _, m := range problems {
+				out = append(out, PropWarning{Prop: "files", Message: m})
+			}
+			return out
 		},
 		Props: group([]PropSpec{
 			{Name: "directory", Label: "Directory", Type: TypeString, Group: "Content", Default: ".",

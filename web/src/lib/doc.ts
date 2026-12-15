@@ -41,6 +41,12 @@ export function allIds(doc: EaselDocument): Set<string> {
   return ids;
 }
 
+/** Whether a block of the document has a background color. */
+export function hasBackgrounds(doc: EaselDocument): boolean {
+  const has = (n: EaselNode): boolean => !!n.props?.background || (n.children ?? []).some(has);
+  return doc.screens.some((s) => has(s.root) || (s.overlays ?? []).some(has)) || (doc.components ?? []).some((c) => has(c.root));
+}
+
 export function newId(doc: EaselDocument, prefix = 'n'): string {
   const ids = allIds(doc);
   let id = randomId(prefix);

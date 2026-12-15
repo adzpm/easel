@@ -199,6 +199,7 @@
     padding: 14px 18px;
     overflow: auto;
     font-family: var(--mono);
+    font-variant-ligatures: none;
     font-size: 12px;
     line-height: 1.55;
     color: #cfd3da;

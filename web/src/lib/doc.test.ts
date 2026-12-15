@@ -318,3 +318,16 @@ describe('event bindings and following lists', () => {
     expect(n.props!.rows).toEqual([{ c1: 'x' }, {}]);
   });
 });
+
+describe('hasBackgrounds', () => {
+  it('finds a background in screens, overlays and components', () => {
+    const d = doc();
+    expect(D.hasBackgrounds(d)).toBe(false);
+    const withBg: EaselNode = { id: 'bg', kind: 'container', props: { background: '#123456' } };
+    d.components = [{ id: 'c', name: 'C', root: { id: 'cr', kind: 'container', children: [withBg] } }];
+    expect(D.hasBackgrounds(d)).toBe(true);
+    d.components = [];
+    d.screens[0].overlays = [withBg];
+    expect(D.hasBackgrounds(d)).toBe(true);
+  });
+});

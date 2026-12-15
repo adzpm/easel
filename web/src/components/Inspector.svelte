@@ -29,11 +29,14 @@
 
   const place = $derived(editor.selected);
   const kind = $derived(place ? editor.kind(place.node.kind) : undefined);
-  const warnings = $derived.by(() => {
+  const allWarnings = $derived.by(() => {
     const r = editor.result;
     if (!place || !('ok' in r)) return [];
-    return (r.ok.warnings ?? []).filter((w) => w.id === place.node.id).map((w) => w.message);
+    return (r.ok.warnings ?? []).filter((w) => w.id === place.node.id);
   });
+  // Warnings about a prop show under its field; the others at the top.
+  const warnings = $derived(allWarnings.filter((w) => !w.prop).map((w) => w.message));
+  const propWarnings = (name: string) => allWarnings.filter((w) => w.prop === name).map((w) => w.message);
   const box = $derived.by(() => {
     const r = editor.result;
     if (!place || !('ok' in r)) return undefined;
@@ -56,10 +59,10 @@
     return (place?.node.props?.[spec.name] as PropValue | undefined) ?? spec.default;
   }
 
-  function change(spec: PropSpec, v: PropValue) {
+  function change(spec: PropSpec, v: PropValue, typing?: string) {
     if (!place) return;
     const isDefault = JSON.stringify(v) === JSON.stringify(spec.default);
-    editor.setProp(place.node.id, spec.name, isDefault ? undefined : v);
+    editor.setProp(place.node.id, spec.name, isDefault ? undefined : v, typing);
   }
 
   // The first field of the Content group takes focus on request
@@ -105,7 +108,7 @@
           value={place.node.name ?? ''}
           placeholder={nodeLabel(editor.doc, { ...place.node, name: undefined }, kind)}
           spellcheck="false"
-          oninput={(e) => editor.rename(place.node.id, e.currentTarget.value)}
+          oninput={(e) => editor.rename(place.node.id, e.currentTarget.value, true)}
         />
       </div>
       <p class="kind">
@@ -154,11 +157,14 @@
                 <Field
                   {spec}
                   value={valueOf(spec)}
-                  onchange={(v) => change(spec, v)}
+                  onchange={(v, typing) => change(spec, v, typing)}
                   components={comps}
                   autofocus={focusContent && g.name === 'Content' && i === 0}
                   columns={spec.follows ? (valueOf(kind.props.find((p) => p.name === spec.follows)!) as ListItem[]) : undefined}
                 />
+                {#each propWarnings(spec.name) as w, j (j)}
+                  <p class="field-warning" role="note">{w}</p>
+                {/each}
               </div>
             </div>
           {/each}
@@ -358,6 +364,13 @@
     color: var(--danger);
   }
 
+  .field-warning {
+    margin: 3px 0 0;
+    color: var(--warn);
+    font-size: 11px;
+    line-height: 1.35;
+  }
+
   .warning {
     margin: 8px 0 0;
     padding: 6px 8px;
@@ -391,7 +404,7 @@
   }
 
   .row.wide {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 4px;
   }
 

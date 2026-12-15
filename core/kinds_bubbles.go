@@ -176,7 +176,7 @@ func registerTextInput(r *Registry) {
 				Options: []Option{{"normal", "Text"}, {"password", "Password"}, {"none", "Hidden"}}},
 			{Name: "charLimit", Label: "Max length", Type: TypeInt, Group: "Content", Default: 0.0, Min: intp(0), Max: intp(10000),
 				Help: "The most characters it takes; 0 is no limit."},
-			{Name: "suggestions", Label: "Suggestions", Type: TypeList, Group: "Content", Default: []any{}, MaxItems: 200,
+			{Name: "suggestions", Label: "Suggestions", Type: TypeList, Group: "Content", Default: []any{}, MaxItems: 200, Item: "Suggestion",
 				Fields: []PropSpec{{Name: "text", Label: "Suggestion", Type: TypeString, Default: ""}},
 				Help:   "Completions offered as you type; tab accepts one."},
 			colorProp("promptColor", "Prompt", "Empty keeps the Bubbles default."),

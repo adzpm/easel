@@ -82,7 +82,7 @@ test('table rows follow the columns: add, rename and remove a column', async ({ 
   await addKind(page, 'datatable');
   const columns = page.getByRole('group', { name: 'Columns' });
   const rows = page.getByRole('group', { name: 'Rows' });
-  await columns.getByRole('button', { name: '+ Title' }).click();
+  await columns.getByRole('button', { name: '+ Column' }).click();
   await columns.getByLabel('Title 3').fill('Stars');
   await columns.getByLabel('Width 3').fill('6');
   // The rows have a cell for the new column.
@@ -92,7 +92,7 @@ test('table rows follow the columns: add, rename and remove a column', async ({ 
   await columns.getByLabel('Title 3').fill('Rating');
   await expect(rows.getByLabel('Rating 1')).toHaveValue('5');
   // Removing it drops them, and the document stays valid.
-  await columns.getByRole('button', { name: 'Remove item 3' }).click();
+  await columns.getByRole('button', { name: 'Remove column 3' }).click();
   await expect(rows.getByLabel('Rating 1')).toHaveCount(0);
   await rows.getByRole('button', { name: '+ Row' }).click();
   await rows.getByLabel('Name 4').fill('Gum');
@@ -290,7 +290,7 @@ test('an event binding follows its widget: change its event, delete the widget, 
   await expect(b.getByLabel(/^Help text of/)).toHaveCount(0);
   await layer(page, 'Timer').click();
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('Removed 1 key binding');
+  await expect(page.getByRole('status')).toContainText('Removed 1 event binding whose widget or event is gone');
   await selectNothing(page);
   await expect(screenKeys(page).locator('.binding')).toHaveCount(0);
   await page.keyboard.press('ControlOrMeta+Z');

@@ -49,8 +49,10 @@ type PropSpec struct {
 	// Fields describe the items of a list prop: each item is an object with
 	// one value per field (string, text, int, bool, enum or color).
 	Fields []PropSpec `json:"fields,omitempty"`
-	// MaxItems caps the items of a list prop.
-	MaxItems int `json:"maxItems,omitempty"`
+	// MaxItems caps the items of a list prop, and Item names one of them
+	// ("Column"): the editor's "+ Column" and "Remove column 2".
+	MaxItems int    `json:"maxItems,omitempty"`
+	Item     string `json:"item,omitempty"`
 	// Follows makes the fields of a list prop follow another list prop of
 	// the same node: each item of that list (a table column) has an "id"
 	// field, and each item of this one (a row) holds a string for each of

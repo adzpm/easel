@@ -214,6 +214,11 @@ type frame struct {
 	Quit       bool   `json:"quit"`
 	// Crash says why the program would crash at this point, or "".
 	Crash string `json:"crash,omitempty"`
+	// Unknown lists the commands the core does not know, and Truncated says
+	// that a chain of commands answering each other was cut: Play stops,
+	// since the canvas may no longer be what the program shows.
+	Unknown   []string `json:"unknown,omitempty"`
+	Truncated bool     `json:"truncated,omitempty"`
 	// Tickers are the widgets that tick (spinners, timers, stopwatches):
 	// the host sends their ticks on time.
 	Tickers []core.TickerInfo `json:"tickers"`
@@ -224,7 +229,7 @@ func frameOf(id int, app *core.App, external map[string]string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return frame{Session: id, Result: r, Screen: app.Screen(), Focus: app.Focus(), FocusLabel: app.FocusLabel(), Quit: app.Quit, Crash: app.Crash, Tickers: app.Tickers()}, nil
+	return frame{Session: id, Result: r, Screen: app.Screen(), Focus: app.Focus(), FocusLabel: app.FocusLabel(), Quit: app.Quit, Crash: app.Crash, Unknown: app.Unknown, Truncated: app.Truncated, Tickers: app.Tickers()}, nil
 }
 
 func playStart(b []byte) (any, error) {

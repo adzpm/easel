@@ -149,7 +149,7 @@
               value={b.event.path + ' ' + b.event.name}
               onchange={(e) => {
                 const [path, ev] = e.currentTarget.value.split(' ');
-                editor.updateBinding(scope, b.id, { event: { path, name: ev } }, false);
+                editor.setBindingEvent(scope, b.id, { path, name: ev });
               }}
             >
               {#each sources as src (src.path + ' ' + src.event.name)}

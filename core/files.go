@@ -179,33 +179,55 @@ type sampleNode struct {
 
 // parseSamples reads the sample files of a picker: one entry per line,
 // indented by two spaces (or a tab) per level; a name ending in "/" is a
-// directory; a file's size in bytes may follow its name. It returns why
-// the text is not a valid tree.
-func parseSamples(text string) ([]*sampleNode, error) {
-	var nodes []*sampleNode
+// directory; a file's size in bytes may follow its name. A line that is
+// not a valid entry is left out, with the entries indented under it, and
+// problems says why, line by line: the text is a draft the user may be
+// in the middle of typing, never refused.
+func parseSamples(text string) (nodes []*sampleNode, problems []string) {
 	count := 0
-	for _, o := range parseOutline(text) {
-		n, err := sampleOf(o, 1, &count)
-		if err != nil {
-			return nil, err
+	problem := func(o *outline, err error) {
+		problems = append(problems, fmt.Sprintf("Line %d: %v.", o.line, err))
+	}
+	var build func(os []*outline, depth int) []*sampleNode
+	build = func(os []*outline, depth int) []*sampleNode {
+		var out []*sampleNode
+		seen := map[string]bool{}
+		for _, o := range os {
+			if count == maxSampleFiles {
+				problem(o, fmt.Errorf("more than %d sample files: the rest are left out", maxSampleFiles))
+				count++
+			}
+			if count > maxSampleFiles {
+				return out
+			}
+			if depth > maxSampleDepth {
+				problem(o, fmt.Errorf("sample files nest deeper than %d levels", maxSampleDepth))
+				continue
+			}
+			n, err := sampleOf(o.text)
+			if err == nil && seen[strings.ToLower(n.entry.name)] {
+				err = fmt.Errorf("two sample files are named %q (some file systems cannot hold both)", n.entry.name)
+			}
+			if err != nil {
+				problem(o, err)
+				continue
+			}
+			count++
+			seen[strings.ToLower(n.entry.name)] = true
+			if len(o.children) > 0 && !n.entry.dir {
+				problem(o.children[0], fmt.Errorf("the sample file %q holds files: end a directory's name with /", n.entry.name))
+			} else {
+				n.children = build(o.children, depth+1)
+			}
+			out = append(out, n)
 		}
-		nodes = append(nodes, n)
+		return out
 	}
-	if err := checkSiblings(nodes); err != nil {
-		return nil, err
-	}
-	return nodes, nil
+	return build(parseOutline(text), 1), problems
 }
 
-func sampleOf(o *outline, depth int, count *int) (*sampleNode, error) {
-	*count++
-	if *count > maxSampleFiles {
-		return nil, fmt.Errorf("more than %d sample files", maxSampleFiles)
-	}
-	if depth > maxSampleDepth {
-		return nil, fmt.Errorf("sample files nest deeper than %d levels", maxSampleDepth)
-	}
-	line := o.text
+// sampleOf reads one line of sample files.
+func sampleOf(line string) (*sampleNode, error) {
 	n := &sampleNode{}
 	if name, ok := strings.CutSuffix(line, "/"); ok {
 		n.entry = sampleEntry{name: name, dir: true}
@@ -224,17 +246,7 @@ func sampleOf(o *outline, depth int, count *int) (*sampleNode, error) {
 	if err := checkSampleName(n.entry.name); err != nil {
 		return nil, err
 	}
-	if len(o.children) > 0 && !n.entry.dir {
-		return nil, fmt.Errorf("the sample file %q holds files: end a directory's name with /", n.entry.name)
-	}
-	for _, c := range o.children {
-		cn, err := sampleOf(c, depth+1, count)
-		if err != nil {
-			return nil, err
-		}
-		n.children = append(n.children, cn)
-	}
-	return n, checkSiblings(n.children)
+	return n, nil
 }
 
 // checkSampleName refuses names that are not one portable file name.
@@ -251,20 +263,6 @@ func checkSampleName(name string) error {
 		if unicode.IsControl(r) {
 			return fmt.Errorf("the sample file name %q holds a control character", name)
 		}
-	}
-	return nil
-}
-
-// checkSiblings refuses two entries of a directory whose names only differ
-// by case: some file systems cannot hold both.
-func checkSiblings(nodes []*sampleNode) error {
-	seen := map[string]bool{}
-	for _, n := range nodes {
-		k := strings.ToLower(n.entry.name)
-		if seen[k] {
-			return fmt.Errorf("two sample files are named %q", n.entry.name)
-		}
-		seen[k] = true
 	}
 	return nil
 }
@@ -320,14 +318,10 @@ func (a *analysis) samples() virtualFS {
 				return true
 			}
 			p := props{node: n, kind: a.reg.Kind(n.Kind)}
-			dir := filepath.Clean(p.String("directory"))
-			if checkPickerDir(dir) != nil {
-				return true
-			}
-			nodes, err := parseSamples(p.String("files"))
-			if err != nil {
-				return true
-			}
+			// What is not valid is left out, as the picker's setup does (see
+			// cleanDir and parseSamples).
+			dir := filepath.FromSlash(cleanDir(p.String("directory")))
+			nodes, _ := parseSamples(p.String("files"))
 			// The directories that lead to the picker's.
 			at := "."
 			if dir != "." {

@@ -13,14 +13,14 @@ func TestParseChecksStructure(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := map[string]string{
-		"not valid JSON": `{`,
-		"not an easel":   `{"format":"figma","version":1,"name":"x","screens":[]}`,
-		"newer than":     `{"format":"easel","version":99,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"text"}}]}`,
-		"at least one":   `{"format":"easel","version":1,"name":"x","screens":[]}`,
-		"used twice":     `{"format":"easel","version":1,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"s","kind":"text"}}]}`,
-		"invalid id":     `{"format":"easel","version":1,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"1 bad","kind":"text"}}]}`,
-		"no kind":        `{"format":"easel","version":1,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"r"}}]}`,
-		"unknown compon": `{"format":"easel","version":1,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"instance","props":{"component":"c"}}}]}`,
+		"not valid JSON":                       `{`,
+		"not an easel":                         `{"format":"figma","version":1,"name":"x","screens":[]}`,
+		"newer than":                           `{"format":"easel","version":99,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"text"}}]}`,
+		"at least one":                         `{"format":"easel","version":1,"name":"x","screens":[]}`,
+		"used twice":                           `{"format":"easel","version":1,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"s","kind":"text"}}]}`,
+		"invalid id":                           `{"format":"easel","version":1,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"1 bad","kind":"text"}}]}`,
+		"no kind":                              `{"format":"easel","version":1,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"r"}}]}`,
+		"component the document does not have": `{"format":"easel","version":1,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"instance","props":{"component":"c"}}}]}`,
 		"contains itself": `{"format":"easel","version":1,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"text"}}],
 			"components":[{"id":"a","name":"A","root":{"id":"ra","kind":"instance","props":{"component":"b"}}},
 			              {"id":"b","name":"B","root":{"id":"rb","kind":"instance","props":{"component":"a"}}}]}`,

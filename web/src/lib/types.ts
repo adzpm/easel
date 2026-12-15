@@ -81,6 +81,8 @@ export interface PropSpec {
   /** The fields of each item of a list prop. */
   fields?: PropSpec[];
   maxItems?: number;
+  /** The name of one item of a list prop ("Column"). */
+  item?: string;
   /** A list whose items hold a text for each item (by its id) of this other list prop: table rows and their columns. */
   follows?: string;
 }
@@ -162,7 +164,8 @@ export interface RenderResult {
   contentHeight: number;
   grid: Grid;
   boxes: Box[];
-  warnings: { id: string; message: string }[] | null;
+  /** prop names the prop a warning is about (shown under its field). */
+  warnings: { id: string; prop?: string; message: string }[] | null;
   /** The focus order of the screen. */
   focus?: FocusEntry[];
   /** The widgets of the screen that have events. */
@@ -200,6 +203,10 @@ export interface Frame {
   quit: boolean;
   /** Why the program would crash here (a Bubbles panic), if it would. */
   crash?: string;
+  /** Commands the core does not know (a Bubbles release added one): Play stops. */
+  unknown?: string[];
+  /** A chain of commands answering each other was cut: Play stops. */
+  truncated?: boolean;
   /** The widgets that tick (spinners, timers, stopwatches): the host sends their ticks on time. */
   tickers: { screen: string; path: string; interval: number }[] | null;
 }

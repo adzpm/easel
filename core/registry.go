@@ -68,9 +68,11 @@ type Kind struct {
 	// field of its screen (or component) model, which runs it.
 	Widget *Widget `json:"widget,omitempty"`
 
-	// Check reports what is wrong with a node's props beyond each prop's
-	// own type (a file picker's sample files), or nil.
-	Check func(p Props) error `json:"-"`
+	// Warn reports what is wrong with a node's props beyond each prop's own
+	// type (a file picker's sample files). Such props are drafts: the
+	// editor keeps what the user typed, the kind leaves out what is not
+	// valid, and the warnings show on the node and under the field.
+	Warn func(p Props) []PropWarning `json:"-"`
 
 	props map[string]*PropSpec
 }
@@ -164,6 +166,9 @@ func (r *Registry) Register(k *Kind) {
 		if f := k.props[p.Follows]; p.Follows != "" && (p.Type != TypeList || f == nil || f.Type != TypeList || !hasField(f, "id")) {
 			panic("easel: a list follows a prop that is not a list with ids: " + k.Name + "." + p.Name)
 		}
+		if p.Type == TypeList && p.Item == "" {
+			panic("easel: a list prop without the name of its item: " + k.Name + "." + p.Name)
+		}
 	}
 	if k.NameProp != "" && k.props[k.NameProp] == nil {
 		panic("easel: name prop that the kind does not have: " + k.Name)
@@ -195,6 +200,26 @@ func (r *Registry) Kinds() []*Kind {
 	return out
 }
 
+// PropWarning is a problem with a prop the editor keeps as typed (see
+// Kind.Warn).
+type PropWarning struct {
+	Prop    string
+	Message string
+}
+
+// nodeLabel names a node in a message as the user knows it: by its name,
+// or by its kind. Never by its ID, which the editor does not show.
+func nodeLabel(k *Kind, n *doc.Node) string {
+	if n.Name != "" {
+		return fmt.Sprintf("the %s %q", strings.ToLower(k.Label), n.Name)
+	}
+	l := strings.ToLower(k.Label)
+	if strings.ContainsRune("aeiou", rune(l[0])) {
+		return "an " + l
+	}
+	return "a " + l
+}
+
 // Validate checks every node of a document against the registry: known
 // kinds, known props with valid values, children only in containers.
 func (r *Registry) Validate(d *doc.Document) error {
@@ -211,11 +236,11 @@ func (r *Registry) Validate(d *doc.Document) error {
 		doc.Walk(root, func(n *doc.Node) bool {
 			k := r.Kind(n.Kind)
 			if k == nil {
-				errs = append(errs, fmt.Sprintf("%s: node %s has unknown kind %q", where, n.ID, n.Kind))
+				errs = append(errs, fmt.Sprintf("%s: a block has unknown kind %q", where, n.Kind))
 				return false
 			}
 			if len(n.Children) > 0 && !k.Container {
-				errs = append(errs, fmt.Sprintf("%s: %s %s cannot hold children", where, k.Label, n.ID))
+				errs = append(errs, fmt.Sprintf("%s: %s cannot hold children", where, nodeLabel(k, n)))
 			}
 			names := make([]string, 0, len(n.Props))
 			for name := range n.Props {
@@ -225,20 +250,15 @@ func (r *Registry) Validate(d *doc.Document) error {
 			for _, name := range names {
 				spec := k.Prop(name)
 				if spec == nil {
-					errs = append(errs, fmt.Sprintf("%s: %s %s has unknown prop %q", where, k.Label, n.ID, name))
+					errs = append(errs, fmt.Sprintf("%s: %s has unknown prop %q", where, nodeLabel(k, n), name))
 					continue
 				}
 				if err := validateProp(spec, n.Props[name]); err != nil {
-					errs = append(errs, fmt.Sprintf("%s: %s %s: %v", where, k.Label, n.ID, err))
-				}
-			}
-			if k.Check != nil {
-				if err := k.Check(props{node: n, kind: k}); err != nil {
-					errs = append(errs, fmt.Sprintf("%s: %s %s: %v", where, k.Label, n.ID, err))
+					errs = append(errs, fmt.Sprintf("%s: %s: %v", where, nodeLabel(k, n), err))
 				}
 			}
 			for _, err := range checkFollows(k, n) {
-				errs = append(errs, fmt.Sprintf("%s: %s %s: %v", where, k.Label, n.ID, err))
+				errs = append(errs, fmt.Sprintf("%s: %s: %v", where, nodeLabel(k, n), err))
 			}
 			return true
 		})
@@ -394,7 +414,7 @@ func (r *Registry) checkContent(d *doc.Document) []string {
 			}
 			for _, ch := range n.Children {
 				if holdsWidgets(ch) {
-					errs = append(errs, fmt.Sprintf("%s: the %s %s scrolls the blocks it starts with, which cannot hold widgets", where, strings.ToLower(k.Label), n.ID))
+					errs = append(errs, fmt.Sprintf("%s: %s scrolls the blocks it starts with, which cannot hold widgets", where, nodeLabel(k, n)))
 					break
 				}
 			}

@@ -14,6 +14,7 @@ import (
 // per level.
 type outline struct {
 	text     string
+	line     int // its line in the text, from 1
 	children []*outline
 }
 
@@ -26,14 +27,16 @@ func parseOutline(s string) []*outline {
 	stack := []level{{-1, &root}}
 	var last *outline
 	lastDepth := -1
+	n := 0
 	for line := range strings.SplitSeq(s, "\n") {
+		n++
 		trimmed := strings.TrimLeft(line, " \t")
 		if strings.TrimSpace(trimmed) == "" {
 			continue
 		}
 		indent := line[:len(line)-len(trimmed)]
 		depth := strings.Count(indent, "\t") + strings.Count(indent, " ")/2
-		item := &outline{text: strings.TrimRight(trimmed, " \t\r")}
+		item := &outline{text: strings.TrimRight(trimmed, " \t\r"), line: n}
 		if last != nil && depth > lastDepth {
 			// One level deeper than the previous line, however far it is
 			// indented.

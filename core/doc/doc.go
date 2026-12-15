@@ -257,12 +257,12 @@ func (d *Document) Check() error {
 			return err
 		}
 		if n.Kind == "" {
-			return fmt.Errorf("node %q has no kind", n.ID)
+			return fmt.Errorf("a block %shas no kind", nameOrNothing(n.Name))
 		}
 		if n.Kind == "instance" {
 			ref, _ := n.Props["component"].(string)
 			if _, ok := comps[ref]; !ok {
-				return fmt.Errorf("instance %q refers to unknown component %q", n.ID, ref)
+				return fmt.Errorf("a copy %sis of a component the document does not have", nameOrNothing(n.Name))
 			}
 		}
 		for _, c := range n.Children {
@@ -350,7 +350,7 @@ func (d *Document) checkBindings(use func(id, what string) error) error {
 				found = found || o.ID == b.Target
 			}
 			if !found {
-				return fmt.Errorf("%s shows or hides an overlay that is not on the screen %q (%q)", what, s.Name, b.Target)
+				return fmt.Errorf("%s shows or hides an overlay that is not on the screen %q", what, s.Name)
 			}
 		default:
 			return fmt.Errorf("%s has an unknown action %q", what, b.Action)
@@ -522,4 +522,13 @@ func Walk(n *Node, fn func(*Node) bool) {
 	for _, c := range n.Children {
 		Walk(c, fn)
 	}
+}
+
+// nameOrNothing is a quoted name and a space, or "" for a block without a
+// name: messages name blocks as the user knows them, never by ID.
+func nameOrNothing(name string) string {
+	if name == "" {
+		return ""
+	}
+	return fmt.Sprintf("%q ", name)
 }

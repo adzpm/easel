@@ -116,6 +116,16 @@
     </button>
   </header>
 
+  {#if editor.unsavedOriginal}
+    <div class="banner" role="alert">
+      <span
+        >This browser has no room to keep the project as an earlier easel saved it, beside this version. Nothing is saved here until you
+        download that copy: saving would overwrite it.</span
+      >
+      <button class="ghost" onclick={() => editor.downloadOriginal()}>Download it</button>
+      <button class="ghost" onclick={() => editor.releaseOriginal()}>Save without it</button>
+    </div>
+  {/if}
   {#if editor.conflict}
     <div class="banner" role="alert">
       <span>This project was changed in another tab. Changes made here are not being saved.</span>
