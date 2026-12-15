@@ -1342,9 +1342,27 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	// View
+	// The mouse is on while the screen shown scrolls with the wheel: on the
+	// other screens the terminal keeps it, to select text.
 	mouse := ""
-	if anyWheel {
-		mouse = "\n\t// The mouse wheel scrolls lists, tables and viewports. While the program\n\t// has the mouse, most terminals select text with shift held down.\n\tv.MouseMode = tea.MouseModeCellMotion"
+	var wheelScreens []string
+	for _, s := range screens {
+		if s.wheel {
+			wheelScreens = append(wheelScreens, s.info.Const)
+		}
+	}
+	const turnOn = "// The mouse wheel scrolls lists, tables and viewports. While the program\n\t// has the mouse, most terminals select text with shift held down.\n\t"
+	switch {
+	case len(wheelScreens) == 0:
+	case len(wheelScreens) == len(screens):
+		mouse = "\n\t" + turnOn + "v.MouseMode = tea.MouseModeCellMotion"
+	default:
+		var conds []string
+		for _, w := range wheelScreens {
+			conds = append(conds, "a.current == "+w)
+		}
+		mouse = "\n\t// The mouse wheel scrolls the lists, tables and viewports of these screens;\n\t// on the others the terminal keeps the mouse. While the program has it,\n\t// most terminals select text with shift held down.\n\tif " +
+			strings.Join(conds, " || ") + " {\n\t\tv.MouseMode = tea.MouseModeCellMotion\n\t}"
 	}
 	if len(screens) == 1 {
 		fmt.Fprintf(&b, "func (a app) View() tea.View {\n\tv := tea.NewView(a.%s.View())\n\tv.AltScreen = true%s\n\treturn v\n}\n\n", screens[0].field, mouse)

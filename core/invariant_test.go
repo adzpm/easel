@@ -305,6 +305,7 @@ func checkRunsLint(t *testing.T, reg *Registry, d *doc.Document, runs []run, lin
 	typ   string              // the type of the message a command gave
 	at    int                 // its place among those the program still has
 	want  string              // the view once the message is handled
+	mouse bool                // the view turns the mouse on (the screen shown scrolls)
 	quit  bool                // the core quit on this message
 	crash bool                // a widget panics on this message, in the core too
 }
@@ -469,8 +470,13 @@ func TestEaselBehaviour(t *testing.T) {
 					break
 				}
 				queue = easel_expand(t, cmd, queue)
-				if got := m.View().Content; got != s.want {
+				v := m.View()
+				if got := v.Content; got != s.want {
 					t.Errorf("%s: step %d differs from the core:\ngot  %q\nwant %q", r.name, i+1, got, s.want)
+					break
+				}
+				if got := v.MouseMode != tea.MouseModeNone; got != s.mouse {
+					t.Errorf("%s: step %d: the program has the mouse: %t, the core: %t", r.name, i+1, got, s.mouse)
 					break
 				}
 				done = i == len(r.steps)-1
@@ -690,6 +696,9 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 				res, err := app.Render(nil)
 				if err != nil {
 					t.Fatal(err)
+				}
+				if app.Mouse() {
+					head += ", mouse: true"
 				}
 				fmt.Fprintf(&cases, "\t\t{%s, want: %s},\n", head, strconv.Quote(res.View))
 				add(cmd)

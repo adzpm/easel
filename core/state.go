@@ -935,8 +935,12 @@ func (app *App) Send(msg tea.Msg) (cmd tea.Cmd) {
 	return cmd
 }
 
+// Mouse reports whether the app has the mouse: while the screen shown
+// takes the mouse wheel, as the generated View turns it on.
+func (app *App) Mouse() bool { return app.byID[app.current].takesWheel() }
+
 // wheels reports whether a screen of the app takes the mouse wheel: the
-// app then turns the mouse on and passes the wheel to the screen shown.
+// app then passes the wheel to the screen shown.
 func (app *App) wheels() bool {
 	for _, s := range app.screens {
 		if s.takesWheel() {
