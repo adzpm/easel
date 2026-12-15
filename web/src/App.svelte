@@ -13,7 +13,11 @@
   // Set when the page asks for files a deploy removed: easel was updated.
   let updated = $state(false);
 
-  onMount(async () => {
+  onMount(() => void start());
+
+  /** Loads the core and makes the editor; Retry runs it again. */
+  async function start() {
+    failure = null;
     try {
       const [core] = await Promise.all([
         Core.load(),
@@ -24,10 +28,13 @@
       ]);
       editor = new Editor(core);
     } catch (e) {
-      failure = (e as Error).message;
+      // Only easel's own messages are shown: any other error (a script of
+      // the page that failed) is said in plain words.
+      failure = e instanceof AssetError ? e.message : 'the page did not load whole';
+      if (!(e instanceof AssetError)) console.error(e);
       updated = e instanceof AssetError && e.updated;
     }
-  });
+  }
 
   function inField(t: EventTarget | null): boolean {
     const el = t as HTMLElement | null;
@@ -201,7 +208,8 @@
     const drop = ed.drop;
     ed.drag = null;
     ed.drop = null;
-    if (drop) ed.add(item, drop);
+    if (drop?.refused) ed.say(drop.refused, 'error');
+    else if (drop) ed.add(item, drop);
   }
 </script>
 
@@ -234,8 +242,13 @@
     <button class="primary" onclick={() => location.reload()}>Reload</button>
   </div>
 {:else if failure}
-  <div class="splash error">
-    <p>easel could not start: {failure}</p>
+  <div class="splash error" role="alert">
+    <p>easel could not start: {failure}.</p>
+    <p>Your project is saved in this browser.</p>
+    <div class="actions">
+      <button class="primary" onclick={() => void start()}>Retry</button>
+      <button class="ghost" onclick={() => location.reload()}>Reload</button>
+    </div>
   </div>
 {:else}
   <div class="splash"><span class="mono">easel</span><span class="dots">loading the core…</span></div>
@@ -273,8 +286,14 @@
     font-size: 15px;
   }
 
-  .splash.error {
+  .splash.error p:first-child {
     color: var(--danger);
+  }
+
+  .splash .actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 4px;
   }
 
   .ghost-chip {

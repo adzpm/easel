@@ -79,12 +79,9 @@
         }
         return ok(place.parent!.id) ? { zone: 'layers', parentId: place.parent!.id, index: place.index + 1, row: { id, pos: 'after', depth } } : null;
       };
-      if (container) {
-        if (rel < 0.28) return before();
-        if (rel > 0.72) return after();
-        return inside();
-      }
-      return rel < 0.5 ? before() : after();
+      const target = container ? (rel < 0.28 ? before() : rel > 0.72 ? after() : inside()) : rel < 0.5 ? before() : after();
+      // Over a row where it cannot go: the status line says why on drop.
+      return target ?? editor.refusedDrop(item, id, 'layers');
     }
     // Below the last row: the end of the first root.
     const root = editor.roots[0];

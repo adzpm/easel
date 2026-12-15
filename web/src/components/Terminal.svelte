@@ -170,8 +170,9 @@
     const dragged = editor.kind(item.type === 'new' ? item.kind : item.type === 'instance' ? 'instance' : (moving?.kind ?? ''));
     // The parts of a form (groups, fields) are not drawn as blocks: they move
     // in the layers only.
-    if (dragged?.parents?.length) return null;
+    if (dragged?.parents?.length) return { zone: 'canvas', parentId: '', index: 0, refused: `${dragged.label} moves in the layers, between the groups of a form` };
     let b = hit(p, skip);
+    const over = b;
     while (b) {
       const isContainer = canHold(editor.kind(b.kind), dragged);
       const parent = b.parent ? byId.get(b.parent) : undefined;
@@ -193,7 +194,8 @@
       if (!skip(parent) && canHold(editor.kind(parent.kind), dragged)) return { zone: 'canvas', parentId: parent.id, index: place.index + (after ? 1 : 0) };
       b = parent;
     }
-    return null;
+    // Over a block where it cannot go: the status line says why on drop.
+    return over ? editor.refusedDrop(item, over.id, 'canvas') : null;
   }
 
   // The drop indicator, in cells.

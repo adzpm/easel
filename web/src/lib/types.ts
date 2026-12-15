@@ -88,6 +88,8 @@ export interface PropSpec {
   item?: string;
   /** A list whose items hold a text for each item (by its id) of this other list prop: table rows and their columns. */
   follows?: string;
+  /** The prop does anything only while another prop has one of these values (a form's columns, for its columns and grid layouts). */
+  when?: { prop: string; values: string[] };
 }
 
 /** An event of a widget kind (core.EventSpec). */

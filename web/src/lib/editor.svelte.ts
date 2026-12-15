@@ -53,6 +53,8 @@ export interface DropTarget {
   index: number;
   /** For the layer tree: the row the indicator is drawn at. */
   row?: { id: string; pos: 'before' | 'after' | 'inside'; depth: number };
+  /** Set when what is dragged cannot go where the pointer is: why, for the status line. */
+  refused?: string;
 }
 
 /** A step of the undo history: the document's JSON, and what the editor showed. */
@@ -806,6 +808,19 @@ export class Editor {
     return { parentId: '', index: 0 };
   }
 
+  /**
+   * Where pasted blocks go: into the selection when it can hold every one
+   * of them (fields into a group, a group into a form, blocks into a
+   * container), after it when its parent can, else where new blocks go.
+   */
+  private pastePoint(nodes: EaselNode[]): { parentId: string; index: number } {
+    const p = this.selected;
+    const fits = (parent: EaselNode) => nodes.length > 0 && nodes.every((n) => D.canHold(this.kind(parent.kind), this.kind(n.kind)));
+    if (p && fits(p.node)) return { parentId: p.node.id, index: p.node.children?.length ?? 0 };
+    if (p?.parent && fits(p.parent)) return { parentId: p.parent.id, index: p.index + 1 };
+    return this.insertionPoint();
+  }
+
   /** The parts a node can hold (a form's groups, a group's fields), for its + menu. */
   partsOf(kindName: string): Kind[] {
     return this.core.kinds.filter((k) => k.parents?.includes(kindName));
@@ -827,6 +842,33 @@ export class Editor {
       D.insertNode(doc, ownerId, index, node);
     });
     if (node) this.select(node.id);
+  }
+
+  /**
+   * A drop target that refuses what is dragged, over the row or block overId:
+   * the status line says why when it is dropped there.
+   */
+  refusedDrop(item: DragItem, overId: string, zone: DropTarget['zone']): DropTarget {
+    return { zone, parentId: '', index: 0, refused: this.dropRefusal(item, overId) };
+  }
+
+  private dropRefusal(item: DragItem, overId: string): string {
+    const moving = item.type === 'move' ? D.findNode(this.doc, item.id)?.node : undefined;
+    const kind = this.kind(item.type === 'new' ? item.kind : item.type === 'instance' ? 'instance' : (moving?.kind ?? ''));
+    const over = D.findNode(this.doc, overId);
+    if (!kind || !over) return 'It cannot go there';
+    if (moving && (moving.id === overId || D.isAncestor(moving, overId))) return 'A block cannot go inside itself';
+    if (kind.parents?.length) {
+      const where = kind.parents.map((p) => this.kind(p)?.label.toLowerCase() ?? p).join(' or ');
+      return `${kind.label} goes only in a ${where}`;
+    }
+    const holder = this.kind(over.node.kind)?.owns ? over.node : over.parent;
+    const owns = holder ? this.kind(holder.kind) : undefined;
+    if (owns?.owns) {
+      const parts = this.partsOf(owns.name).map((k) => k.label.toLowerCase());
+      return `A ${owns.label.toLowerCase()} holds only its ${parts.join(' and ')}: ${kind.label.toLowerCase()} goes outside the form`;
+    }
+    return 'It cannot go there';
   }
 
   /** Why a kind cannot go into a parent, or "". */
@@ -921,15 +963,18 @@ export class Editor {
     }, `drag:resize:${id}:${gesture}`);
   }
 
-  deleteSelection() {
+  /** Deletes the selected block; it reports whether it did. */
+  deleteSelection(): boolean {
     const p = this.selected;
-    if (!p) return;
-    if (!p.list) return this.say('The root of a screen cannot be deleted', 'error');
+    if (!p) return false;
+    if (!p.list) {
+      this.say('The root of a screen cannot be deleted', 'error');
+      return false;
+    }
     const next = p.list[p.index + 1] ?? p.list[p.index - 1] ?? p.parent;
-    this.edit((doc) => {
-      D.removeNode(doc, p.node.id);
-    });
+    if (!this.edit((doc) => D.removeNode(doc, p.node.id), undefined, 'The delete')) return false;
     this.select(next?.id ?? null);
+    return true;
   }
 
   private clipText(node: EaselNode): string {
@@ -950,8 +995,7 @@ export class Editor {
     }
     if (cut) {
       if (!p.list) return this.say('The root of a screen cannot be cut', 'error');
-      this.deleteSelection();
-      this.say('Cut: paste it with ⌘V');
+      if (this.deleteSelection()) this.say('Cut: paste it with ⌘V');
     } else {
       this.say('Copied: paste it with ⌘V, here or in another easel window');
     }
@@ -973,7 +1017,7 @@ export class Editor {
     } catch {
       return this.say('The clipboard holds no easel blocks', 'error');
     }
-    const at = this.insertionPoint();
+    const at = this.pastePoint(data.nodes);
     if (!at.parentId) return this.say('Select a container to paste into', 'error');
     let last: EaselNode | null = null;
     const ok = this.edit((doc) => {
@@ -1019,34 +1063,41 @@ export class Editor {
     const p = this.selected;
     if (!p || !p.list) return this.say('Select a block inside a container to wrap it', 'error');
     let box: EaselNode | null = null;
-    this.edit((doc) => {
+    const ok = this.edit((doc) => {
       box = D.wrapNode(doc, p.node.id, direction);
     }, undefined, 'The wrap');
-    if (box) this.select((box as EaselNode).id);
+    if (ok && box) this.select((box as EaselNode).id);
   }
 
   unwrap() {
     const p = this.selected;
     if (!p || !this.kind(p.node.kind)?.container || !p.list) return this.say('Select a container inside another to unwrap it', 'error');
     const first = p.node.children?.[0];
-    this.edit((doc) => {
+    const ok = this.edit((doc) => {
       D.unwrapNode(doc, p.node.id);
-    });
-    this.select(first?.id ?? p.parent?.id ?? null);
+    }, undefined, 'The unwrap');
+    if (ok) this.select(first?.id ?? p.parent?.id ?? null);
   }
 
   makeComponent() {
     const p = this.selected;
     if (!p || !p.list) return this.say('Select a block inside a container to make a component of it', 'error');
     if (p.component) return this.say('Components cannot be made inside a component yet', 'error');
+    const owner = D.ownerOf(this.doc, p.node.id, (k) => this.kind(k));
+    if (owner) {
+      const word = (this.kind(owner.kind)?.label ?? 'block').toLowerCase();
+      return this.say(`A part of a ${word} cannot be a component: make one of the whole ${word}`, 'error');
+    }
     const taken = (this.doc.components ?? []).map((c) => c.name);
     const name = D.uniqueName(taken, p.node.name || D.nodeLabel(this.doc, p.node, this.kind(p.node.kind)) || 'Component');
     let instanceId: string | null = null;
-    this.edit((doc) => {
+    const ok = this.edit((doc) => {
       const comp = D.makeComponent(doc, p.node.id, name);
       if (comp) instanceId = this.findInstanceId(doc, comp.id);
-    });
-    if (instanceId) this.select(instanceId);
+    }, undefined, 'The component');
+    // Only an edit that was made says so.
+    if (!ok || !instanceId) return;
+    this.select(instanceId);
     this.say(`Made the component ${name}: edit it from Components and every copy follows`);
   }
 
@@ -1058,10 +1109,11 @@ export class Editor {
     const p = this.selected;
     if (!p || p.node.kind !== 'instance') return this.say('Select an instance to detach it', 'error');
     let copy: EaselNode | null = null;
-    this.edit((doc) => {
+    const ok = this.edit((doc) => {
       copy = D.detachInstance(doc, p.node.id);
-    });
-    if (copy) this.select((copy as EaselNode).id);
+    }, undefined, 'The detach');
+    if (!ok || !copy) return;
+    this.select((copy as EaselNode).id);
     this.say('Detached: it no longer follows the component');
   }
 
@@ -1322,7 +1374,7 @@ export class Editor {
   // ----- files -----
 
   newProject() {
-    this.edit((doc) => D.replaceDocument(doc, D.starterDocument()));
+    if (!this.edit((doc) => D.replaceDocument(doc, D.starterDocument()), undefined, 'The new project')) return;
     this.show({ type: 'screen', id: this.doc.screens[0].id });
     this.say('New project. Undo brings the previous one back');
   }
@@ -1341,8 +1393,8 @@ export class Editor {
     } catch (e) {
       return this.say(`Cannot open ${fileName}: ${(e as Error).message}`, 'error');
     }
+    if (!this.edit((d) => D.replaceDocument(d, doc), undefined, `Opening ${fileName}`)) return;
     this.recovery = null;
-    this.edit((d) => D.replaceDocument(d, doc));
     this.show({ type: 'screen', id: doc.screens[0].id });
     this.say(version && version < doc.version ? `Opened ${fileName}. ${migrationNote(version, D.hasBackgrounds(doc))} The file is unchanged.` : `Opened ${fileName}`);
   }

@@ -48,6 +48,13 @@
     const out: { name: string; specs: PropSpec[] }[] = [];
     for (const spec of kind.props) {
       if (spec.scope === 'overlay' && !place.overlay) continue;
+      // A prop that does nothing with the others as they are (a form's rows
+      // in a layout without rows) is not shown; its value is kept.
+      if (spec.when) {
+        const other = kind.props.find((p) => p.name === spec.when!.prop);
+        const v = (place.node.props?.[spec.when.prop] ?? other?.default) as string;
+        if (!spec.when.values.includes(v)) continue;
+      }
       let g = out.find((x) => x.name === spec.group);
       if (!g) out.push((g = { name: spec.group, specs: [] }));
       g.specs.push(spec);

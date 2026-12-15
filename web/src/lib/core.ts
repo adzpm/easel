@@ -32,6 +32,8 @@ declare global {
     easelCoreReady?: () => void;
     easelGlamour?: GlamourAPI;
     easelGlamourReady?: () => void;
+    /** Milliseconds a WebAssembly program may take to say it is ready. */
+    easelReadyTimeout?: number;
     Go?: new () => { importObject: WebAssembly.Imports; run(instance: WebAssembly.Instance): Promise<void> };
   }
 }
@@ -128,9 +130,40 @@ async function runWasm(base: string, file: string, what: string, ready: (resolve
   }
   const go = new window.Go!();
   const started = new Promise<void>((resolve) => ready(resolve));
-  const { instance } = await WebAssembly.instantiate(bytes, go.importObject);
-  void go.run(instance);
-  await started;
+  let instance: WebAssembly.Instance;
+  try {
+    ({ instance } = await WebAssembly.instantiate(bytes, go.importObject));
+  } catch (e) {
+    // A file cut short, or not a program at all: WebAssembly's own message
+    // says where its bytes went wrong, which no one can act on.
+    console.error(`${what}:`, e);
+    throw new AssetError(`${what} did not arrive whole (the download may have been cut short)`, false);
+  }
+  // A program that ends, or panics, before it says it is ready never will
+  // (another build under its name, from a cache); one that says nothing
+  // for long is as good as stuck. Either way the page says so, and can try
+  // again.
+  const ended = go.run(instance).then(
+    () => Promise.reject(new AssetError(`${what} stopped before it was ready`, false)),
+    (e: unknown) => {
+      console.error(`${what}:`, e);
+      return Promise.reject(new AssetError(`${what} stopped before it was ready`, false));
+    },
+  );
+  let timer = 0;
+  const late = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(() => reject(new AssetError(`${what} did not start within ${readyTimeout() / 1000} seconds`, false)), readyTimeout());
+  });
+  try {
+    await Promise.race([started, ended, late]);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/** How long a program may take to say it is ready (the browser tests shorten it). */
+function readyTimeout(): number {
+  return window.easelReadyTimeout ?? 20000;
 }
 
 /**

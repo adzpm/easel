@@ -35,7 +35,7 @@ const ended = go.run(instance).then(() => {
 await Promise.race([ready, ended]);
 
 const corpus = JSON.parse(readFileSync(corpusPath, 'utf8'));
-const result = JSON.parse(globalThis.easelGlamour.render(JSON.stringify(corpus.map(({ want, ...request }) => request))));
+const result = JSON.parse(globalThis.easelGlamour.render(JSON.stringify(corpus.map(({ key, module, args }) => ({ key, module, args })))));
 if (result.error) {
   console.error(`glamour.wasm: ${result.error}`);
   process.exit(1);
