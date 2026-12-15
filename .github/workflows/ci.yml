@@ -68,7 +68,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Measured: 3.3 to 9.8 minutes a part (cold caches).
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -119,7 +120,7 @@ jobs:
           EASEL_LINT: "1"
           EASEL_SHARD: ${{ matrix.part }}/6
         run: |
-          go test -race -count=1 -timeout 25m -json -skip '^TestInvariantSeeds$' ./core \
+          go test -race -count=1 -timeout 18m -json -skip '^TestInvariantSeeds$' ./core \
             | tee "$RUNNER_TEMP/part.json" \
             | jq -j --unbuffered 'select(.Action == "output" or .Action == "build-output") | .Output'
       - name: Keep what the part ran
@@ -139,7 +140,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Measured: 3.2 minutes.
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -181,7 +183,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Measured: 5.2 to 10.3 minutes a part (cold caches).
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -229,7 +232,7 @@ jobs:
           export EASEL_SEED_BASE=$(( GITHUB_RUN_NUMBER * 1000 + GITHUB_RUN_ATTEMPT * 300 + (PART - 1) * 20 ))
           export EASEL_SWEEP_STATS="$RUNNER_TEMP/sweep.json"
           echo "seed base $EASEL_SEED_BASE"
-          go test -count=1 -timeout 25m -run '^TestInvariantSeeds$' ./core
+          go test -count=1 -timeout 18m -run '^TestInvariantSeeds$' ./core
       - name: Keep what the part reached
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -264,6 +267,7 @@ jobs:
   security:
     name: Trivy filesystem scan
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -281,6 +285,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    # Measured: 5.5 minutes.
+    timeout-minutes: 12
     defaults:
       run:
         working-directory: web
