@@ -452,3 +452,29 @@ func TestRepliesGoBackToTheirWidget(t *testing.T) {
 
 // dirSizes matches the size of a directory in a file picker's view.
 var dirSizes = regexp.MustCompile(`(d[rwx-]{9}(?:\x1b\[[0-9;]*m)*)(?:\s|\x1b\[[0-9;]*m)*[0-9.]+[kMGT]?B`)
+
+// TestNavigationHelpersForYourHandlers: in an app of two screens where every
+// binding is "your code", the commands that move between screens stay in
+// the export (for the handlers), marked for the linter, and the handlers'
+// comments point at them; golangci-lint still reports nothing.
+func TestNavigationHelpersForYourHandlers(t *testing.T) {
+	d := &doc.Document{Format: doc.Format, Version: doc.Version, Name: "Only your code", Screens: []*doc.Screen{
+		{ID: "one", Name: "One", Root: &doc.Node{ID: "r1", Kind: "text", Props: map[string]any{"text": "one"}},
+			Keys: []*doc.Binding{{ID: "k1", Name: "Go on", Keys: []string{"enter"}, Action: doc.ActionNone}}},
+		{ID: "two", Name: "Two", Root: &doc.Node{ID: "r2", Kind: "text", Props: map[string]any{"text": "two"}}},
+	}}
+	ex, err := Generate(Builtin, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := ""
+	for _, f := range ex.Files {
+		all += f.Content
+	}
+	for _, want := range []string{"func showScreen(", "func goBack(", "//nolint:unused // for your handlers", "Return showScreen(", "goBack or tea.Quit"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("the export has no %q", want)
+		}
+	}
+	checkRuns(t, d, []run{{name: "keys", start: "one", events: keys("enter")}})
+}

@@ -1155,29 +1155,31 @@ func (g *generator) mainFile(design string, screens []*screenGen, km *keyMaps) (
 	}
 	b.WriteString(")\n\n")
 	b.WriteString("// showScreenMsg asks the app to show a screen.\ntype showScreenMsg struct{ screen screenID }\n\n// backMsg asks the app to show the screen shown before.\ntype backMsg struct{}\n\n")
-	// The commands that send them, when a binding uses them.
-	if g.usesAction(doc.ActionScreen) {
+	// The commands that send them: part of the program's API for your
+	// handlers whenever there is another screen to go to, used by the
+	// bindings or not (then marked for the linter).
+	if g.hasNav(doc.ActionScreen) {
 		g.declNames["showScreen"] = "showScreen"
 		b.WriteString(`// showScreen returns the command that shows a screen. Return it from your
 // code, as in "return m, showScreen(` + screens[len(screens)-1].info.Const + `)".
-func showScreen(s screenID) tea.Cmd {
+` + g.forHandlers(doc.ActionScreen) + `func showScreen(s screenID) tea.Cmd {
 	return func() tea.Msg { return showScreenMsg{screen: s} }
 }
 
 `)
 	}
-	if g.usesAction(doc.ActionBack) {
+	if g.hasNav(doc.ActionBack) {
 		g.declNames["goBack"] = "goBack"
 		b.WriteString(`// goBack is the command that shows the screen shown before. Return it from
 // your code, as in "return m, goBack".
-func goBack() tea.Msg {
+` + g.forHandlers(doc.ActionBack) + `func goBack() tea.Msg {
 	return backMsg{}
 }
 
 `)
 	}
 
-	b.WriteString("// app shows one screen at a time. Key presses and pastes go to the screen\n// shown, after the key bindings; every other message goes to every screen,\n// so that each keeps the terminal size and its spinners keep turning.\ntype app struct {\n\tcurrent screenID   // the screen shown\n\thistory []screenID // the screens goBack returns to\n\n")
+	b.WriteString("// app shows one screen at a time. Key presses and pastes go to the screen\n// shown, after the key bindings; every other message goes to every screen,\n// so that each keeps the terminal size and its spinners keep turning.\ntype app struct {\n\tcurrent screenID   // the screen shown\n\thistory []screenID // the screens shown before, the last one first to come back\n\n")
 	for _, s := range screens {
 		fmt.Fprintf(&b, "\t%s %s\n", s.field, s.info.Type)
 	}
@@ -1373,7 +1375,7 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		fmt.Fprintf(&b, "func (a app) View() tea.View {\n\tvar content string\n\tswitch a.current {\n\t%s\n\t}\n\tv := tea.NewView(content)\n\tv.AltScreen = true%s\n\treturn v\n}\n\n", strings.Join(cs, "\n\t"), mouse)
 	}
-	b.WriteString("// show shows a screen; goBack returns to the one shown before.\nfunc (a app) show(s screenID) app {\n\tif s != a.current {\n\t\ta.history = append(a.history, a.current)\n\t\ta.current = s\n\t}\n\treturn a\n}\n\n")
+	b.WriteString("// show shows a screen, and keeps the one it leaves for back.\nfunc (a app) show(s screenID) app {\n\tif s != a.current {\n\t\ta.history = append(a.history, a.current)\n\t\ta.current = s\n\t}\n\treturn a\n}\n\n")
 	b.WriteString("// back shows the screen shown before the current one, if any.\nfunc (a app) back() app {\n\tif n := len(a.history); n > 0 {\n\t\ta.current, a.history = a.history[n-1], a.history[:n-1]\n\t}\n\treturn a\n}\n\n")
 
 	// The key lists of the widgets that keep keys.
@@ -1444,7 +1446,13 @@ func stopExprOf(mi *modelInfo, g *generator, insts []*doc.Node, n *doc.Node) str
 // eventWhat says what fires an event binding: "the item of the list "Files"
 // is chosen (enter)".
 func (e *Emitter) eventWhat(ev eventBinding) string {
-	what := strings.ToLower(ev.ev.spec.Label) + " in the " + strings.ToLower(ev.kind.Label) + " " + e.nameOfNode(ev.node)
+	// An unnamed widget is named by its field (through the instances that
+	// hold it), which the code has.
+	name := e.nameOfNode(ev.node)
+	if ev.node.Name == "" {
+		name = stopExprOf(e.model, e.gen, ev.insts, ev.node)
+	}
+	what := strings.ToLower(ev.ev.spec.Label) + " in the " + strings.ToLower(ev.kind.Label) + " " + name
 	if len(ev.ev.spec.Keys) > 0 {
 		what += " (" + strings.Join(ev.ev.spec.Keys, ", ") + ")"
 	}
@@ -1587,13 +1595,29 @@ func overlayToggled(s *doc.Screen, id string, wired func(*doc.Binding) bool) boo
 	return false
 }
 
+// hasNav reports whether the export declares the command of a move
+// between screens (showScreen, goBack): when a binding uses it, or when the
+// app has another screen to go to, for your handlers.
+func (g *generator) hasNav(action string) bool {
+	return len(g.doc.Screens) > 1 || g.usesAction(action)
+}
+
+// forHandlers is the directive over a move's command that only your
+// handlers may call, for golangci-lint's unused check.
+func (g *generator) forHandlers(action string) string {
+	if g.usesAction(action) {
+		return ""
+	}
+	return "//nolint:unused // for your handlers\n"
+}
+
 // moveOn says, in a handler's comment, which commands move on from there.
 func (g *generator) moveOn(screen string) string {
 	var cmds []string
-	if g.usesAction(doc.ActionScreen) {
+	if g.hasNav(doc.ActionScreen) {
 		cmds = append(cmds, "showScreen("+screen+")")
 	}
-	if g.usesAction(doc.ActionBack) {
+	if g.hasNav(doc.ActionBack) {
 		cmds = append(cmds, "goBack")
 	}
 	if len(cmds) == 0 {

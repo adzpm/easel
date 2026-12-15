@@ -303,7 +303,7 @@ func registerDataTable(r *Registry) {
 			fires: func(l live, _ tea.Msg) bool { return valueOf[T](l).SelectedRow() != nil },
 		}},
 		declsOf: func(p Props) []decl {
-			return []decl{{key: columnsKey(p), name: "Columns", doc: "are the columns of the table", code: func(string) string { return columnsCode(p) }}}
+			return []decl{{key: columnsKey(p), name: "Columns", doc: "are the columns of", code: func(string) string { return columnsCode(p) }}}
 		},
 	}
 	r.Register(&Kind{

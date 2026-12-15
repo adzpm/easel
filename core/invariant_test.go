@@ -9,7 +9,9 @@ import (
 	"math/rand/v2"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -549,6 +551,7 @@ func checkExportTools(t *testing.T, ex *Export, lint bool) {
 		}
 	}
 	tool("go", "mod", "tidy", "-diff")
+	checkCommentNames(t, ex)
 	// Lip Gloss's list and table take the names lglist and lgtable only in
 	// a file that imports Bubbles' list or table.
 	for _, f := range ex.Files {
@@ -964,3 +967,82 @@ func TestInvariantWithGeneratedNames(t *testing.T) {
 	}
 	checkInvariant(t, d, g.randomRuns(d, 8)...)
 }
+
+// commentCode matches what a generated comment names in Go: a call
+// ("resize()", "showScreen(mainScreen)"), a selector ("tea.Quit",
+// "m.focusNext") or a lowerCamel name ("goBack", "takesKey"). Text in
+// double quotes is the user's (a binding's or a block's name) unless it is
+// code: "return m, ...".
+var (
+	commentCall     = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*)\(`)
+	commentSelector = regexp.MustCompile(`\b([a-z][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)`)
+	commentCamel    = regexp.MustCompile(`\b([a-z]+[A-Z][A-Za-z0-9]*)\b`)
+	commentQuoted   = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+	commentURL      = regexp.MustCompile(`https?://\S+`)
+)
+
+// checkCommentNames checks that every name a generated comment refers to
+// is in the export: a comment must not point at a helper the export left
+// out.
+func checkCommentNames(t *testing.T, ex *Export) {
+	t.Helper()
+	fset := token.NewFileSet()
+	names := map[string]bool{}
+	var files []*ast.File
+	for _, f := range ex.Files {
+		if !strings.HasSuffix(f.Path, ".go") || strings.HasSuffix(f.Path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, f.Path, f.Content, parser.ParseComments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, file)
+		ast.Inspect(file, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok {
+				names[id.Name] = true
+			}
+			return true
+		})
+		for _, im := range file.Imports {
+			p, _ := strconv.Unquote(im.Path.Value)
+			names[path.Base(p)] = true
+			if im.Name != nil {
+				names[im.Name.Name] = true
+			}
+		}
+	}
+	for _, file := range files {
+		for _, cg := range file.Comments {
+			for _, c := range cg.List {
+				text := commentQuoted.ReplaceAllStringFunc(commentURL.ReplaceAllString(c.Text, ""), func(q string) string {
+					if strings.HasPrefix(q, "\"return ") {
+						return q
+					}
+					return ""
+				})
+				if strings.HasPrefix(text, "//nolint") || strings.HasPrefix(text, "//go:") {
+					continue
+				}
+				var refs []string
+				for _, m := range commentCall.FindAllStringSubmatch(text, -1) {
+					refs = append(refs, m[1])
+				}
+				for _, m := range commentSelector.FindAllStringSubmatch(text, -1) {
+					refs = append(refs, m[1])
+				}
+				for _, m := range commentCamel.FindAllStringSubmatch(text, -1) {
+					refs = append(refs, m[1])
+				}
+				for _, r := range refs {
+					if !names[r] && !goBuiltins[r] {
+						t.Errorf("%s: a comment names %s, which the export does not have: %s", fset.Position(c.Pos()), r, c.Text)
+					}
+				}
+			}
+		}
+	}
+}
+
+// goBuiltins are the predeclared names a comment may use.
+var goBuiltins = map[string]bool{"len": true, "cap": true, "append": true, "make": true, "new": true, "min": true, "max": true, "nil": true, "true": true, "false": true, "panic": true}

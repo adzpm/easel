@@ -1362,7 +1362,10 @@ func (e *Emitter) declare(n *doc.Node, ds []decl) {
 		}
 		name := g.globalName(e.styleBase(n, false) + d.name)
 		g.declNames[d.key] = name
-		e.declVars = append(e.declVars, ordered{e.key(n, 3), fmt.Sprintf("// %s %s %s.\nvar %s = %s", name, d.doc, e.nameOfNode(n), name, d.code(name))})
+		// The block as the user knows it: by its name, or its kind (the
+		// name the emitter gives an unnamed block may not be in the code).
+		of := e.describe(n)
+		e.declVars = append(e.declVars, ordered{e.key(n, 3), fmt.Sprintf("// %s %s %s.\nvar %s = %s", name, d.doc, of, name, d.code(name))})
 	}
 }
 
