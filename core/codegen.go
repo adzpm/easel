@@ -3,7 +3,9 @@ package core
 import (
 	"errors"
 	"fmt"
-	"go/format"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"regexp"
 	"sort"
 	"strconv"
@@ -65,6 +67,10 @@ type generator struct {
 	compModel map[string]*modelInfo // component ID -> its model, for stateful components
 	a         *analysis
 	widgets   map[string]widgetRef
+	// keyHelpers name the functions that list the keys a kind of widget
+	// keeps while it has the keyboard, for the kinds in keyKinds.
+	keyHelpers map[string]string
+	keyKinds   []*Kind
 }
 
 // Generate writes the Go project for a document: one file per screen,
@@ -113,11 +119,11 @@ type screenNames struct {
 
 // appGlobals are the package-level names of main.go that do not come from
 // the design.
-var appGlobals = []string{"main", "app", "newApp", "screenID", "screenFlags", "appKeys", "appKeyMap"}
+var appGlobals = []string{"main", "app", "newApp", "screenID", "screenFlags", "appKeys", "appKeyMap", "showScreenMsg", "backMsg", "showScreen", "goBack"}
 
 func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Export, map[string]bool, error) {
 	g := &generator{reg: reg, doc: d, global: map[string]bool{}, forbidden: forbidden, styleOf: map[string]string{},
-		compFunc: map[string]string{}, compBase: map[string]string{}, compModel: map[string]*modelInfo{}, a: analyze(reg, d), widgets: map[string]widgetRef{}}
+		compFunc: map[string]string{}, compBase: map[string]string{}, compModel: map[string]*modelInfo{}, a: analyze(reg, d), widgets: map[string]widgetRef{}, keyHelpers: map[string]string{}}
 	for _, name := range appGlobals {
 		g.global[name] = true
 	}
@@ -172,7 +178,7 @@ func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Expor
 	for i, s := range d.Screens {
 		info := sn[i].info
 		e := g.newEmitter(sn[i].base, "")
-		sg := e.screen(s, info, keys)
+		sg := e.screen(s, info, keys, bases)
 		src, err := e.file(d.Name, sg.body)
 		if err != nil {
 			return nil, nil, err
@@ -405,12 +411,11 @@ func kebab(s, fallback string) string {
 
 // Emitter writes one Go file.
 type Emitter struct {
-	gen     *generator
-	imports map[string]bool
-	vars    []ordered // style declarations
-	funcs   []ordered
-	order   map[*doc.Node]int // document order of the nodes, for stable output
-	scope   int               // order offset of the current screen or component
+	gen   *generator
+	vars  []ordered // style declarations
+	funcs []ordered
+	order map[*doc.Node]int // document order of the nodes, for stable output
+	scope int               // order offset of the current screen or component
 
 	base        string // identifier prefix of the screen or component
 	recv        string // method receiver for screens, "" for component functions
@@ -427,8 +432,11 @@ type Emitter struct {
 	// component without state, which is a function.
 	model *modelInfo
 	// pre collects the statements the expression being written needs
-	// (sizing a widget, choosing its focused style).
+	// (choosing a widget's focused style).
 	pre []string
+	// sizes collects the statements that give the widgets of the node
+	// being written their size: they go to the sizing helpers.
+	sizes []string
 	// keys is the key map help widgets show here.
 	keys string
 }
@@ -441,7 +449,7 @@ type ordered struct {
 
 func (g *generator) newEmitter(base, recv string) *Emitter {
 	return &Emitter{
-		gen: g, imports: map[string]bool{"charm.land/lipgloss/v2": true},
+		gen:  g,
 		base: base, recv: recv, order: map[*doc.Node]int{}, styleCode: map[string]string{},
 	}
 }
@@ -471,9 +479,6 @@ func (e *Emitter) resetScope(base, recv string, roots ...*doc.Node) {
 func (e *Emitter) key(n *doc.Node, sub int) int {
 	return e.order[n] + sub
 }
-
-// Import adds an import to the file.
-func (e *Emitter) Import(path string) { e.imports[path] = true }
 
 // kindWord names a block of a kind when the user did not.
 func (e *Emitter) kindWord(n *doc.Node) string {
@@ -676,8 +681,12 @@ func (e *Emitter) node(n *doc.Node, aw, ah string, inh inherit, root bool) strin
 		if h.Mode == Fill {
 			args = append(args, or(ah, "0"))
 		}
-		if e.gen.compModel[comp.ID] != nil {
-			return "m." + e.model.field[n] + ".View(" + strings.Join(args, ", ") + ")"
+		if cm := e.gen.compModel[comp.ID]; cm != nil {
+			f := "m." + e.model.field[n]
+			if _, sized := e.gen.a.compState(comp.ID); sized {
+				e.sizes = append(e.sizes, f+".Resize("+strings.Join(args, ", ")+")")
+			}
+			return f + ".View(" + strings.Join(args, ", ") + ")"
 		}
 		return e.gen.compFunc[comp.ID] + "(" + strings.Join(args, ", ") + ")"
 	}
@@ -693,7 +702,7 @@ func (e *Emitter) node(n *doc.Node, aw, ah string, inh inherit, root bool) strin
 	fillW := b.width.Mode == Fill && aw != ""
 	fillH := b.height.Mode == Fill && ah != ""
 
-	if k.Container {
+	if k.Container && k.Widget == nil {
 		var fn string
 		switch {
 		case e.model != nil && root && e.model.comp:
@@ -712,7 +721,10 @@ func (e *Emitter) node(n *doc.Node, aw, ah string, inh inherit, root bool) strin
 		if fillH {
 			params, args = append(params, "height"), append(args, ah)
 		}
-		e.containerFunc(n, b, fn, params, style, fillW, fillH)
+		e.containerFunc(n, b, fn, params, style, fillW, fillH, false)
+		if e.model != nil && e.gen.a.sizes(n) {
+			e.sizes = append(e.sizes, "m."+e.sizeFn(n)+"("+strings.Join(args, ", ")+")")
+		}
 		return e.call(fn, args)
 	}
 
@@ -734,9 +746,14 @@ func (e *Emitter) node(n *doc.Node, aw, ah string, inh inherit, root bool) strin
 		field := "m." + e.model.field[n]
 		stmts, expr := k.Widget.impl.emit(l, dim{ok: l.W != "", code: l.W}, dim{ok: l.H != "", code: l.H})
 		for _, st := range stmts {
-			e.pre = append(e.pre, fill(st, field, ""))
+			e.sizes = append(e.sizes, fill(st, field, ""))
 		}
 		content = fill(expr, field, "")
+		if k.Layout != nil {
+			// Its children are the content it starts with: a helper renders
+			// them for the constructor.
+			e.containerFunc(n, b, e.model.content[n], nil, "", false, false, true)
+		}
 		if b.focusStyle != nil {
 			// The widget looks different while it has the keyboard.
 			focused := e.declareStyle(n, e.styleBase(n, root)+"FocusedStyle", b.focusStyle)
@@ -774,7 +791,7 @@ func or(a, b string) string {
 
 // containerFunc writes the view helper of a container. It mirrors
 // RenderContext.layout phase by phase.
-func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string, style string, fillW, fillH bool) {
+func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string, style string, fillW, fillH bool, contentOnly bool) {
 	// Placeholders for the inner size, declared only when used. They differ
 	// from the widget tokens (fieldTok, contentTok).
 	const wTok, hTok = "\x02W\x02", "\x02H\x02"
@@ -782,6 +799,8 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 	innerW, innerH := "", ""
 	declW, declH := "", ""
 	switch {
+	case contentOnly:
+		// The children of a container widget, at their own size.
 	case b.width.Mode == Fixed:
 		innerW = strconv.Itoa(max(0, b.width.Value-b.border.H()-b.padding.H()))
 	case fillW:
@@ -792,6 +811,7 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 		}
 	}
 	switch {
+	case contentOnly:
 	case b.height.Mode == Fixed:
 		innerH = strconv.Itoa(max(0, b.height.Value-b.border.V()-b.padding.V()))
 	case fillH:
@@ -802,16 +822,11 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 		}
 	}
 
-	lay := b.kind.Layout
-	row := isRow(b.kind, b.p) && (lay == nil || !lay.Column)
+	row := !contentOnly && isRow(b.kind, b.p)
 	gap := b.p.Int("gap")
-	layW, layH := innerW, innerH
-	if lay != nil && lay.Unbounded {
-		layH = ""
-	}
-	mainInner, crossInner := layW, layH
+	mainInner, crossInner := innerW, innerH
 	if !row {
-		mainInner, crossInner = layH, layW
+		mainInner, crossInner = innerH, innerW
 	}
 	type eslot struct {
 		node      *doc.Node
@@ -829,9 +844,16 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 		slots[i] = &eslot{node: ch, name: e.varName(ch), mainFill: ms.Mode == Fill && mainInner != "", crossFill: cs.Mode == Fill}
 	}
 	inh := b.child()
+	// lines are the view helper's statements; units are the same steps for
+	// the sizing helper: each child's sizing, then its measure.
 	var lines []string
+	var units []sizeUnit
 	emit := func(s *eslot, mainAvail, crossAvail string) {
+		var sizes []string
 		stmts, expr := e.capture(func() string {
+			saved := e.sizes
+			e.sizes = nil
+			defer func() { sizes, e.sizes = e.sizes, saved }()
 			if row {
 				return e.node(s.node, mainAvail, crossAvail, inh, false)
 			}
@@ -839,6 +861,14 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 		})
 		lines = append(lines, stmts...)
 		lines = append(lines, s.name+" := "+expr)
+		for _, st := range sizes {
+			units = append(units, sizeUnit{code: st, effect: true})
+		}
+		units = append(units, sizeUnit{code: strings.Join(append(append([]string(nil), stmts...), s.name+" := "+expr), "\n"), decl: s.name})
+	}
+	line := func(name, code string) {
+		lines = append(lines, code)
+		units = append(units, sizeUnit{code: code, decl: name})
 	}
 	measureCross, measureMain := "lipgloss.Height", "lipgloss.Width"
 	if !row {
@@ -865,9 +895,9 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 		if needStretch && len(phase1) > 0 {
 			crossAvail = "stretch"
 			if len(phase1) == 1 {
-				lines = append(lines, "stretch := "+phase1[0])
+				line("stretch", "stretch := "+phase1[0])
 			} else {
-				lines = append(lines, "stretch := max("+strings.Join(phase1, ", ")+")")
+				line("stretch", "stretch := max("+strings.Join(phase1, ", ")+")")
 			}
 		}
 	}
@@ -898,7 +928,7 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 			if gaps > 0 {
 				expr += "-" + strconv.Itoa(gaps)
 			}
-			lines = append(lines, "rest := max(0, "+expr+")")
+			line("rest", "rest := max(0, "+expr+")")
 			rest = "rest"
 		}
 		nf := len(fills)
@@ -944,19 +974,9 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 	default:
 		join = "lipgloss.JoinVertical(" + hAlign[b.hAlign].code + ", " + strings.Join(parts, ", ") + ")"
 	}
-	if lay != nil {
-		// The kind wraps the joined children: a viewport scrolls them.
-		field := "m." + e.model.field[n]
-		l := &Leaf{Node: n, P: b.p}
-		stmts, expr := lay.Emit(l, dim{ok: innerW != "", code: innerW}, dim{ok: innerH != "", code: innerH})
-		for _, st := range stmts {
-			lines = append(lines, fill(st, field, join))
-		}
-		join = fill(expr, field, join)
-	}
 	var ret string
 	switch {
-	case style == "" && !fillW && !fillH:
+	case contentOnly || (style == "" && !fillW && !fillH):
 		ret = join
 	case !fillW && !fillH:
 		ret = style + ".Render(" + join + ")"
@@ -972,28 +992,137 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 	}
 	lines = append(lines, "return "+ret)
 
-	src := strings.Join(lines, "\n\t")
-	var decls []string
-	if strings.Contains(src, wTok) {
-		decls = append(decls, declW)
-		src = strings.ReplaceAll(src, wTok, "w")
+	decls := func(src string) string {
+		var ds []string
+		if strings.Contains(src, wTok) {
+			ds = append(ds, declW)
+			src = strings.ReplaceAll(src, wTok, "w")
+		}
+		if strings.Contains(src, hTok) {
+			ds = append(ds, declH)
+			src = strings.ReplaceAll(src, hTok, "h")
+		}
+		if len(ds) > 0 {
+			src = strings.Join(ds, "\n\t") + "\n\t" + src
+		}
+		return src
 	}
-	if strings.Contains(src, hTok) {
-		decls = append(decls, declH)
-		src = strings.ReplaceAll(src, hTok, "h")
-	}
-	if len(decls) > 0 {
-		src = strings.Join(decls, "\n\t") + "\n\t" + src
-	}
+	src := decls(strings.Join(lines, "\n\t"))
 	what := e.describe(n)
 	if e.currentComp != "" && e.roots[n] {
 		what = "the component " + strconv.Quote(e.gen.doc.Component(e.currentComp).Name)
+	}
+	if contentOnly {
+		what = "the blocks the " + strings.ToLower(b.kind.Label) + " " + e.nameOfNode(n) + " starts with"
 	}
 	comment := fmt.Sprintf("// %s renders %s", fn, what)
 	if len(params) > 0 {
 		comment += " in the given " + strings.Join(params, " and ")
 	}
 	e.funcs = append(e.funcs, ordered{e.key(n, 0), comment + ".\n" + e.funcHeader(fn, params) + " {\n\t" + src + "\n}"})
+
+	// The sizing helper: the same steps, keeping only what sizes widgets.
+	if contentOnly || !e.gen.a.sizes(n) {
+		return
+	}
+	sfn := e.sizeFn(n)
+	var body []string
+	for _, u := range pruneUnits(units) {
+		body = append(body, u.code)
+	}
+	sb := decls(strings.Join(body, "\n\t"))
+	scomment := fmt.Sprintf("// %s gives the widgets of %s their size", sfn, what)
+	if len(params) > 0 {
+		scomment += " in the given " + strings.Join(params, " and ")
+	}
+	e.funcs = append(e.funcs, ordered{e.key(n, 1), scomment + ".\n" + e.sizeHeader(sfn, params) + " {\n\t" + sb + "\n}"})
+}
+
+// sizeUnit is a step of a sizing helper: a statement that sizes a widget
+// (an effect), or a declaration that later steps may need.
+type sizeUnit struct {
+	code   string
+	decl   string // the variable it declares, or ""
+	effect bool
+}
+
+// pruneUnits keeps the effects and the declarations they need, directly or
+// through other declarations, in order: a sizing helper renders a block
+// only when the size of a widget depends on it.
+func pruneUnits(units []sizeUnit) []sizeUnit {
+	needed := map[string]bool{}
+	keep := make([]bool, len(units))
+	for i := len(units) - 1; i >= 0; i-- {
+		u := units[i]
+		if !u.effect && !needed[u.decl] {
+			continue
+		}
+		keep[i] = true
+		for id := range identsOf(u.code) {
+			needed[id] = true
+		}
+	}
+	var out []sizeUnit
+	for i, u := range units {
+		if keep[i] {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// identsOf returns the identifiers statements refer to, leaving out the
+// names after a dot (fields and methods).
+func identsOf(code string) map[string]bool {
+	out := map[string]bool{}
+	f, err := parser.ParseFile(token.NewFileSet(), "", "package p\nfunc _() {\n"+code+"\n}", parser.SkipObjectResolution)
+	if err != nil {
+		// Keep everything rather than drop a needed step; the file's own
+		// parse reports the error.
+		for _, w := range strings.FieldsFunc(code, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' }) {
+			out[w] = true
+		}
+		return out
+	}
+	var visit func(n ast.Node) bool
+	visit = func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.SelectorExpr:
+			ast.Inspect(n.X, visit)
+			return false
+		case *ast.Ident:
+			out[n.Name] = true
+		}
+		return true
+	}
+	ast.Inspect(f, visit)
+	return out
+}
+
+// sizeFn returns the name of a container's sizing helper.
+func (e *Emitter) sizeFn(n *doc.Node) string {
+	if e.model.comp && e.roots[n] {
+		return "Resize"
+	}
+	return e.model.sizer[n]
+}
+
+// sizeHeader is the header of a sizing helper: it keeps the sizes, so it
+// takes a pointer.
+func (e *Emitter) sizeHeader(fn string, params []string) string {
+	sig := fn + "(" + strings.Join(params, ", ") + " int)"
+	if len(params) == 0 {
+		sig = fn + "()"
+	}
+	return "func (m *" + e.model.typ + ") " + sig
+}
+
+// nameOfNode quotes a node's name for comments, or says what it is.
+func (e *Emitter) nameOfNode(n *doc.Node) string {
+	if n.Name != "" {
+		return strconv.Quote(n.Name)
+	}
+	return e.ident(n)
 }
 
 var identPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -1093,49 +1222,7 @@ func (e *Emitter) file(design, body string) (string, error) {
 	for _, f := range e.funcs {
 		c.WriteString(f.code + "\n\n")
 	}
-	code := c.String()
-
-	var b strings.Builder
-	fmt.Fprintf(&b, fileHeader, design)
-	b.WriteString("package main\n\n")
-	var std, other []string
-	for p := range e.imports {
-		if p == "charm.land/lipgloss/v2" && !strings.Contains(code, "lipgloss.") {
-			continue
-		}
-		if strings.Contains(strings.Split(p, "/")[0], ".") {
-			other = append(other, p)
-		} else {
-			std = append(std, p)
-		}
-	}
-	sort.Strings(std)
-	sort.Strings(other)
-	if len(std)+len(other) > 0 {
-		b.WriteString("import (\n")
-	}
-	for _, p := range std {
-		b.WriteString("\t" + strconv.Quote(p) + "\n")
-	}
-	if len(std) > 0 {
-		b.WriteString("\n")
-	}
-	for _, p := range other {
-		if p == "charm.land/bubbletea/v2" {
-			b.WriteString("\ttea " + strconv.Quote(p) + "\n")
-		} else {
-			b.WriteString("\t" + strconv.Quote(p) + "\n")
-		}
-	}
-	if len(std)+len(other) > 0 {
-		b.WriteString(")\n\n")
-	}
-	b.WriteString(code)
-	src, err := format.Source([]byte(b.String()))
-	if err != nil {
-		return "", fmt.Errorf("easel generated invalid Go (please report it): %w\n%s", err, b.String())
-	}
-	return string(src), nil
+	return goFile(design, c.String())
 }
 
 func exportReadme(design, mod string, screens []ExportScreen) string {

@@ -33,6 +33,26 @@ func TestParseKey(t *testing.T) {
 			t.Errorf("%q: got %+v (%q), want %+v", s, k, k.String(), want)
 		}
 	}
+	// Keys a terminal without the kitty protocol sends as other keys, and
+	// characters no key types alone, are refused with the reason.
+	refused := map[string]string{
+		"ctrl+i": "tab", "ctrl+m": "enter", "ctrl+j": "enter", "ctrl+[": "esc", "ctrl+@": "NUL",
+		"ctrl+space": "NUL", "shift+space": "as space", "shift+enter": "as enter", "ctrl+enter": "as enter",
+		"ctrl+tab": "as tab", "ctrl+backspace": "as backspace", "ctrl+esc": "as esc", "shift+esc": "as esc",
+		"shift+backspace": "as backspace", "alt+esc": "two escapes", "alt+[": "escape sequence",
+		"ctrl+1": "letter", "ctrl+.": "letter", "ctrl+alt+i": "tab",
+		"\u0301": "combining", "\u200d": "not a printable", "\ufe0f": "combining",
+	}
+	for s, why := range refused {
+		if _, err := ParseKey(s); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%q: got %v, want a refusal that says %q", s, err, why)
+		}
+	}
+	for _, s := range []string{"ctrl+h", "ctrl+\\", "ctrl+]", "ctrl+_", "alt+enter", "shift+tab", "ctrl+up", "alt+backspace", "ctrl+alt+x"} {
+		if _, err := ParseKey(s); err != nil {
+			t.Errorf("%q refused: %v", s, err)
+		}
+	}
 	for _, s := range []string{"", " ", "ctrl+", "ab", "Enter", "ctrl+C", "shift+a", "alt+shift+x", "ctrl+ ", "\x00", "\t", "ctrl+shift+alt+x", "ctrl++", "f13", "space+ctrl"} {
 		if k, err := ParseKey(s); err == nil {
 			t.Errorf("%q accepted as %+v", s, k)

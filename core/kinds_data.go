@@ -161,7 +161,6 @@ func listContent(_ *RenderContext, l *Leaf) string {
 }
 
 func listEmit(g *Emitter, l *Leaf) string {
-	g.Import("charm.land/lipgloss/v2/list")
 	enum := listEnumerators[l.P.String("enumerator")]
 	es := g.LocalStyle(l, "Marker", l.enumSpec())
 	is := ""
@@ -210,7 +209,6 @@ func treeContent(_ *RenderContext, l *Leaf) string {
 }
 
 func treeEmit(g *Emitter, l *Leaf) string {
-	g.Import("charm.land/lipgloss/v2/tree")
 	enum := treeEnumerators[l.P.String("enumerator")]
 	es := g.LocalStyle(l, "Branch", l.enumSpec())
 	var add func(items []*outline, indent string) string
@@ -310,7 +308,6 @@ func tableContent(_ *RenderContext, l *Leaf) string {
 }
 
 func tableEmit(g *Emitter, l *Leaf) string {
-	g.Import("charm.land/lipgloss/v2/table")
 	headers, rows := parseRows(l.P.String("rows"))
 	hs, cs, ls := l.tableSpecs()
 	header := g.LocalStyle(l, "Header", hs)

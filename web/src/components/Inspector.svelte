@@ -9,6 +9,7 @@
   let { editor }: { editor: Editor } = $props();
 
   let showKeys = $state(false);
+  let showAppKeys = $state(false);
 
   function usedText(n: number): string {
     return n === 0 ? 'Not used yet' : n === 1 ? 'Used once' : `Used ${n} times`;
@@ -181,10 +182,6 @@
             <label for="screen-name">Name</label>
             <input id="screen-name" value={screen.name} onchange={(e) => editor.renameTarget(screen.id, e.currentTarget.value)} />
           </div>
-          <p class="note">
-            The exported screen is a model with its widgets as fields. It keeps the size from <code>tea.WindowSizeMsg</code> and lays its
-            blocks out in it.
-          </p>
           <button class="ghost danger" onclick={() => editor.deleteTarget()} disabled={editor.doc.screens.length === 1}>Delete screen</button>
         </section>
         <section class="group" aria-label="Screen keys">
@@ -196,9 +193,11 @@
             <h3 class="section-title">Focus order</h3>
             <ol class="focus-order">
               {#each focusOrder as f, i (f.path)}
-                <li data-focus={f.path}>
+                <li data-focus={f.path} class:hidden={f.hidden}>
                   <span class="n mono">{i + 1}</span>
-                  <span class="flabel">{f.label}</span>
+                  <span class="flabel" title={f.overlay ? `In the overlay ${f.overlay}${f.hidden ? ', hidden at start: it takes the keyboard once shown' : ''}` : undefined}
+                    >{f.label}{#if f.overlay}<span class="in">&nbsp;· {f.overlay}{f.hidden ? ' (hidden)' : ''}</span>{/if}</span
+                  >
                   <button class="ghost" aria-label="Move {f.label} up the focus order" disabled={i === 0} onclick={() => editor.moveFocus(f.path, -1)}>↑</button>
                   <button
                     class="ghost"
@@ -209,7 +208,7 @@
                 </li>
               {/each}
             </ol>
-            <p class="note">The first one has the keyboard at start. Bind keys to Focus next and Focus previous to move it.</p>
+            <p class="note">The first one shown has the keyboard at start.</p>
           </section>
         {/if}
       {:else if component}
@@ -257,9 +256,14 @@
           <p class="field-error" id="module-error" role="alert">{moduleError}. The export keeps the last valid module.</p>
         {/if}
       </section>
-      <section class="group" aria-label="App keys">
-        <h3 class="section-title" title="Key bindings that work on every screen.">App keys</h3>
-        <Bindings {editor} scope="app" />
+      <section class="group app-keys" aria-label="App keys">
+        <button class="ghost disclose" aria-expanded={showAppKeys} onclick={() => (showAppKeys = !showAppKeys)} title="Key bindings that work on every screen">
+          <span class="caret" aria-hidden="true">{showAppKeys ? '▾' : '▸'}</span> App keys
+          <span class="count">{(editor.doc.keys ?? []).length}</span>
+        </button>
+        {#if showAppKeys}
+          <Bindings {editor} scope="app" />
+        {/if}
       </section>
       <section class="group keys">
         <button class="ghost help" aria-expanded={showKeys} onclick={() => (showKeys = !showKeys)} title="Keyboard shortcuts">
@@ -455,11 +459,6 @@
     padding: 10px 14px 0;
   }
 
-  code {
-    font-family: var(--mono);
-    font-size: 10.5px;
-    color: var(--text-dim);
-  }
 
   .keys {
     border-bottom: 0;
@@ -478,6 +477,42 @@
     align-items: center;
     gap: 6px;
     font-size: 12px;
+  }
+
+  .focus-order li.hidden .flabel {
+    color: var(--text-faint);
+  }
+
+  .focus-order .in {
+    color: var(--text-faint);
+    font-size: 11px;
+  }
+
+  .app-keys {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  .disclose {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    margin-left: -6px;
+    font-size: 11.5px;
+    color: var(--text-dim);
+  }
+
+  .disclose .caret {
+    width: 10px;
+    color: var(--text-faint);
+  }
+
+  .disclose .count {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--text-faint);
   }
 
   .focus-order .n {

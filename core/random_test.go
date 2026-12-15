@@ -128,9 +128,49 @@ func (g *randomDoc) value(k *Kind, spec PropSpec) any {
 }
 
 func (g *randomDoc) node(depth int, overlay bool) *doc.Node {
+	return g.nodeIn(depth, overlay, false)
+}
+
+// plainComps are the components that hold no widgets: a viewport's
+// content can place them.
+func (g *randomDoc) plainComps() []*doc.Component {
+	var out []*doc.Component
+	for _, c := range g.comps {
+		if !holdsWidget(g.reg, g.comps, c.Root) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func holdsWidget(reg *Registry, comps []*doc.Component, n *doc.Node) bool {
+	found := false
+	doc.Walk(n, func(x *doc.Node) bool {
+		if x.Kind == "instance" {
+			for _, c := range comps {
+				if c.ID == x.Props["component"] && holdsWidget(reg, comps, c.Root) {
+					found = true
+				}
+			}
+			return false
+		}
+		found = found || reg.Kind(x.Kind).Widget != nil
+		return !found
+	})
+	return found
+}
+
+// nodeIn makes a random node; content is set inside a container widget
+// (a viewport), whose blocks cannot hold widgets.
+func (g *randomDoc) nodeIn(depth int, overlay, content bool) *doc.Node {
 	kinds := []string{"container", "container", "text", "text", "spacer", "divider", "list", "tree", "table",
 		"textinput", "textinput", "textarea", "spinner", "progress", "viewport", "help"}
-	if len(g.comps) > 0 {
+	comps := g.comps
+	if content {
+		kinds = []string{"container", "text", "text", "spacer", "divider", "list", "tree", "table"}
+		comps = g.plainComps()
+	}
+	if len(comps) > 0 {
 		kinds = append(kinds, "instance")
 	}
 	name := kinds[g.r.IntN(len(kinds))]
@@ -146,7 +186,7 @@ func (g *randomDoc) node(depth int, overlay bool) *doc.Node {
 		n.Name = g.name()
 	}
 	if name == "instance" {
-		n.Props["component"] = g.comps[g.r.IntN(len(g.comps))].ID
+		n.Props["component"] = comps[g.r.IntN(len(comps))].ID
 		return n
 	}
 	for _, spec := range kd.Props {
@@ -164,7 +204,7 @@ func (g *randomDoc) node(depth int, overlay bool) *doc.Node {
 	}
 	if kd.Container {
 		for range g.r.IntN(5) {
-			n.Children = append(n.Children, g.node(depth+1, false))
+			n.Children = append(n.Children, g.nodeIn(depth+1, false, content || kd.Layout != nil))
 		}
 	}
 	return n

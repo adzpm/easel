@@ -49,17 +49,75 @@ export function newId(doc: EaselDocument, prefix = 'n'): string {
 }
 
 /** Deep copy of a node with fresh IDs. */
-export function cloneNode(doc: EaselDocument, node: EaselNode, taken = allIds(doc)): EaselNode {
+export function cloneNode(doc: EaselDocument, node: EaselNode, taken = allIds(doc), ids?: Map<string, string>): EaselNode {
   const copy = clone(node) as EaselNode;
   const renew = (n: EaselNode) => {
     let id = randomId('n');
     while (taken.has(id)) id = randomId('n');
     taken.add(id);
+    ids?.set(n.id, id);
     n.id = id;
     n.children?.forEach(renew);
   };
   renew(copy);
   return copy;
+}
+
+/** The IDs of a node and of its descendants. */
+function subtreeIds(n: EaselNode, out = new Set<string>()): Set<string> {
+  out.add(n.id);
+  n.children?.forEach((c) => subtreeIds(c, out));
+  return out;
+}
+
+/** Rewrites the focus paths of a screen with fn (null drops a path). */
+function rewriteFocus(screen: Screen | undefined, fn: (parts: string[]) => string[] | null) {
+  if (!screen?.focus) return;
+  const out: string[] = [];
+  for (const p of screen.focus) {
+    const next = fn(p.split('/'));
+    if (next) out.push(next.join('/'));
+  }
+  screen.focus = out;
+}
+
+/**
+ * Drops the focus paths that no longer lead to a widget that can take the
+ * keyboard, and repeated ones: no dead path stays in a saved document.
+ * focusable tells which kinds take the keyboard.
+ */
+export function pruneFocus(doc: EaselDocument, focusable: (kind: string) => boolean): void {
+  const find = (roots: EaselNode[], id: string): EaselNode | null => {
+    for (const r of roots) {
+      if (r.id === id) return r;
+      if (r.kind === 'instance') continue;
+      const f = find(r.children ?? [], id);
+      if (f) return f;
+    }
+    return null;
+  };
+  for (const s of doc.screens) {
+    if (!s.focus) continue;
+    const seen = new Set<string>();
+    const keep = s.focus.filter((path) => {
+      if (seen.has(path)) return false;
+      seen.add(path);
+      let roots: EaselNode[] = [s.root, ...(s.overlays ?? [])];
+      const ids = path.split('/');
+      for (let i = 0; i < ids.length; i++) {
+        const n = find(roots, ids[i]);
+        if (!n) return false;
+        if (i === ids.length - 1) return focusable(n.kind);
+        if (n.kind !== 'instance') return false;
+        const c = doc.components?.find((x) => x.id === n.props?.component);
+        if (!c) return false;
+        roots = [c.root];
+      }
+      return false;
+    });
+    if (keep.length) s.focus = keep;
+    else delete s.focus;
+  }
 }
 
 /** Where a node lives. */
@@ -250,6 +308,10 @@ export function makeComponent(doc: EaselDocument, id: string, name: string): Com
     movePlacement(p.node, inst);
     retarget(doc, p.node.id, inst.id);
   }
+  // The widgets it holds keep their place in the focus order, now through
+  // the instance.
+  const moved = subtreeIds(p.node);
+  rewriteFocus(p.screen, (parts) => (moved.has(parts[0]) ? [inst.id, ...parts] : parts));
   p.list[p.index] = inst;
   if (!doc.components) doc.components = [];
   doc.components.push(comp);
@@ -262,12 +324,20 @@ export function detachInstance(doc: EaselDocument, id: string): EaselNode | null
   if (!p || !p.list || p.node.kind !== 'instance') return null;
   const comp = doc.components?.find((c) => c.id === p.node.props?.component);
   if (!comp) return null;
-  const copy = cloneNode(doc, comp.root);
+  const ids = new Map<string, string>();
+  const copy = cloneNode(doc, comp.root, allIds(doc), ids);
   if (p.overlay) {
     for (const k of PLACEMENT) setProp(copy, k, undefined);
     movePlacement(p.node, copy);
     retarget(doc, p.node.id, copy.id);
   }
+  // The widgets of the copy keep the place the instance's widgets had in
+  // the focus order.
+  rewriteFocus(p.screen, (parts) => {
+    if (parts[0] !== p.node.id) return parts;
+    const first = ids.get(parts[1]);
+    return first ? [first, ...parts.slice(2)] : null;
+  });
   p.list[p.index] = copy;
   return copy;
 }

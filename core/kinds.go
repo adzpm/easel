@@ -167,13 +167,11 @@ func dividerEmit(g *Emitter, l *Leaf) string {
 		if l.H == "" {
 			return `""`
 		}
-		g.Import("strings")
 		return "strings.TrimSuffix(strings.Repeat(" + strconv.Quote(glyphs[1]+"\n") + ", " + l.H + "), \"\\n\")"
 	}
 	if l.W == "" {
 		return `""`
 	}
-	g.Import("strings")
 	return "strings.Repeat(" + strconv.Quote(glyphs[0]) + ", " + l.W + ")"
 }
 

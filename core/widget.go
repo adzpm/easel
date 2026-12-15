@@ -2,8 +2,10 @@ package core
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -23,6 +25,10 @@ type Widget struct {
 	// Text widgets take typed characters when they have the keyboard, before
 	// the key bindings do.
 	Text bool `json:"text,omitempty"`
+	// Keys are the keys the widget handles itself while it has the
+	// keyboard, from its default key map: they go to it, not to the key
+	// bindings (the editor warns about bindings that use them).
+	Keys []string `json:"keys,omitempty"`
 
 	impl widgetImpl
 }
@@ -47,14 +53,35 @@ type widgetImpl interface {
 	// sized reports whether the layout gives the widget a size it keeps
 	// (on an axis the box does not hug).
 	sized(b *box) bool
-	// render sizes and draws the widget at its inner box size.
-	render(l *Leaf, w live, width, height dim) string
+	// render draws the widget; with size set, it first gives it its inner
+	// box size (as the generated resize does).
+	render(l *Leaf, w live, width, height dim, size bool) string
 	// emit writes the same: the statements that size the widget, and the
 	// expression that draws it, with fieldTok for the field.
 	emit(l *Leaf, width, height dim) (stmts []string, expr string)
 	// ticker is non-nil for widgets that move on their own (spinners): Play
 	// mode and the tests send their ticks as messages.
 	ticker() *tickSpec
+	// ownKeys describes the keys the widget handles itself while it has the
+	// keyboard, or nil.
+	ownKeys() *keyClaim
+}
+
+// keyClaim is the part of a widget's key map that it keeps while it has the
+// keyboard: those keys go to it before the key bindings. The fields are
+// read from the widget's real KeyMap type, so a Bubbles update that adds a
+// key cannot leave it out; a kind only names the fields that yield to the
+// bindings (a text input's suggestion keys).
+type keyClaim struct {
+	// typ is the Go type of the key map, such as textarea.KeyMap; code is the
+	// expression of the widget's key map, with fieldTok for the widget.
+	typ, code string
+	// fields are the key.Binding fields of the key map the widget keeps.
+	fields []string
+	// takes reports whether the running widget keeps a key.
+	takes func(w live, k tea.KeyPressMsg) bool
+	// defaults are the keys of those fields in the default key map.
+	defaults []string
 }
 
 // tickSpec describes the ticks of a widget that moves on its own. In the
@@ -135,9 +162,73 @@ type widgetOf[T any] struct {
 	// view draws the widget.
 	view  func(l *Leaf) (code string, apply func(*T) string)
 	ticks *tickSpec
+	// always is set on widgets the layout sizes whatever their box does (a
+	// viewport that hugs takes its content's size).
+	always bool
+	// keys is the widget's key map: its Go type, how to read it, and the
+	// fields that yield to the key bindings.
+	keys *ownKeys[T]
+
+	claim *keyClaim
+}
+
+// ownKeys describes a widget's key map.
+type ownKeys[T any] struct {
+	typ   string
+	get   func(t *T) any
+	yield []string
+	// fresh makes a widget with the default key map.
+	fresh func() T
 }
 
 func (w *widgetOf[T]) ticker() *tickSpec { return w.ticks }
+
+func (w *widgetOf[T]) ownKeys() *keyClaim {
+	if w.keys == nil {
+		return nil
+	}
+	if w.claim == nil {
+		w.claim = claimKeys(w.keys)
+	}
+	return w.claim
+}
+
+// claimKeys reads the key.Binding fields of a widget's key map type.
+func claimKeys[T any](k *ownKeys[T]) *keyClaim {
+	def := k.fresh()
+	km := reflect.ValueOf(k.get(&def))
+	yield := map[string]bool{}
+	for _, f := range k.yield {
+		yield[f] = true
+	}
+	c := &keyClaim{typ: k.typ, code: fieldTok + ".KeyMap"}
+	defMap := km
+	seen := map[string]bool{}
+	for i := range km.NumField() {
+		f := km.Type().Field(i)
+		if f.Type != reflect.TypeFor[key.Binding]() || yield[f.Name] {
+			continue
+		}
+		c.fields = append(c.fields, f.Name)
+		for _, s := range defMap.Field(i).Interface().(key.Binding).Keys() {
+			if !seen[s] {
+				seen[s] = true
+				c.defaults = append(c.defaults, s)
+			}
+		}
+	}
+	fields := c.fields
+	c.takes = func(l live, msg tea.KeyPressMsg) bool {
+		v := reflect.ValueOf(k.get(&l.(*liveOf[T]).v))
+		for _, name := range fields {
+			if key.Matches(msg, v.FieldByName(name).Interface().(key.Binding)) {
+				return true
+			}
+		}
+		return false
+	}
+	return c
+}
 
 // valueOf is the Bubbles model of a running widget of type T.
 func valueOf[T any](l live) *T {
@@ -177,6 +268,9 @@ func (w *widgetOf[T]) focusCode() (string, string, string) {
 }
 
 func (w *widgetOf[T]) sized(b *box) bool {
+	if w.always {
+		return true
+	}
 	if w.sizeOn == nil {
 		return false
 	}
@@ -184,9 +278,9 @@ func (w *widgetOf[T]) sized(b *box) bool {
 	return (sw && b.width.Mode != Hug) || (sh && b.height.Mode != Hug)
 }
 
-func (w *widgetOf[T]) render(l *Leaf, lv live, width, height dim) string {
+func (w *widgetOf[T]) render(l *Leaf, lv live, width, height dim, size bool) string {
 	t := &lv.(*liveOf[T]).v
-	if w.sizeOps != nil {
+	if size && w.sizeOps != nil {
 		for _, o := range w.sizeOps(l.P, width, height) {
 			o.apply(t)
 		}
@@ -239,19 +333,17 @@ func (l *liveOf[T]) copy() live {
 	return &c
 }
 
-// Layout is a container kind's own layout: it lays the children out like
-// a container, then wraps the joined block (a viewport scrolls it). Later
-// stages use it for form groups and tabs.
+// Layout makes a container kind lay its children out as the initial
+// content of its widget: a viewport scrolls them. The children are laid out
+// in a column at their own size, once, when the model is made; the
+// developer's code can then set other content. They cannot hold widgets.
 type Layout struct {
-	// Column lays the children out in a column whatever the direction prop
-	// says, and Unbounded lets the column grow past the box's height (its
-	// children cannot fill the height).
-	Column, Unbounded bool
-	// Render wraps the joined children at the box's inner size (0 and false
-	// when the box hugs on an axis) and returns the block and how far the
-	// children moved, so that their boxes follow.
-	Render func(l *Leaf, w live, content string, width, height dim) (out string, dx, dy int)
-	// Emit writes the same: statements, then the expression of the block,
-	// with fieldTok for the widget's field and %[2]s for the joined children.
-	Emit func(l *Leaf, width, height dim) (stmts []string, expr string)
+	// Set gives the running widget its content, and Code is the same
+	// statement in Go, with fieldTok for the widget and contentTok for the
+	// content.
+	Set  func(w live, content string)
+	Code string
+	// Offset returns how far the widget scrolled its content, so that the
+	// boxes of the children follow.
+	Offset func(w live) (x, y int)
 }

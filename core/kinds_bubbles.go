@@ -139,7 +139,11 @@ func registerTextInput(r *Registry) {
 		blurFn:    func(t *textinput.Model) { t.Blur() },
 		focusedFn: func(t *textinput.Model) bool { return t.Focused() },
 		focusSrc:  [3]string{"\x00.Focus()", "\x00.Blur()", "\x00.Focused()"},
-		sizeOn:    func(*box) (bool, bool) { return true, false },
+		// Its keys, but the suggestion keys (tab, up, down), which go to the
+		// key bindings first: tab often moves the focus.
+		keys: &ownKeys[textinput.Model]{typ: "textinput.KeyMap", get: func(t *textinput.Model) any { return t.KeyMap },
+			yield: []string{"AcceptSuggestion", "NextSuggestion", "PrevSuggestion"}, fresh: textinput.New},
+		sizeOn: func(*box) (bool, bool) { return true, false },
 		sizeOps: func(p Props, width, _ dim) []op[textinput.Model] {
 			if !width.ok {
 				return nil
@@ -298,6 +302,7 @@ func registerTextArea(r *Registry) {
 		blurFn:    func(t *textarea.Model) { t.Blur() },
 		focusedFn: func(t *textarea.Model) bool { return t.Focused() },
 		focusSrc:  [3]string{"\x00.Focus()", "\x00.Blur()", "\x00.Focused()"},
+		keys:      &ownKeys[textarea.Model]{typ: "textarea.KeyMap", get: func(t *textarea.Model) any { return t.KeyMap }, fresh: textarea.New},
 		sizeOn:    func(*box) (bool, bool) { return true, true },
 		sizeOps: func(_ Props, width, height dim) []op[textarea.Model] {
 			var out []op[textarea.Model]
@@ -608,44 +613,52 @@ func helpStyle(s *help.Styles, name string) *lipgloss.Style {
 // ----- viewport -----
 
 func registerViewport(r *Registry) {
-	w := &widgetOf[viewport.Model]{
-		setupOps: func(Props) []op[viewport.Model] {
-			return []op[viewport.Model]{{code: "viewport.New()", apply: func(t *viewport.Model) { *t = viewport.New() }}}
+	type T = viewport.Model
+	w := &widgetOf[T]{
+		setupOps: func(p Props) []op[T] {
+			ops := []op[T]{{code: "viewport.New()", apply: func(t *T) { *t = viewport.New() }}}
+			if p.Bool("wrap") {
+				ops = append(ops, opf(func(t *T) { t.SoftWrap = true }, "\x00.SoftWrap = true"))
+			}
+			return ops
 		},
-		update: func(t *viewport.Model, msg tea.Msg) { *t, _ = t.Update(msg) },
-		// The layout below sizes it, whatever the box does.
-		sizeOn: func(*box) (bool, bool) { return true, true },
+		update: func(t *T, msg tea.Msg) { *t, _ = t.Update(msg) },
+		keys:   &ownKeys[T]{typ: "viewport.KeyMap", get: func(t *T) any { return t.KeyMap }, fresh: func() T { return viewport.New() }},
+		// The layout sizes it whatever its box does: hugging, it takes the
+		// size of its content.
+		always: true,
+		sizeOps: func(_ Props, width, height dim) []op[T] {
+			wc, hc := "lipgloss.Width(\x00.GetContent())", "lipgloss.Height(\x00.GetContent())"
+			if width.ok {
+				wc = width.code
+			}
+			if height.ok {
+				hc = height.code
+			}
+			return []op[T]{
+				{code: "\x00.SetWidth(" + wc + ")", apply: func(t *T) { t.SetWidth(viewportSize(width, lipgloss.Width(t.GetContent()))) }},
+				{code: "\x00.SetHeight(" + hc + ")", apply: func(t *T) { t.SetHeight(viewportSize(height, lipgloss.Height(t.GetContent()))) }},
+			}
+		},
+		view: func(*Leaf) (string, func(*T) string) {
+			return "\x00.View()", func(t *T) string { return t.View() }
+		},
 	}
 	r.Register(&Kind{
 		Name: "viewport", Label: "Viewport", Category: "Bubbles", Icon: "⇕", Palette: true, Container: true, Word: "scroller",
-		Description: "A scrolling column (bubbles/viewport): its blocks scroll with the arrow and page keys when it has the keyboard.",
+		Description: "A scrolling area (bubbles/viewport). Its blocks are the content it starts with; it scrolls with the arrow and page keys when it has the keyboard.",
 		Props: group([]PropSpec{
 			{Name: "gap", Label: "Gap", Type: TypeInt, Group: "Layout", Default: 0.0, Min: intp(0), Max: intp(100), Help: "Lines between blocks."},
+			{Name: "wrap", Label: "Wrap lines", Type: TypeBool, Group: "Content", Default: true, Help: "Wrap lines longer than the viewport is wide."},
 			widthProp(Fill), heightProp(map[string]any{"mode": Fill}),
 			alignProps[0],
 		}, focusProps(false), spacingProps, borderProps, colorProps, overlayProps),
 		Layout: &Layout{
-			Column: true, Unbounded: true,
-			Render: func(_ *Leaf, lv live, content string, width, height dim) (string, int, int) {
-				t := &lv.(*liveOf[viewport.Model]).v
-				t.SetContent(content)
-				t.SetWidth(viewportSize(width, lipgloss.Width(t.GetContent())))
-				t.SetHeight(viewportSize(height, lipgloss.Height(t.GetContent())))
-				return t.View(), -t.XOffset(), -t.YOffset()
-			},
-			Emit: func(_ *Leaf, width, height dim) ([]string, string) {
-				wc, hc := "lipgloss.Width(\x00.GetContent())", "lipgloss.Height(\x00.GetContent())"
-				if width.ok {
-					wc = width.code
-				}
-				if height.ok {
-					hc = height.code
-				}
-				return []string{
-					"\x00.SetContent(\x01)",
-					"\x00.SetWidth(" + wc + ")",
-					"\x00.SetHeight(" + hc + ")",
-				}, "\x00.View()"
+			Set:  func(l live, content string) { valueOf[T](l).SetContent(content) },
+			Code: "\x00.SetContent(\x01)",
+			Offset: func(l live) (int, int) {
+				t := valueOf[T](l)
+				return t.XOffset(), t.YOffset()
 			},
 		},
 		Widget: &Widget{Package: "charm.land/bubbles/v2/viewport", Type: "viewport.Model", Focusable: true, impl: w},

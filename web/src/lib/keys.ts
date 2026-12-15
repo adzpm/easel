@@ -23,9 +23,31 @@ for (let i = 1; i <= 12; i++) NAMED['F' + i] = 'f' + i;
 
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn', 'Dead', 'Unidentified', 'Process']);
 
-/** The keystroke of a key event, or null for keys a terminal does not send (⌘, lone modifiers). */
-export function keystroke(e: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'>): string | null {
+type KeyEventLike = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'> & {
+  getModifierState?: (key: string) => boolean;
+};
+
+/** The character a key's physical position gives on a US layout, if any. */
+function plainOf(code: string): string | null {
+  const letter = /^Key([A-Z])$/.exec(code);
+  if (letter) return letter[1].toLowerCase();
+  const digit = /^Digit(\d)$/.exec(code);
+  return digit ? digit[1] : null;
+}
+
+/**
+ * The keystroke of a key event, or null for keys a terminal does not send
+ * (⌘, lone modifiers). A character typed with AltGr, or with Option when
+ * the layout puts an ordinary character there (@ is Option+L on a German
+ * Mac), is the character, as a terminal sends it.
+ */
+export function keystroke(e: KeyEventLike): string | null {
   if (e.metaKey || MODIFIERS.has(e.key)) return null;
+  const single = [...e.key].length === 1;
+  if (single && !NAMED[e.key]) {
+    if (e.getModifierState?.('AltGraph')) return e.key;
+    if (e.altKey && !e.ctrlKey && /^[\x21-\x7e]$/.test(e.key) && e.key.toLowerCase() !== plainOf(e.code)) return e.key;
+  }
   let base = NAMED[e.key];
   const named = base !== undefined;
   if (!named) {

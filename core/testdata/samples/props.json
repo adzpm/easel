@@ -1077,7 +1077,8 @@
               "width": {
                 "mode": "fixed",
                 "value": 26
-              }
+              },
+              "wrap": false
             },
             "children": [
               {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as D from './doc';
-import type { EaselDocument } from './types';
+import type { EaselDocument, EaselNode } from './types';
 
 function doc(): EaselDocument {
   return D.starterDocument();
@@ -183,5 +183,92 @@ describe('key bindings', () => {
     expect(D.allIds(d).has('k_quit')).toBe(true);
     const b = D.newBinding(d, 'X', ['x'], 'none');
     expect(D.allIds(d).has(b.id)).toBe(false);
+  });
+});
+
+describe('focus paths under structural edits', () => {
+  const focusable = (k: string) => k === 'textinput' || k === 'textarea' || k === 'viewport';
+  // The names of the widgets the focus order leads to, in order.
+  function order(d: EaselDocument): string[] {
+    const s = d.screens[0];
+    const out: string[] = [];
+    for (const path of s.focus ?? []) {
+      let roots: EaselNode[] = [s.root, ...(s.overlays ?? [])];
+      let node: EaselNode | null = null;
+      for (const id of path.split('/')) {
+        const find = (ns: EaselNode[]): EaselNode | null => {
+          for (const n of ns) {
+            if (n.id === id) return n;
+            if (n.kind === 'instance') continue;
+            const f = find(n.children ?? []);
+            if (f) return f;
+          }
+          return null;
+        };
+        node = find(roots);
+        if (!node) break;
+        if (node.kind === 'instance') roots = [d.components!.find((c) => c.id === node!.props?.component)!.root];
+      }
+      expect(node, `path ${path} leads nowhere`).not.toBeNull();
+      out.push(node!.name!);
+    }
+    return out;
+  }
+
+  function seeded(seed: number) {
+    let x = seed;
+    return (n: number) => {
+      x = (x * 1103515245 + 12345) % 2147483648;
+      return x % n;
+    };
+  }
+
+  it('keep every path alive and the order of what stays, over random edits', () => {
+    for (let seed = 1; seed <= 40; seed++) {
+      const rnd = seeded(seed);
+      const d = D.starterDocument();
+      const root = d.screens[0].root;
+      let k = 0;
+      const widget = (): EaselNode => ({ id: 'w' + ++k, kind: ['textinput', 'textarea', 'viewport'][rnd(3)], name: 'W' + k });
+      root.children = [];
+      for (let i = 0; i < 6; i++) {
+        const box: EaselNode = { id: 'b' + i, kind: 'container', name: 'B' + i, children: [widget(), widget()] };
+        root.children.push(rnd(2) ? box : widget());
+      }
+      // A focus order that is not document order.
+      const all: string[] = [];
+      const walk = (n: EaselNode) => {
+        if (focusable(n.kind)) all.push(n.id);
+        n.children?.forEach(walk);
+      };
+      walk(root);
+      d.screens[0].focus = [...all].reverse();
+      for (let step = 0; step < 12; step++) {
+        const before = order(d);
+        const nodes: EaselNode[] = [];
+        const collect = (n: EaselNode) => {
+          if (n !== root) nodes.push(n);
+          if (n.kind !== 'instance') n.children?.forEach(collect);
+        };
+        collect(root);
+        if (!nodes.length) break;
+        const n = nodes[rnd(nodes.length)];
+        const op = rnd(4);
+        if (op === 0) D.makeComponent(d, n.id, 'C' + step);
+        else if (op === 1 && n.kind === 'instance') D.detachInstance(d, n.id);
+        else if (op === 2) D.removeNode(d, n.id);
+        else if (n.kind === 'container') D.wrapNode(d, n.id, 'row');
+        D.pruneFocus(d, focusable);
+        const after = order(d);
+        // What stays keeps its order: after is a subsequence of before.
+        let i = 0;
+        for (const name of after) {
+          while (i < before.length && before[i] !== name) i++;
+          expect(i, `seed ${seed} step ${step} (${op}): ${after} is not in the order of ${before}`).toBeLessThan(before.length);
+          i++;
+        }
+        if (op !== 2) expect(after.length, `seed ${seed} step ${step} (${op}) lost a widget`).toBe(before.length);
+      }
+    }
   });
 });

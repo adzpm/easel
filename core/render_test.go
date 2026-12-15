@@ -36,8 +36,22 @@ func TestBoxesMatchRendering(t *testing.T) {
 			if len(r.Warnings) > 0 {
 				continue // content wrapped by Lip Gloss: boxes are approximate
 			}
+			byID := map[string]Box{}
 			for _, b := range r.Boxes {
-				if b.Kind != "container" && b.Kind != "text" && b.Kind != "list" && b.Kind != "tree" {
+				byID[b.ID] = b
+			}
+			// A viewport wraps and cuts its content: the boxes inside it
+			// are where the blocks would be unwrapped.
+			inViewport := func(b Box) bool {
+				for p, ok := byID[b.Parent]; ok; p, ok = byID[p.Parent] {
+					if p.Kind == "viewport" {
+						return true
+					}
+				}
+				return false
+			}
+			for _, b := range r.Boxes {
+				if b.Kind != "container" && b.Kind != "text" && b.Kind != "list" && b.Kind != "tree" || inViewport(b) {
 					continue
 				}
 				if b.W < 2 || b.H < 2 || b.X+b.W > r.Width || b.Y+b.H > r.Height {

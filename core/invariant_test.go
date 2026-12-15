@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"go/ast"
+	"go/format"
 	"go/parser"
 	"go/token"
 	"math/rand/v2"
@@ -13,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/adzpm/easel/core/doc"
 )
@@ -94,10 +97,18 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 			doc.Walk(c.Root, visit)
 			stateful, sized := a.compState(c.ID)
 			seen[fmt.Sprintf("component stateful:%t sized:%t", stateful, sized)] = true
+			if stateful {
+				init, update := compMessages(a, c.Root)
+				seen[fmt.Sprintf("component init:%t update:%t", init, update)] = true
+			}
 		}
 	}
 	want := []string{"overlay", "size:hug", "size:fixed", "size:fill", "direction:row", "direction:column", "focus order",
-		"component stateful:false sized:false", "component stateful:true sized:false", "component stateful:true sized:true"}
+		"component stateful:false sized:false", "component stateful:true sized:false", "component stateful:true sized:true",
+		// A component model has Init when a widget starts something, and
+		// Update when one takes messages; widgets that start something
+		// always take messages.
+		"component init:true update:true", "component init:false update:true", "component init:false update:false"}
 	for _, k := range Builtin.Kinds() {
 		want = append(want, "kind:"+k.Name)
 		for _, p := range k.Props {
@@ -118,6 +129,21 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 			t.Errorf("no sample uses %s", w)
 		}
 	}
+}
+
+// compMessages reports whether a component's model has Init and Update.
+func compMessages(a *analysis, root *doc.Node) (init, update bool) {
+	for _, n := range a.widgetNodes(root) {
+		if n.Kind == "instance" {
+			i, u := compMessages(a, a.doc.Component(instanceRef(n)).Root)
+			init, update = init || i, update || u
+			continue
+		}
+		k := a.reg.Kind(n.Kind)
+		init = init || k.Widget.impl.initCmd(props{node: n, kind: k}) != ""
+		update = update || k.Widget.impl.updates()
+	}
+	return init, update
 }
 
 // TestInvariant is the core promise of easel: for every sample document and
@@ -195,6 +221,19 @@ func checkRuns(t *testing.T, d *doc.Document, runs []run) {
 	}
 	var cases strings.Builder
 	ticks := false
+	// nextCode is the Go of a message a step's command must give.
+	nextCode := func(m tea.Msg) string {
+		switch m := m.(type) {
+		case showScreenMsg:
+			return "showScreenMsg{screen: " + consts[m.screen] + "}"
+		case backMsg:
+			return "backMsg{}"
+		case tea.QuitMsg:
+			return "tea.QuitMsg{}"
+		}
+		t.Fatalf("unexpected follow-up message %T", m)
+		return ""
+	}
 	for _, r := range runs {
 		app, err := NewApp(Builtin, d, r.start)
 		if err != nil {
@@ -211,36 +250,49 @@ func checkRuns(t *testing.T, d *doc.Document, runs []run) {
 				t.Fatalf("%s: %v", r.name, err)
 			}
 			ticks = ticks || ev.Type == "tick"
-			app.Send(msg)
-			if app.Quit {
-				fmt.Fprintf(&cases, "\t\t{func(a app) tea.Msg { return %s }, \"\", true},\n", code)
-				break
-			}
+			next := app.Send(msg)
 			res, err := app.Render()
 			if err != nil {
 				t.Fatal(err)
 			}
-			fmt.Fprintf(&cases, "\t\t{func(a app) tea.Msg { return %s }, %s, false},\n", code, strconv.Quote(res.View))
+			if next == nil {
+				fmt.Fprintf(&cases, "\t\t{msg: func(a app) tea.Msg { return %s }, want: %s},\n", code, strconv.Quote(res.View))
+				continue
+			}
+			// The step's command shows a screen, goes back or quits: the
+			// program gets that message next.
+			after := ""
+			if _, quit := next.(tea.QuitMsg); !quit {
+				app.Send(next)
+				res2, err := app.Render()
+				if err != nil {
+					t.Fatal(err)
+				}
+				after = res2.View
+			}
+			fmt.Fprintf(&cases, "\t\t{msg: func(a app) tea.Msg { return %s }, want: %s, next: %s, after: %s},\n", code, strconv.Quote(res.View), nextCode(next), strconv.Quote(after))
+			if app.Quit || next == (tea.QuitMsg{}) {
+				break
+			}
 		}
 		cases.WriteString("\t}},\n")
 	}
-	imports := "\ttea \"charm.land/bubbletea/v2\"\n"
+	imports := "\t\"reflect\"\n\t\"testing\"\n\t\"time\"\n\n\ttea \"charm.land/bubbletea/v2\"\n"
 	if ticks {
 		for _, k := range tickKinds(Builtin) {
-			imports = "\t" + strconv.Quote(k.Widget.Package) + "\n" + imports
+			imports += "\t" + strconv.Quote(k.Widget.Package) + "\n"
 		}
 	}
 	harness := `package main
 
 import (
-	"testing"
-
 ` + imports + `)
 
 type easel_step struct {
-	msg  func(a app) tea.Msg
-	want string
-	quit bool
+	msg   func(a app) tea.Msg
+	want  string
+	next  tea.Msg // the message the step's command gives, if it moves on
+	after string  // the view once next is handled
 }
 
 var easel_runs = []struct {
@@ -250,29 +302,77 @@ var easel_runs = []struct {
 }{
 ` + cases.String() + `}
 
+// easel_quits reports whether a command quits right away: it runs it, and
+// the commands of a batch or a sequence, waiting a moment for each.
+// Commands that wait for a timer (spinner ticks, cursor blinks) are left
+// to run.
+func easel_quits(cmd tea.Cmd) bool {
+	if cmd == nil {
+		return false
+	}
+	done := make(chan tea.Msg, 1)
+	go func() { done <- cmd() }()
+	select {
+	case msg := <-done:
+		if _, ok := msg.(tea.QuitMsg); ok {
+			return true
+		}
+		if v := reflect.ValueOf(msg); v.Kind() == reflect.Slice {
+			for i := range v.Len() {
+				if c, ok := v.Index(i).Interface().(tea.Cmd); ok && easel_quits(c) {
+					return true
+				}
+			}
+		}
+		return false
+	case <-time.After(10 * time.Millisecond):
+		return false
+	}
+}
+
 // TestEaselBehaviour replays scripted sessions: after every message, View
-// must equal what the easel core drew for the same state.
+// must equal what the easel core drew for the same state, and the program
+// must quit exactly when the core did.
 func TestEaselBehaviour(t *testing.T) {
 	for _, r := range easel_runs {
 		var m tea.Model = newApp(r.start)
+	steps:
 		for i, s := range r.steps {
 			var cmd tea.Cmd
 			m, cmd = m.Update(s.msg(m.(app)))
-			if s.quit {
-				if cmd == nil || cmd() != tea.Quit() {
-					t.Errorf("%s: step %d should quit", r.name, i+1)
+			if s.next == nil {
+				if easel_quits(cmd) {
+					t.Errorf("%s: step %d quit, the core did not", r.name, i+1)
+					break
 				}
+			} else if cmd == nil || cmd() != s.next {
+				t.Errorf("%s: step %d should give %#v", r.name, i+1, s.next)
 				break
 			}
 			if got := m.View().Content; got != s.want {
 				t.Errorf("%s: step %d differs from the core:\ngot  %q\nwant %q", r.name, i+1, got, s.want)
 				break
 			}
+			switch s.next.(type) {
+			case nil:
+			case tea.QuitMsg:
+				break steps
+			default:
+				m, _ = m.Update(s.next)
+				if got := m.View().Content; got != s.after {
+					t.Errorf("%s: after step %d differs from the core:\ngot  %q\nwant %q", r.name, i+1, got, s.after)
+					break steps
+				}
+			}
 		}
 	}
 }
 `
-	if err := os.WriteFile(filepath.Join(dir, "easel_invariant_test.go"), []byte(harness), 0o644); err != nil {
+	formatted, err := format.Source([]byte(harness))
+	if err != nil {
+		t.Fatalf("harness: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "easel_invariant_test.go"), formatted, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	run := func(name string, args ...string) string {

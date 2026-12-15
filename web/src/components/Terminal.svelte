@@ -237,13 +237,7 @@
     }
   });
   const playScreen = $derived(editor.play ? (editor.doc.screens.find((s) => s.id === editor.play!.frame.screen)?.name ?? '') : '');
-  const playFocus = $derived.by(() => {
-    const f = editor.play?.frame.focus;
-    if (!f) return '';
-    const id = f.split('/').pop()!;
-    const p = findNode(editor.doc, id);
-    return p ? nodeLabel(editor.doc, p.node, editor.kind(p.node.kind)) : '';
-  });
+  const playFocus = $derived(editor.play?.frame.focusLabel ?? '');
 
   function onPlayKey(e: KeyboardEvent) {
     if (!editor.play) return;

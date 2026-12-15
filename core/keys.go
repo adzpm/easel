@@ -31,8 +31,8 @@ var keyMods = []struct {
 // ParseKey turns a keystroke as Bubble Tea writes it ("q", "Q", "ctrl+c",
 // "shift+tab", "space", "alt+enter") into the key press a terminal sends for
 // it. Only keystrokes whose KeyPressMsg.String() gives them back are
-// accepted, so a binding of a valid keystroke can fire. Shift goes with
-// named keys only: shift and a letter is the capital letter.
+// accepted, so a binding of a valid keystroke can fire, and only those every
+// terminal can send: see deliverable.
 func ParseKey(s string) (tea.KeyPressMsg, error) {
 	bad := func(why string) (tea.KeyPressMsg, error) {
 		return tea.KeyPressMsg{}, fmt.Errorf("%q is not a key: %s", s, why)
@@ -76,7 +76,52 @@ func ParseKey(s string) (tea.KeyPressMsg, error) {
 	if k.String() != s {
 		return bad("Bubble Tea writes it " + strconv.Quote(k.String()))
 	}
+	if why := deliverable(k, rest); why != "" {
+		return bad(why)
+	}
 	return k, nil
+}
+
+// ambiguousCtrl are the control keys a terminal without the kitty keyboard
+// protocol (Terminal.app, tmux, most SSH sessions) sends as another key:
+// ctrl+i is tab, ctrl+m and ctrl+j are enter, ctrl+[ is esc, ctrl+@ and
+// ctrl+space are NUL.
+var ambiguousCtrl = map[string]string{
+	"i": "tab", "m": "enter", "j": "enter", "[": "esc", "@": "ctrl+space (NUL)",
+}
+
+// deliverable returns why most terminals cannot send a keystroke, or "".
+// Play and the exported program must see the same keys, so a binding
+// takes only keys a plain terminal delivers as themselves.
+func deliverable(k tea.KeyPressMsg, base string) string {
+	ctrl, alt, shift := k.Mod&tea.ModCtrl != 0, k.Mod&tea.ModAlt != 0, k.Mod&tea.ModShift != 0
+	if _, named := namedKeys[base]; named {
+		switch {
+		case ctrl && (base == "enter" || base == "tab" || base == "backspace" || base == "esc" || base == "space"):
+			return "most terminals send ctrl+" + base + " as " + base + " (or NUL for space)"
+		case shift && (base == "enter" || base == "space" || base == "backspace" || base == "esc"):
+			return "most terminals send shift+" + base + " as " + base
+		case alt && base == "esc":
+			return "terminals send alt+esc as two escapes"
+		}
+		return ""
+	}
+	r, _ := utf8.DecodeRuneInString(base)
+	if k.Mod == 0 && unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf) {
+		return "it is a combining or invisible character, which no key types alone"
+	}
+	if ctrl {
+		if as, ok := ambiguousCtrl[base]; ok {
+			return "most terminals send ctrl+" + base + " as " + as + ": bind " + strings.Fields(as)[0] + " instead"
+		}
+		if (r < 'a' || r > 'z') && !strings.ContainsRune(`\]^_`, r) {
+			return "terminals send ctrl only with a letter or one of \\ ] ^ _"
+		}
+	}
+	if alt && (base == "[" || base == "O") {
+		return "terminals send alt+" + base + " as the start of an escape sequence"
+	}
+	return ""
 }
 
 // keyCode is the Go expression of a key press made by ParseKey, for the

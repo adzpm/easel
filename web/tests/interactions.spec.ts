@@ -12,6 +12,13 @@ async function addKind(page: Page, kind: string) {
   await expect(page.locator('[role=treeitem][aria-selected=true]')).toHaveAttribute('aria-level', '2');
 }
 
+/** Opens the App keys section of the panel. */
+async function appKeys(page: Page) {
+  const toggle = page.getByRole('region', { name: 'App keys' }).getByRole('button', { name: /App keys/ });
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+  return page.getByRole('list', { name: 'App keys' });
+}
+
 /** Clears the selection so that the panel shows the screen and the project. */
 async function selectNothing(page: Page) {
   // A click on the empty workspace around the terminal clears the selection.
@@ -87,9 +94,11 @@ test('define key bindings: record keys, pick the action and the screen', async (
   await binding.getByRole('button', { name: 'Add a key to Open settings' }).click();
   await page.keyboard.press('s');
   await expect(binding.locator('[data-key=s]')).toBeVisible();
-  const first = await binding.locator('.chip').first().getAttribute('data-key');
+  const first = await binding.locator('[data-key]').first().getAttribute('data-key');
+  // A new binding starts on a key no terminal remaps and no widget uses.
+  expect(first).toBe('f2');
   await binding.getByRole('button', { name: `Remove the key ${first} from Open settings` }).click();
-  await expect(binding.locator('.chip')).toHaveCount(1);
+  await expect(binding.locator('[data-key]')).toHaveCount(1);
   await binding.getByLabel('Action of Open settings').selectOption('screen');
   await expect(binding.getByLabel('Screen Open settings shows')).toHaveValue(/.+/);
   await binding.getByLabel('Screen Open settings shows').selectOption({ label: 'Settings' });
@@ -99,12 +108,16 @@ test('define key bindings: record keys, pick the action and the screen', async (
   await binding.getByRole('button', { name: 'Add a key to Open settings' }).click();
   await page.keyboard.press('q');
   await expect(page.getByRole('status')).toContainText('already uses');
-  await expect(binding.locator('.chip')).toHaveCount(1);
+  await expect(binding.locator('[data-key]')).toHaveCount(1);
+  // Closed, the binding is one line.
+  await binding.getByRole('button', { name: 'Edit the binding Open settings' }).click();
+  await expect(binding.getByLabel('Binding name')).toHaveCount(0);
+  await expect(binding.getByRole('button', { name: 'Edit the binding Open settings' })).toContainText('→ Settings');
 
-  // App keys: a binding that goes back.
-  const appKeys = page.getByRole('list', { name: 'App keys' });
+  // App keys: a binding that goes back, recorded with Escape.
+  const keysList = await appKeys(page);
   await page.getByRole('region', { name: 'App keys' }).getByRole('button', { name: '+ Key binding' }).click();
-  const back = appKeys.locator('.binding').nth(1);
+  const back = keysList.locator('.binding').nth(1);
   await back.getByLabel('Binding name').fill('Back');
   await back.getByLabel('Action of Back').selectOption('back');
   await back.getByRole('button', { name: 'Add a key to Back' }).click();
@@ -123,11 +136,12 @@ test('define key bindings: record keys, pick the action and the screen', async (
   await expect(page.getByRole('button', { name: '▶ Play' })).toBeVisible();
   await expect(page.getByRole('status')).toContainText('quit');
 
-  // The export routes the binding in main.go.
+  // The export handles the binding in the screen's file, with the command
+  // the developer's code can return too.
   await page.getByRole('button', { name: 'Export Go' }).click();
-  await page.getByRole('button', { name: 'main.go' }).click();
-  await expect(page.getByTestId('code')).toContainText('case key.Matches(k, mainKeys.OpenSettings):');
-  await expect(page.getByTestId('code')).toContainText('return a.show(settingsScreen), nil');
+  await page.getByRole('button', { name: 'main_screen.go' }).click();
+  await expect(page.getByTestId('code')).toContainText('case key.Matches(msg, mainKeys.OpenSettings):');
+  await expect(page.getByTestId('code')).toContainText('return m, showScreen(settingsScreen)');
 });
 
 test('focus order: reorder, take a widget out, and Tab through it in Play', async ({ page }) => {
@@ -145,8 +159,9 @@ test('focus order: reorder, take a widget out, and Tab through it in Play', asyn
   await expect(order).toHaveText([/Second/, /First/]);
 
   // Tab moves the keyboard along the order.
+  const keysList = await appKeys(page);
   await page.getByRole('region', { name: 'App keys' }).getByRole('button', { name: '+ Key binding' }).click();
-  const next = page.getByRole('list', { name: 'App keys' }).locator('.binding').nth(1);
+  const next = keysList.locator('.binding').nth(1);
   await next.getByLabel('Binding name').fill('Next');
   await next.getByLabel('Action of Next').selectOption('focusNext');
   await next.getByRole('button', { name: 'Add a key to Next' }).click();

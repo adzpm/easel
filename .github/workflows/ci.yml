@@ -36,6 +36,22 @@ jobs:
         with:
           version: v2.16.0
 
+  sweep:
+    name: Go (seed sweep of the invariant)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Random documents and sessions held to the invariant
+        env:
+          EASEL_SEEDS: '300'
+        run: go test -count=1 -timeout 35m -run TestInvariantSeeds ./core
+
   security:
     name: Trivy filesystem scan
     runs-on: ubuntu-latest
@@ -85,6 +101,11 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npm run test:e2e
+      - name: Smoke test against the local preview
+        run: |
+          npm run preview &
+          for i in $(seq 60); do curl -sf http://localhost:4173/ >/dev/null && break; sleep 1; done
+          SMOKE_URL=http://localhost:4173/ SMOKE_SHA="$(git rev-parse --short HEAD)" npx playwright test -c playwright.smoke.config.ts
       - name: Keep the browser test report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -101,8 +122,11 @@ jobs:
   deploy:
     name: Deploy to GitHub Pages
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [go, security, web]
+    needs: [go, sweep, security, web]
     runs-on: ubuntu-latest
+    # The smoke test runs after the site is live: a failure flags the deploy,
+    # it does not roll it back.
+    timeout-minutes: 20
     permissions:
       contents: read
       pages: write

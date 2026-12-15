@@ -327,10 +327,25 @@ test('a stage 1 project in this browser opens, migrated, and its text is kept', 
   const raw = JSON.stringify({ doc: v1, target: { type: 'screen', id: 's_main' } });
   await openWithStored(page, raw);
   await expect.poll(() => screenText(page)).toContain('from stage one');
+  await page.getByRole('region', { name: 'App keys' }).getByRole('button', { name: /App keys/ }).click();
   const quit = page.getByRole('list', { name: 'App keys' }).locator('.binding').first();
-  await expect(quit.getByLabel('Binding name')).toHaveValue('Quit');
+  await expect(quit.getByRole('button', { name: 'Edit the binding Quit' })).toContainText('Quit');
   expect(await page.evaluate(() => localStorage.getItem('easel.document.v1.before-version-1'))).toBe(raw);
   await page.waitForTimeout(400);
   const saved = JSON.parse((await page.evaluate(() => localStorage.getItem('easel.document.v1')))!);
   expect(saved.doc.version).toBe(2);
+});
+
+test('a project this browser cannot keep says so', async ({ page }) => {
+  await openEditor(page);
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k: string, v: string) {
+      if (k === 'easel.document.v1') throw new DOMException('full', 'QuotaExceededError');
+      return set.call(this, k, v);
+    };
+  });
+  await clickText(page, 'Hello from easel');
+  await page.locator('#prop-text').fill('Too big');
+  await expect(page.getByRole('status')).toContainText('did not keep the project');
 });

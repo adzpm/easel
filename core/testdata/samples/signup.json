@@ -77,7 +77,7 @@
           "id": "k_terms",
           "name": "Terms",
           "keys": [
-            "ctrl+t"
+            "f1"
           ],
           "help": "terms",
           "action": "overlay",
@@ -87,7 +87,7 @@
           "id": "k_check",
           "name": "Check name",
           "keys": [
-            "ctrl+k"
+            "f2"
           ],
           "action": "none"
         },
@@ -95,7 +95,7 @@
           "id": "k_fnext",
           "name": "Next",
           "keys": [
-            "ctrl+n"
+            "f3"
           ],
           "action": "focusNext"
         },
@@ -103,7 +103,7 @@
           "id": "k_fprev",
           "name": "Previous",
           "keys": [
-            "ctrl+p"
+            "f4"
           ],
           "action": "focusPrev"
         }
@@ -406,7 +406,8 @@
               "height": {
                 "mode": "hug"
               },
-              "align": "center"
+              "align": "center",
+              "wrap": false
             },
             "children": [
               {
@@ -444,6 +445,13 @@
             "kind": "instance",
             "props": {
               "component": "c_busy"
+            }
+          },
+          {
+            "id": "n_dmeter",
+            "kind": "instance",
+            "props": {
+              "component": "c_meter"
             }
           }
         ]
@@ -548,6 +556,51 @@
             "kind": "text",
             "props": {
               "text": "working"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "c_hint",
+      "name": "Hint",
+      "root": {
+        "id": "n_hint",
+        "kind": "help",
+        "props": {
+          "full": true
+        }
+      }
+    },
+    {
+      "id": "c_meter",
+      "name": "Meter",
+      "root": {
+        "id": "n_meter",
+        "kind": "container",
+        "props": {
+          "direction": "row",
+          "gap": 1
+        },
+        "children": [
+          {
+            "id": "n_mbar",
+            "kind": "progress",
+            "props": {
+              "percent": 70,
+              "width": {
+                "mode": "fixed",
+                "value": 20
+              }
+            }
+          },
+          {
+            "id": "n_mfield",
+            "kind": "textinput",
+            "name": "Amount",
+            "props": {
+              "cursorBlink": false,
+              "placeholder": "amount"
             }
           }
         ]

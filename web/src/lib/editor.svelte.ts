@@ -3,6 +3,7 @@
 
 import { Core, CoreError } from './core';
 import * as D from './doc';
+import { MOD as MOD_KEY } from './files';
 import type { Action, Binding, Component, EaselDocument, EaselNode, Frame, Kind, PlayEvent, PropValue, RenderResult, Target } from './types';
 
 export const STORAGE_KEY = 'easel.document.v1';
@@ -103,6 +104,7 @@ export class Editor {
   /** Set when another tab saved the project: this tab stops saving. */
   conflict = $state(false);
   private lastWritten: string | null = null;
+  private saveFailed = false;
 
   constructor(core: Core) {
     this.core = core;
@@ -304,8 +306,10 @@ export class Editor {
   edit(fn: (doc: EaselDocument) => void, coalesce?: string, what = 'That change'): boolean {
     const before = this.snapshot();
     fn(this.doc);
-    // Deleting a screen or an overlay takes the bindings that show it along.
+    // Deleting a screen or an overlay takes the bindings that show it along,
+    // and focus paths that lead nowhere go.
     const dropped = D.dropDanglingBindings(this.doc);
+    D.pruneFocus(this.doc, (k) => !!this.kind(k)?.widget?.focusable);
     // Nothing the core rejects enters the history or the browser storage:
     // a document that does not validate could not be opened again.
     try {
@@ -369,8 +373,13 @@ export class Editor {
       if (text === this.lastWritten) return;
       localStorage.setItem(STORAGE_KEY, text);
       this.lastWritten = text;
-    } catch {
-      // storage full or disabled: the file menu still works
+      this.saveFailed = false;
+    } catch (e) {
+      // Storage full or disabled: say so once; Save still writes a file.
+      if (!this.saveFailed) {
+        this.saveFailed = true;
+        this.say(`This browser did not keep the project (${(e as Error).name}): save it to a file with ${MOD_KEY}S`, 'error');
+      }
     }
   }
 
@@ -759,14 +768,34 @@ export class Editor {
     return doc.screens.find((s) => s.id === scope)?.keys;
   }
 
+  /** The binding open for editing in the properties panel. */
+  openBinding = $state<string | null>(null);
+
+  /**
+   * Keys a new binding can start with: function keys, then ctrl and alt
+   * with letters that no terminal remaps (ctrl+i is tab, ctrl+m and ctrl+j
+   * enter, ctrl+h backspace in some) and that no Bubbles widget uses.
+   */
+  safeKeys(): string[] {
+    const widgetKeys = this.core.kinds.flatMap((k) => k.widget?.keys ?? []);
+    const letters = 'abcdefghijklmnopqrstuvwxyz'.split('').filter((c) => !'cijmh'.includes(c));
+    const pool = [
+      ...['f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'f9', 'f10', 'f11', 'f12', 'f1'],
+      ...letters.map((c) => 'ctrl+' + c),
+      ...letters.map((c) => 'alt+' + c),
+    ];
+    return pool.filter((k) => !widgetKeys.includes(k));
+  }
+
   addBinding(scope: string) {
+    let id = '';
     this.edit((doc) => {
       const all = [...(doc.keys ?? []), ...doc.screens.flatMap((s) => s.keys ?? [])];
       const b = D.newBinding(doc, D.uniqueName(all.map((x) => x.name ?? ''), 'Key'), [], 'none');
-      // A binding needs a key: the first free one of ctrl+a…z.
+      // A binding needs a key: the first free one of the safe pool.
       const used = all.flatMap((x) => x.keys);
-      const free = 'abdefghijklmnopqrstuvwxyz'.split('').map((c) => 'ctrl+' + c).find((k) => !used.includes(k));
-      b.keys = [free ?? 'f1'];
+      b.keys = [this.safeKeys().find((k) => !used.includes(k)) ?? 'f1'];
+      id = b.id;
       if (scope === 'app') {
         if (!doc.keys) doc.keys = [];
         doc.keys.push(b);
@@ -777,6 +806,7 @@ export class Editor {
         s.keys.push(b);
       }
     }, undefined, 'The new binding');
+    if (id) this.openBinding = id;
   }
 
   updateBinding(scope: string, id: string, patch: Partial<Binding>, coalesce = true) {

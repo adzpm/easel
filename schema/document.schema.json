@@ -2444,6 +2444,11 @@
                     ],
                     "title": "Width",
                     "type": "object"
+                  },
+                  "wrap": {
+                    "description": "Wrap lines longer than the viewport is wide.",
+                    "title": "Wrap lines",
+                    "type": "boolean"
                   }
                 },
                 "type": "object"

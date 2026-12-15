@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/adzpm/easel/core/doc"
 )
@@ -139,8 +140,13 @@ func (r *Registry) Register(k *Kind) {
 	if k.Widget != nil && k.Widget.impl == nil {
 		panic("easel: widget kind without an implementation: " + k.Name)
 	}
-	if k.Layout != nil && (!k.Container || k.Layout.Render == nil || k.Layout.Emit == nil) {
-		panic("easel: layout of a kind that is not a container, or half a layout: " + k.Name)
+	if k.Widget != nil {
+		if c := k.Widget.impl.ownKeys(); c != nil {
+			k.Widget.Keys = c.defaults
+		}
+	}
+	if k.Layout != nil && (!k.Container || k.Widget == nil || k.Layout.Set == nil || k.Layout.Code == "") {
+		panic("easel: layout of a kind that is not a container widget, or half a layout: " + k.Name)
 	}
 	if k.NameProp != "" && k.props[k.NameProp] == nil {
 		panic("easel: name prop that the kind does not have: " + k.Name)
@@ -213,6 +219,7 @@ func (r *Registry) Validate(d *doc.Document) error {
 		check("component "+c.Name, c.Root)
 	}
 	errs = append(errs, checkKeys(d)...)
+	errs = append(errs, r.checkContent(d)...)
 	if len(errs) > 0 {
 		return &ValidationError{Problems: errs}
 	}
@@ -270,6 +277,62 @@ func checkKeys(d *doc.Document) []string {
 }
 
 func strconvQuote(s string) string { return fmt.Sprintf("%q", s) }
+
+// checkContent checks the children of container widgets (a viewport): they
+// are the widget's initial content, drawn once, so they cannot hold
+// widgets, directly or through components.
+func (r *Registry) checkContent(d *doc.Document) []string {
+	holds := map[string]bool{}
+	var holdsWidgets func(n *doc.Node) bool
+	holdsWidgets = func(n *doc.Node) bool {
+		if n.Kind == "instance" {
+			id := instanceRef(n)
+			if v, ok := holds[id]; ok {
+				return v
+			}
+			holds[id] = false // no cycles here: Check ran first
+			c := d.Component(id)
+			v := c != nil && holdsWidgets(c.Root)
+			holds[id] = v
+			return v
+		}
+		if k := r.Kind(n.Kind); k != nil && k.Widget != nil {
+			return true
+		}
+		for _, ch := range n.Children {
+			if holdsWidgets(ch) {
+				return true
+			}
+		}
+		return false
+	}
+	var errs []string
+	check := func(where string, root *doc.Node) {
+		doc.Walk(root, func(n *doc.Node) bool {
+			k := r.Kind(n.Kind)
+			if k == nil || k.Layout == nil {
+				return true
+			}
+			for _, ch := range n.Children {
+				if holdsWidgets(ch) {
+					errs = append(errs, fmt.Sprintf("%s: the %s %s scrolls the blocks it starts with, which cannot hold widgets", where, strings.ToLower(k.Label), n.ID))
+					break
+				}
+			}
+			return false
+		})
+	}
+	for _, s := range d.Screens {
+		check("screen "+s.Name, s.Root)
+		for _, o := range s.Overlays {
+			check("screen "+s.Name+" overlay", o)
+		}
+	}
+	for _, c := range d.Components {
+		check("component "+c.Name, c.Root)
+	}
+	return errs
+}
 
 // ValidationError lists every problem found in a document.
 type ValidationError struct {

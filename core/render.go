@@ -25,12 +25,6 @@ type RenderRequest struct {
 	// Show lists overlays to draw even though they start hidden: the editor
 	// shows the one being edited.
 	Show []string `json:"show,omitempty"`
-
-	// State is the running app to draw (Play mode). Nil draws the screen in
-	// its initial state: as the exported program draws it after the first
-	// tea.WindowSizeMsg of the given size. Stage 4 animations keep their
-	// frames in the same state.
-	State *App `json:"-"`
 }
 
 // Rect is a rectangle of cells.
@@ -107,6 +101,11 @@ type RenderResult struct {
 type FocusEntry struct {
 	Path  string `json:"path"`
 	Label string `json:"label"`
+	Kind  string `json:"kind"`
+	// Overlay names the overlay the widget is in, and Hidden tells that the
+	// overlay starts hidden: its widgets take the keyboard only once shown.
+	Overlay string `json:"overlay,omitempty"`
+	Hidden  bool   `json:"hidden,omitempty"`
 }
 
 // RenderContext is the state of one render.
@@ -124,6 +123,9 @@ type RenderContext struct {
 	appKeys helpKeys        // the app-wide bindings
 	show    map[string]bool // hidden overlays to draw anyway
 	focused live            // the widget that has the keyboard
+	// sizing is set while the layout gives the widgets their size (the
+	// generated resize); drawing (View) leaves their sizes as they are.
+	sizing bool
 }
 
 func (a *analysis) context(external map[string]string) *RenderContext {
@@ -154,9 +156,6 @@ func Render(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResult, e
 	if req.Width < 1 || req.Height < 1 || req.Width > MaxTerminal || req.Height > MaxTerminal {
 		return nil, fmt.Errorf("terminal size %dx%d is out of range", req.Width, req.Height)
 	}
-	if req.State != nil {
-		return req.State.Render()
-	}
 	if err := reg.Validate(d); err != nil {
 		return nil, err
 	}
@@ -171,16 +170,26 @@ func Render(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResult, e
 		if s == nil {
 			return nil, fmt.Errorf("no screen %q", req.Screen)
 		}
-		// The screen as the program shows it after its first window size.
+		// The screen as the program shows it after its first window size:
+		// a screen in its initial state. Play mode draws running ones
+		// (App.Render).
 		st := a.newScreen(s)
 		st.send(tea.WindowSizeMsg{Width: req.Width, Height: req.Height})
+		if st.sized {
+			st.resize()
+		}
 		c.show = map[string]bool{}
 		for _, id := range req.Show {
 			c.show[id] = true
 		}
 		view, boxes = c.screen(st.copy())
 		for _, stop := range st.stops {
-			focus = append(focus, FocusEntry{Path: stop.path, Label: a.focusLabel(stop)})
+			e := FocusEntry{Path: stop.path, Label: a.focusLabel(stop), Kind: stop.node.Kind}
+			if stop.overlay != nil {
+				e.Overlay = a.label(stop.overlay)
+				e.Hidden = st.hidden[stop.overlay.ID]
+			}
+			focus = append(focus, e)
 		}
 	case req.Component != "":
 		comp := d.Component(req.Component)
@@ -199,13 +208,20 @@ func Render(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResult, e
 }
 
 // focusLabel names a focus stop in the editor: the instances that lead to
-// it, then the widget.
+// it, then the widget. An unnamed widget is named by its kind and its
+// placeholder, if it has one.
 func (a *analysis) focusLabel(st focusStop) string {
 	var parts []string
 	for _, in := range st.insts {
 		parts = append(parts, a.label(in))
 	}
-	return strings.Join(append(parts, a.label(st.node)), " › ")
+	label := a.label(st.node)
+	if st.node.Name == "" && st.kind.has("placeholder") {
+		if ph := (props{node: st.node, kind: st.kind}).String("placeholder"); ph != "" {
+			label += " “" + ph + "”"
+		}
+	}
+	return strings.Join(append(parts, label), " › ")
 }
 
 // label is how the editor names a node.
@@ -235,7 +251,7 @@ func (c *RenderContext) screen(st *screenState) (string, []Box) {
 	c.model = st.model
 	c.keys = withHelp(st.keys, newBindings(c.doc.Keys))
 	c.focused = nil
-	if len(st.stops) > 0 {
+	if st.focus >= 0 {
 		c.focused = st.model.widget(st.stops[st.focus])
 	}
 	root := c.node(s.Root, width, height, true, true, inherit{}, 0, "")
@@ -366,21 +382,18 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 	wd := dim{ok: knownW, n: innerW}
 	hd := dim{ok: knownH, n: innerH}
 	switch {
+	case k.Layout != nil:
+		// The widget shows its content; the children it started with are
+		// laid out again only for their boxes, where it scrolled them.
+		content = k.Widget.impl.render(l, lv, wd, hd, c.sizing)
+		_, kids = c.content(n, b, depth)
+		dx, dy := k.Layout.Offset(lv)
+		cw, ch := lipgloss.Size(content)
+		kids = clipBoxes(kids, -dx, -dy, cw, ch)
 	case k.Container:
-		lay := k.Layout
-		if lay != nil && lay.Unbounded {
-			content, kids = c.layout(n, b, innerW, 0, knownW, false, depth, true)
-		} else {
-			content, kids = c.layout(n, b, innerW, innerH, knownW, knownH, depth, lay != nil && lay.Column)
-		}
-		if lay != nil {
-			var dx, dy int
-			content, dx, dy = lay.Render(l, lv, content, wd, hd)
-			cw, ch := lipgloss.Size(content)
-			kids = clipBoxes(kids, dx, dy, cw, ch)
-		}
+		content, kids = c.layout(n, b, innerW, innerH, knownW, knownH, depth, false)
 	case k.Widget != nil:
-		content = k.Widget.impl.render(l, lv, wd, hd)
+		content = k.Widget.impl.render(l, lv, wd, hd, c.sizing)
 	case k.Content != nil:
 		content = k.Content(c, l)
 	default:
@@ -485,7 +498,9 @@ func (c *RenderContext) instance(n *doc.Node, aw, ah int, hasW, hasH bool, depth
 	c.stack = append(c.stack, ref)
 	model, keys := c.model, c.keys
 	defer func() { c.stack, c.model, c.keys = c.stack[:len(c.stack)-1], model, keys }()
-	if part := c.model.parts[n.ID]; part != nil {
+	if c.model == nil {
+		// The content of a container widget: no widgets there.
+	} else if part := c.model.parts[n.ID]; part != nil {
 		c.model = part
 	}
 	// In a component, help shows the app-wide bindings.
@@ -665,6 +680,12 @@ func (c *RenderContext) layout(n *doc.Node, b *box, innerW, innerH int, knownW, 
 		pos += mainOf(s.r)
 	}
 	return content, boxes
+}
+
+// content lays the children of a container widget out as its content: a
+// column of blocks at their own size.
+func (c *RenderContext) content(n *doc.Node, b *box, depth int) (string, []Box) {
+	return c.layout(n, b, 0, 0, false, false, depth, true)
 }
 
 // isRow reports whether a container lays its children out in a row.

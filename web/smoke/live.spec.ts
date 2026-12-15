@@ -1,9 +1,11 @@
 import { expect, test } from '@playwright/test';
 
-// Post-deploy smoke test: the published site loads the core, renders the
-// starter screen, exports Go and plays. It runs against SMOKE_URL after
-// every deploy, so a broken deploy fails CI. With SMOKE_SHA set, it waits
-// until the site serves the core built from that commit.
+// Smoke test of a published site: it loads the core, renders the starter
+// screen, exports Go, and Play starts and quits. CI runs it against the
+// local preview in the web job, and against SMOKE_URL after every deploy,
+// so a broken deploy fails CI (the site is live by then: it flags the
+// deploy, it does not roll it back). With SMOKE_SHA set, it waits until the
+// site serves the core built from that commit.
 test('the published editor loads, renders, exports and plays', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -32,11 +34,14 @@ test('the published editor loads, renders, exports and plays', async ({ page }) 
   await expect(code).toContainText('tea.NewProgram');
   await expect(page.getByRole('button', { name: 'go.mod' })).toBeVisible();
   await page.getByRole('button', { name: 'Close' }).click();
+  // Play runs the starter screen; its q binding quits the program.
   const play = page.getByRole('button', { name: '▶ Play' });
-  if (await play.count()) {
-    await play.click();
-    await page.keyboard.press('q');
-    await expect(play).toBeVisible();
-  }
+  await expect(play).toBeVisible();
+  await play.click();
+  await expect(page.getByTestId('play-caption')).toBeVisible();
+  await expect(page.getByRole('button', { name: '■ Stop' })).toBeVisible();
+  await page.keyboard.press('q');
+  await expect(play).toBeVisible();
+  await expect(page.getByRole('status')).toContainText('quit');
   expect(errors).toEqual([]);
 });

@@ -25,6 +25,19 @@ describe('keystroke', () => {
     expect(keystroke(ev('?', 'Slash', { shiftKey: true }))).toBe('?');
     expect(keystroke(ev('é', 'KeyE'))).toBe('é');
   });
+  it('types characters made with AltGr or Option', () => {
+    const altGr = { ...ev('@', 'KeyQ', { ctrlKey: true, altKey: true }), getModifierState: (k: string) => k === 'AltGraph' };
+    expect(keystroke(altGr)).toBe('@');
+    const euro = { ...ev('€', 'KeyE', { ctrlKey: true, altKey: true }), getModifierState: (k: string) => k === 'AltGraph' };
+    expect(keystroke(euro)).toBe('€');
+    // German Mac: Option+L is @, Option+5 is [.
+    expect(keystroke(ev('@', 'KeyL', { altKey: true }))).toBe('@');
+    expect(keystroke(ev('[', 'Digit5', { altKey: true }))).toBe('[');
+    // US Mac: Option+X is ≈, which is alt+x; ctrl+alt+q without AltGr stays a chord.
+    expect(keystroke(ev('≈', 'KeyX', { altKey: true }))).toBe('alt+x');
+    expect(keystroke(ev('q', 'KeyQ', { ctrlKey: true, altKey: true }))).toBe('ctrl+alt+q');
+    expect(keystroke(ev('x', 'KeyX', { altKey: true }))).toBe('alt+x');
+  });
   it('leaves out what a terminal does not send', () => {
     expect(keystroke(ev('Shift', 'ShiftLeft', { shiftKey: true }))).toBeNull();
     expect(keystroke(ev('s', 'KeyS', { metaKey: true }))).toBeNull();

@@ -93,7 +93,7 @@ export interface Kind {
   /** The prop whose value names an unnamed node. */
   nameProp?: string;
   /** Set on stateful kinds (Bubbles widgets). */
-  widget?: { focusable?: boolean; text?: boolean };
+  widget?: { focusable?: boolean; text?: boolean; keys?: string[] };
 }
 
 export interface Rect {
@@ -143,7 +143,17 @@ export interface RenderResult {
   boxes: Box[];
   warnings: { id: string; message: string }[] | null;
   /** The focus order of the screen. */
-  focus?: { path: string; label: string }[];
+  focus?: FocusEntry[];
+}
+
+/** One place of a screen's focus order (core.FocusEntry). */
+export interface FocusEntry {
+  path: string;
+  label: string;
+  kind: string;
+  /** The overlay the widget is in, and whether it starts hidden. */
+  overlay?: string;
+  hidden?: boolean;
 }
 
 /** An event for a running design (core.Event). */
@@ -159,6 +169,7 @@ export interface Frame {
   result: RenderResult;
   screen: string;
   focus: string;
+  focusLabel: string;
   quit: boolean;
   spinners: { screen: string; path: string; interval: number }[] | null;
 }

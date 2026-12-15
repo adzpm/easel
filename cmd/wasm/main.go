@@ -152,6 +152,7 @@ func migrate(b []byte) (any, error) {
 	if err := core.Builtin.Validate(d); err != nil {
 		return nil, err
 	}
+	core.Normalize(core.Builtin, d)
 	return d, nil
 }
 
@@ -163,12 +164,14 @@ var (
 
 // frame is what Play mode shows after each step.
 type frame struct {
-	Session  int                `json:"session"`
-	Result   *core.RenderResult `json:"result"`
-	Screen   string             `json:"screen"`
-	Focus    string             `json:"focus"`
-	Quit     bool               `json:"quit"`
-	Spinners []core.SpinnerInfo `json:"spinners"`
+	Session int                `json:"session"`
+	Result  *core.RenderResult `json:"result"`
+	Screen  string             `json:"screen"`
+	Focus   string             `json:"focus"`
+	// FocusLabel names the widget that has the keyboard.
+	FocusLabel string             `json:"focusLabel"`
+	Quit       bool               `json:"quit"`
+	Spinners   []core.SpinnerInfo `json:"spinners"`
 }
 
 func frameOf(id int, app *core.App) (any, error) {
@@ -176,7 +179,7 @@ func frameOf(id int, app *core.App) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return frame{Session: id, Result: r, Screen: app.Screen(), Focus: app.Focus(), Quit: app.Quit, Spinners: app.Spinners()}, nil
+	return frame{Session: id, Result: r, Screen: app.Screen(), Focus: app.Focus(), FocusLabel: app.FocusLabel(), Quit: app.Quit, Spinners: app.Spinners()}, nil
 }
 
 func playStart(b []byte) (any, error) {
@@ -201,7 +204,7 @@ func playStart(b []byte) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	app.Send(msg)
+	app.Run(msg)
 	lastSession++
 	sessions[lastSession] = app
 	return frameOf(lastSession, app)
@@ -224,7 +227,7 @@ func playSend(b []byte) (any, error) {
 		if err != nil {
 			continue // a key the design cannot receive
 		}
-		app.Send(msg)
+		app.Run(msg)
 	}
 	return frameOf(in.Session, app)
 }

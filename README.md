@@ -36,8 +36,11 @@ Fill blocks share the space their container leaves after the other blocks, so a 
 
 Interactions live in the properties panel, with nothing selected:
 
-- **Keys.** The app has keys that work on every screen (a new project quits on q and ctrl+c), and each screen has its own. A binding has a name, keys (click *+ key* and press it), an action and a help text. The actions: show a screen, back, quit, focus next, focus previous, show or hide an overlay of the screen, or *your code*, which gives you a method to fill in. A key can only do one thing on a screen.
-- **Focus.** Text inputs, text areas and viewports take the keyboard in the screen's focus order, which you reorder there; a widget's *Takes focus* switch takes it out. The first one has the keyboard at start. While a widget that takes text has it, typed characters go to it rather than to the bindings, so *q* types a q in a field and quits elsewhere. Inputs can have a different border color while they have the keyboard.
+- **Keys.** The app has keys that work on every screen (a new project quits on q and ctrl+c), and each screen has its own. A binding is one line (name, keys, action); a click opens it to change its name, keys (click *+ key* and press it), action and help text. The actions: show a screen, back, quit, focus next, focus previous, show or hide an overlay of the screen, or *your code*, which gives you a method to fill in.
+  - A key can only do one thing on a screen, and only keys every terminal can send are taken: ctrl+i is tab and ctrl+m is enter in most terminals, so easel refuses them and says why. New bindings start on a key no terminal remaps and no Bubbles widget uses (f2, f3…).
+  - ctrl+c always quits the exported program unless a binding takes it, so a program can always be left.
+- **Focus.** Text inputs, text areas and viewports take the keyboard in the screen's focus order, which you reorder there; a widget's *Takes focus* switch takes it out. The first one shown has the keyboard at start; widgets in a hidden overlay never take it, showing an overlay gives it to the overlay's first widget, and hiding it passes it on. Inputs can have a different border color while they have the keyboard.
+  - **Who gets a key.** While a widget has the keyboard, it keeps the keys it handles itself: typed text in an input, and the keys of its own key map (Enter makes a new line in a text area, the arrows scroll a viewport). The bindings get the rest. The rule comes from the widget's real `KeyMap`, so the export and Play cannot disagree, and the panel says when a binding's key goes to a widget of the screen instead ("enter goes to Bio while it has the keyboard").
 - **Play** (▶ above the canvas, or ⌘.) runs the screen in the core: keys go to the focused widget, bindings fire, spinners turn, screens switch and overlays open. Stop returns to the design, which Play never changes.
 
 ### The export
@@ -54,7 +57,7 @@ my-app/
   components.go      your components (renderCard, or cardModel when it holds widgets), if any
 ```
 
-`main.go` holds the `app` model. It passes key presses to the screen shown after the app-wide bindings (`appKeys`) and the screen's bindings that lead to another screen, and every other message to every screen, so hidden screens keep their size and their spinners keep turning. Each screen is a model with its widgets as named fields, so your code can read and set them (`m.username.Value()`):
+`main.go` holds the `app` model. It passes key presses and pastes to the screen shown after the app-wide bindings (`appKeys`), and every other message to every screen, so hidden screens keep their size and their spinners keep turning. Moving between screens goes through two commands any code can return: `showScreen(homeScreen)` and `goBack` (with `tea.Quit` to quit); the app handles the messages they send. Each screen is a model with its widgets as named fields, so your code can read and set them (`m.username.Value()`):
 
 ```go
 // loginModel is the screen "Login". Its widgets are fields: read and set them
@@ -73,17 +76,20 @@ type loginModel struct {
 }
 ```
 
-**Your own code** goes in the handler methods easel writes for bindings whose action is *your code*, one per binding, named after it:
+**Your own code** goes in the handler methods easel writes for bindings whose action is *your code*, one per binding, named after it. Each comment says what the method can do from there:
 
 ```go
-// checkName runs when the key binding "Check name" (ctrl+k) is pressed on this screen.
+// submit runs when the key binding "Submit" (enter) is pressed on this screen.
 // It does nothing yet: this is the place for your code.
-func (m loginModel) checkName() (loginModel, tea.Cmd) {
+// Return showScreen(homeScreen), goBack or tea.Quit as the command to move on.
+// m.toggleTerms() shows or hides the overlay "Terms".
+// m.focusNext(), m.focusPrev() and m.setFocus(i, 1) move the keyboard.
+func (m loginModel) submit() (loginModel, tea.Cmd) {
 	return m, nil
 }
 ```
 
-Navigation is in `app.keyPress` in `main.go`, where a binding that shows a screen reads `return a.show(homeScreen), nil`.
+So "on Submit, check the fields, then show Home" is `if m.username.Value() != "" { return m, showScreen(homeScreen) }` in that method, in the screen's file. A screen's bindings that show a screen are written the same way in its `keyPress`, so the pattern is in front of you.
 
 Each screen file declares its styles as package variables and has one view method per container, written the way you would by hand. Block names become Go names (a block called "Body" gives `bodyView`); easel keeps them from clashing with each other, with Go keywords, with the generated package-level names and with the fields and methods of the models:
 
@@ -99,11 +105,11 @@ func (m inboxModel) bodyView(width, height int) string {
 }
 ```
 
-Screens whose layout gives widgets their size (a text input that fills its row, a viewport) end `Update` with a layout pass, so the widgets know their size before the next key. The code has no easel dependency; it is gofmt-clean and passes `go vet`.
+Screens whose layout gives widgets their size (a text input that fills its row, a viewport) get a `resize` method with one sizing method per container: it computes sizes only (rendering a block only when a size depends on it), and the app calls it for the screen shown after each message. `View` just draws. A viewport's blocks are the content it starts with, set in the constructor, so `SetContent` from your code sticks. The code has no easel dependency; it is gofmt-clean and passes `go vet`. A file's imports are read from its finished code, so none is missing or unused.
 
 ### The invariant
 
-`core/invariant_test.go` is the test that matters most. For every sample document in `core/testdata/samples`, the adversarial documents and two random documents of 60 and 40 screens that use every kind, property, binding action and focus order at random, it generates the Go project, checks `gofmt`, runs `go vet` and `go build` with `-mod=readonly`, and runs a test inside the project that replays sessions: each screen through seven terminal sizes (from 1×1 to 203×61), then scripted and random sequences of window sizes, key presses (typed text, editing keys, every binding), pastes and spinner ticks. After every message, the program's `View()` must equal, byte for byte, what the core rendered for the same state. Time never enters: spinners move only on tick messages the test sends, so every frame is deterministic.
+`core/invariant_test.go` is the test that matters most. For every sample document in `core/testdata/samples`, the adversarial documents and two random documents of 60 and 40 screens that use every kind, property, binding action and focus order at random, it generates the Go project, checks `gofmt`, runs `go vet` and `go build` with `-mod=readonly`, and runs a test inside the project that replays sessions: each screen through seven terminal sizes (from 1×1 to 203×61), then scripted and random sequences of window sizes, key presses (typed text, editing keys, every binding), pastes and spinner ticks. After every message, the program's `View()` must equal, byte for byte, what the core rendered for the same state; a step that moves to another screen must return the `showScreen` or `goBack` command, whose message the test then sends; and the program must quit exactly when the core does. Time never enters: spinners move only on tick messages the test sends, so every frame is deterministic. CI also sweeps 300 seeds of the random generator, with hostile pastes, extra keys and tiny terminals (`TestInvariantSeeds`).
 
 ## Run it locally
 

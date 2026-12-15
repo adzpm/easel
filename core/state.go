@@ -24,14 +24,15 @@ import (
 // analysis holds what both the runtime and the generator derive from a
 // document: which components keep state and which models are sized.
 type analysis struct {
-	reg      *Registry
-	doc      *doc.Document
-	stateful map[string]bool // component ID -> it has widgets
-	sized    map[string]bool // component ID -> its layout sizes widgets
+	reg       *Registry
+	doc       *doc.Document
+	stateful  map[string]bool    // component ID -> it has widgets
+	sized     map[string]bool    // component ID -> its layout sizes widgets
+	nodeSized map[*doc.Node]bool // node -> its subtree holds widgets the layout sizes
 }
 
 func analyze(reg *Registry, d *doc.Document) *analysis {
-	a := &analysis{reg: reg, doc: d, stateful: map[string]bool{}, sized: map[string]bool{}}
+	a := &analysis{reg: reg, doc: d, stateful: map[string]bool{}, sized: map[string]bool{}, nodeSized: map[*doc.Node]bool{}}
 	for _, c := range d.Components {
 		a.compState(c.ID)
 	}
@@ -66,15 +67,39 @@ func (a *analysis) treeState(roots ...*doc.Node) (stateful, sized bool) {
 			k := a.reg.Kind(n.Kind)
 			if k.Widget != nil {
 				stateful = true
-				b := resolveBox(n, k, inherit{})
-				if k.Layout != nil || k.Widget.impl.sized(b) {
-					sized = true
-				}
+				sized = sized || a.widgetSized(n, k)
 			}
 			return true
 		})
 	}
 	return stateful, sized
+}
+
+// widgetSized reports whether the layout gives a widget its size.
+func (a *analysis) widgetSized(n *doc.Node, k *Kind) bool {
+	return k.Widget.impl.sized(resolveBox(n, k, inherit{}))
+}
+
+// sizes reports whether a node's subtree holds widgets that the layout
+// sizes: its sizing code then has work to do.
+func (a *analysis) sizes(n *doc.Node) bool {
+	if v, ok := a.nodeSized[n]; ok {
+		return v
+	}
+	var v bool
+	if n.Kind == "instance" {
+		_, v = a.compState(instanceRef(n))
+	} else {
+		k := a.reg.Kind(n.Kind)
+		if k.Widget != nil {
+			v = a.widgetSized(n, k)
+		}
+		for _, ch := range n.Children {
+			v = a.sizes(ch) || v
+		}
+	}
+	a.nodeSized[n] = v
+	return v
 }
 
 // widgetNodes lists the widgets of a tree and the instances of stateful
@@ -100,21 +125,22 @@ func (a *analysis) widgetNodes(roots ...*doc.Node) []*doc.Node {
 
 // focusStop is one place in a screen's focus order.
 type focusStop struct {
-	path  string
-	node  *doc.Node
-	kind  *Kind
-	insts []*doc.Node // the instances that lead to the widget
+	path    string
+	node    *doc.Node
+	kind    *Kind
+	insts   []*doc.Node // the instances that lead to the widget
+	overlay *doc.Node   // the overlay it is in, or nil
 }
 
 // focusOrder returns the focus order of a screen: the paths its Focus
 // lists, then the other focusable widgets in document order.
 func (a *analysis) focusOrder(s *doc.Screen) []focusStop {
 	var all []focusStop
-	var walk func(n *doc.Node, insts []*doc.Node)
-	walk = func(n *doc.Node, insts []*doc.Node) {
+	var walk func(n *doc.Node, insts []*doc.Node, overlay *doc.Node)
+	walk = func(n *doc.Node, insts []*doc.Node, overlay *doc.Node) {
 		if n.Kind == "instance" {
 			if c := a.doc.Component(instanceRef(n)); c != nil {
-				walk(c.Root, append(append([]*doc.Node(nil), insts...), n))
+				walk(c.Root, append(append([]*doc.Node(nil), insts...), n), overlay)
 			}
 			return
 		}
@@ -124,15 +150,15 @@ func (a *analysis) focusOrder(s *doc.Screen) []focusStop {
 			for i, in := range insts {
 				ids[i] = in.ID
 			}
-			all = append(all, focusStop{path: doc.FocusPath(ids, n.ID), node: n, kind: k, insts: insts})
+			all = append(all, focusStop{path: doc.FocusPath(ids, n.ID), node: n, kind: k, insts: insts, overlay: overlay})
 		}
 		for _, ch := range n.Children {
-			walk(ch, insts)
+			walk(ch, insts, overlay)
 		}
 	}
-	walk(s.Root, nil)
+	walk(s.Root, nil, nil)
 	for _, o := range s.Overlays {
-		walk(o, nil)
+		walk(o, nil, o)
 	}
 	byPath := map[string]int{}
 	for i, st := range all {
@@ -154,11 +180,28 @@ func (a *analysis) focusOrder(s *doc.Screen) []focusStop {
 	return out
 }
 
-// screenSized reports whether a screen's layout sizes widgets: its Update
-// then ends with a layout.
+// screenSized reports whether a screen's layout sizes widgets: the app
+// then sizes them while the screen is shown.
 func (a *analysis) screenSized(s *doc.Screen) bool {
 	_, sized := a.treeState(append([]*doc.Node{s.Root}, s.Overlays...)...)
 	return sized
+}
+
+// toggledOverlays returns the overlays of a screen that can be hidden: those
+// a binding toggles and those hidden at start. The others are always shown.
+func (a *analysis) toggledOverlays(s *doc.Screen) map[string]bool {
+	out := map[string]bool{}
+	for _, b := range s.Keys {
+		if b.Action == doc.ActionOverlay {
+			out[b.Target] = true
+		}
+	}
+	for _, o := range s.Overlays {
+		if (props{node: o, kind: a.reg.Kind(o.Kind)}).Bool("hidden") {
+			out[o.ID] = true
+		}
+	}
+	return out
 }
 
 // binding is a key binding at run time.
@@ -184,12 +227,6 @@ func newBindings(bs []*doc.Binding) []binding {
 	return out
 }
 
-// navAction reports whether a screen binding's action is the app's:
-// showing a screen, going back or quitting.
-func navAction(action string) bool {
-	return action == doc.ActionScreen || action == doc.ActionBack || action == doc.ActionQuit
-}
-
 // helpKeys is what help widgets show: the bindings with a help text, as the
 // generated ShortHelp lists them.
 type helpKeys []key.Binding
@@ -209,6 +246,22 @@ func withHelp(bs ...[]binding) helpKeys {
 	return out
 }
 
+// quitKey is the key that quits a program no binding of the screen shown
+// takes it for: an exported program must always be left.
+const quitKey = "ctrl+c"
+
+// bindsKey reports whether a binding of the list uses a key.
+func bindsKey(bs []*doc.Binding, k string) bool {
+	for _, b := range bs {
+		for _, x := range b.Keys {
+			if x == k {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // modelState is the state of a screen or component model: its widgets by
 // node ID and the models of the stateful components placed in it.
 type modelState struct {
@@ -217,8 +270,25 @@ type modelState struct {
 	order   []*doc.Node // the widgets and parts, in document order
 }
 
+// newModel mirrors a generated constructor: the widgets in document order,
+// each set up, a container widget given its content.
 func (a *analysis) newModel(roots ...*doc.Node) *modelState {
 	m := &modelState{widgets: map[string]live{}, parts: map[string]*modelState{}}
+	inh := map[*doc.Node]inherit{}
+	var colors func(n *doc.Node, in inherit)
+	colors = func(n *doc.Node, in inherit) {
+		inh[n] = in
+		if n.Kind == "instance" {
+			return
+		}
+		b := resolveBox(n, a.reg.Kind(n.Kind), in)
+		for _, ch := range n.Children {
+			colors(ch, b.child())
+		}
+	}
+	for _, r := range roots {
+		colors(r, inherit{})
+	}
 	for _, n := range a.widgetNodes(roots...) {
 		m.order = append(m.order, n)
 		if n.Kind == "instance" {
@@ -226,7 +296,13 @@ func (a *analysis) newModel(roots ...*doc.Node) *modelState {
 			continue
 		}
 		k := a.reg.Kind(n.Kind)
-		m.widgets[n.ID] = k.Widget.impl.newLive(props{node: n, kind: k})
+		w := k.Widget.impl.newLive(props{node: n, kind: k})
+		if k.Layout != nil {
+			c := a.context(nil)
+			content, _ := c.content(n, resolveBox(n, k, inh[n]), 0)
+			k.Layout.Set(w, content)
+		}
+		m.widgets[n.ID] = w
 	}
 	return m
 }
@@ -266,26 +342,34 @@ func (m *modelState) widget(st focusStop) live {
 	return m.widgets[st.node.ID]
 }
 
+// Messages a key press asks the app for: the generated program sends them
+// as commands (showScreen, goBack, tea.Quit) and the app handles them.
+type (
+	showScreenMsg struct{ screen string }
+	backMsg       struct{}
+)
+
 // screenState mirrors a generated screen model.
 type screenState struct {
 	a             *analysis
 	screen        *doc.Screen
 	model         *modelState
 	width, height int
-	focus         int
-	stops         []focusStop
-	hidden        map[string]bool // overlay root ID -> hidden
-	keys          []binding
-	sized         bool
-	// handlesKeys is set when the screen has bindings of its own (other
-	// than moving between screens) or widgets that take the keyboard: the
-	// app then passes it key presses and pastes.
+	// focus is the place of the widget that has the keyboard in stops, or
+	// -1 when none has it.
+	focus  int
+	stops  []focusStop
+	hidden map[string]bool // overlay root ID -> hidden
+	keys   []binding
+	sized  bool
+	// handlesKeys is set when the screen has bindings or widgets that take
+	// the keyboard: the app then passes it key presses and pastes.
 	handlesKeys bool
 }
 
 // newScreen mirrors the generated constructor.
 func (a *analysis) newScreen(s *doc.Screen) *screenState {
-	st := &screenState{a: a, screen: s, width: 80, height: 24, hidden: map[string]bool{}, keys: newBindings(s.Keys)}
+	st := &screenState{a: a, screen: s, width: 80, height: 24, focus: -1, hidden: map[string]bool{}, keys: newBindings(s.Keys)}
 	st.model = a.newModel(append([]*doc.Node{s.Root}, s.Overlays...)...)
 	st.stops = a.focusOrder(s)
 	st.sized = a.screenSized(s)
@@ -294,12 +378,9 @@ func (a *analysis) newScreen(s *doc.Screen) *screenState {
 			st.hidden[o.ID] = true
 		}
 	}
-	for _, b := range s.Keys {
-		st.handlesKeys = st.handlesKeys || !navAction(b.Action)
-	}
-	st.handlesKeys = st.handlesKeys || len(st.stops) > 0
+	st.handlesKeys = len(s.Keys) > 0 || len(st.stops) > 0
 	if len(st.stops) > 0 {
-		st.setFocus(0)
+		st.setFocus(0, 1)
 	}
 	return st
 }
@@ -315,17 +396,17 @@ func (s *screenState) copy() *screenState {
 	return &c
 }
 
-// send mirrors the generated screen Update.
-func (s *screenState) send(msg tea.Msg) {
+// send mirrors the generated screen Update. It returns the message a key
+// binding asks the app for (showScreenMsg, backMsg, tea.QuitMsg), or nil.
+func (s *screenState) send(msg tea.Msg) tea.Msg {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		s.width, s.height = msg.Width, msg.Height
 	case tea.KeyPressMsg:
 		if s.handlesKeys {
-			s.keyPress(msg)
-		} else {
-			s.model.updateAll(s.a, msg)
+			return s.keyPress(msg)
 		}
+		s.model.updateAll(s.a, msg)
 	case tea.PasteMsg:
 		if len(s.stops) > 0 {
 			s.updateFocused(msg)
@@ -335,67 +416,128 @@ func (s *screenState) send(msg tea.Msg) {
 	default:
 		s.model.updateAll(s.a, msg)
 	}
-	if s.sized {
-		s.layout()
-	}
+	return nil
 }
 
-// layout mirrors the generated layout: it draws the screen and keeps the
+// resize mirrors the generated resize: it lays the screen out and keeps the
 // sizes it gives the widgets.
-func (s *screenState) layout() {
+func (s *screenState) resize() {
 	c := s.a.context(nil)
+	c.sizing = true
 	c.screen(s)
 }
 
-func (s *screenState) keyPress(k tea.KeyPressMsg) {
-	if k.Text == "" || !s.typing() {
+// keyPress mirrors the generated keyPress: the screen's bindings, unless
+// the widget that has the keyboard takes the key, then the widget.
+func (s *screenState) keyPress(k tea.KeyPressMsg) tea.Msg {
+	if !s.takesKey(k) {
 		for _, b := range s.keys {
-			if navAction(b.b.Action) || !key.Matches(k, b.k) {
+			if !key.Matches(k, b.k) {
 				continue
 			}
 			switch b.b.Action {
 			case doc.ActionFocusNext:
-				s.setFocus(s.focus + 1)
+				s.focusNext()
 			case doc.ActionFocusPrev:
-				s.setFocus(s.focus - 1)
+				s.focusPrev()
 			case doc.ActionOverlay:
-				s.hidden[b.b.Target] = !s.hidden[b.b.Target]
+				s.toggle(b.b.Target)
+			case doc.ActionScreen:
+				return showScreenMsg{b.b.Target}
+			case doc.ActionBack:
+				return backMsg{}
+			case doc.ActionQuit:
+				return tea.QuitMsg{}
 			}
-			return
+			return nil
 		}
 	}
 	s.updateFocused(k)
+	return nil
+}
+
+// takesKey mirrors the generated takesKey: whether the widget that has the
+// keyboard keeps a key, as typed text or as a key of its own key map.
+func (s *screenState) takesKey(k tea.KeyPressMsg) bool {
+	if s.focus < 0 {
+		return false
+	}
+	st := s.stops[s.focus]
+	w := s.model.widget(st)
+	if st.kind.Widget.Text && k.Text != "" {
+		return true
+	}
+	if c := st.kind.Widget.impl.ownKeys(); c != nil {
+		return c.takes(w, k)
+	}
+	return false
 }
 
 func (s *screenState) updateFocused(msg tea.Msg) {
-	if len(s.stops) == 0 {
+	if s.focus < 0 {
 		return
 	}
 	s.model.widget(s.stops[s.focus]).update(msg)
 }
 
-// typing mirrors the generated typing: whether a widget that takes text has
-// the keyboard.
-func (s *screenState) typing() bool {
-	for _, st := range s.stops {
-		if st.kind.Widget.Text && s.model.widget(st).focused() {
-			return true
-		}
-	}
-	return false
+// shown reports whether the stop at place i is on screen: a widget in a
+// hidden overlay does not take the keyboard.
+func (s *screenState) shown(i int) bool {
+	o := s.stops[i].overlay
+	return o == nil || !s.hidden[o.ID]
 }
 
-// setFocus mirrors the generated setFocus.
-func (s *screenState) setFocus(i int) {
+// setFocus mirrors the generated setFocus: the keyboard goes to the stop at
+// place i, or the next shown one in the direction of step, counting round.
+func (s *screenState) setFocus(i, step int) {
 	n := len(s.stops)
 	if n == 0 {
 		return
 	}
-	s.focus = (i%n + n) % n
 	for _, st := range s.stops {
 		s.model.widget(st).blur()
 	}
-	s.model.widget(s.stops[s.focus]).focus()
+	s.focus = -1
+	for range n {
+		i = (i%n + n) % n
+		if s.shown(i) {
+			s.focus = i
+			break
+		}
+		i += step
+	}
+	if s.focus >= 0 {
+		s.model.widget(s.stops[s.focus]).focus()
+	}
+}
+
+func (s *screenState) focusNext() { s.setFocus(s.focus+1, 1) }
+
+func (s *screenState) focusPrev() { s.setFocus(s.focus-1, -1) }
+
+// toggle mirrors the generated toggle of an overlay: shown, it takes the
+// keyboard if it holds a widget that takes it; hidden, it passes the
+// keyboard on.
+func (s *screenState) toggle(id string) {
+	s.hidden[id] = !s.hidden[id]
+	first := -1
+	holds := false
+	for i, st := range s.stops {
+		if st.overlay != nil && st.overlay.ID == id {
+			if first < 0 {
+				first = i
+			}
+			holds = holds || i == s.focus
+		}
+	}
+	if first < 0 {
+		return
+	}
+	if !s.hidden[id] {
+		s.setFocus(first, 1)
+	} else if holds {
+		s.setFocus(s.focus+1, 1)
+	}
 }
 
 // App mirrors the generated app model: the screens, the screen shown and
@@ -407,7 +549,7 @@ type App struct {
 	current string
 	history []string
 	keys    []binding
-	// Quit is set when a binding quit the program.
+	// Quit is set when the program quit.
 	Quit bool
 }
 
@@ -432,71 +574,87 @@ func NewApp(reg *Registry, d *doc.Document, start string) (*App, error) {
 // Screen returns the ID of the screen shown.
 func (app *App) Screen() string { return app.current }
 
-// Send passes a message to the app, as the generated app's Update does:
-// key presses go to the screen shown, after the bindings; every other
-// message goes to every screen.
-func (app *App) Send(msg tea.Msg) {
+// Send passes a message to the app, as the generated app's Update does. It
+// returns the message the program would get next from the command Update
+// returned, when that command shows a screen, goes back or quits (nil
+// otherwise): Play delivers it at once, the tests check the command gives
+// it and then send it.
+func (app *App) Send(msg tea.Msg) tea.Msg {
 	if app.Quit {
-		return
+		return nil
 	}
+	var next tea.Msg
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
-		app.keyPress(msg)
-		return
+		next = app.keyPress(msg)
 	case tea.PasteMsg:
-		app.updateScreen(msg)
-		return
+		next = app.updateScreen(msg)
+	case showScreenMsg:
+		app.show(msg.screen)
+	case backMsg:
+		app.back()
+	case tea.QuitMsg:
+		app.Quit = true
+		return nil
+	default:
+		for _, s := range app.screens {
+			s.send(msg)
+		}
 	}
-	for _, s := range app.screens {
-		s.send(msg)
+	if cur := app.byID[app.current]; cur.sized {
+		cur.resize()
+	}
+	return next
+}
+
+// Run sends a message and then the messages it leads to, as the program
+// would: a screen change, back, quit.
+func (app *App) Run(msg tea.Msg) {
+	for msg != nil {
+		msg = app.Send(msg)
 	}
 }
 
 // updateScreen passes a key press or a paste to the screen shown.
-func (app *App) updateScreen(msg tea.Msg) {
+func (app *App) updateScreen(msg tea.Msg) tea.Msg {
 	if cur := app.byID[app.current]; cur.handlesKeys {
-		cur.send(msg)
+		return cur.send(msg)
 	}
+	return nil
 }
 
-func (app *App) keyPress(k tea.KeyPressMsg) {
+func (app *App) keyPress(k tea.KeyPressMsg) tea.Msg {
 	cur := app.byID[app.current]
-	if k.Text == "" || !cur.typing() {
+	if k.String() == quitKey && !bindsKey(app.a.doc.Keys, quitKey) && !bindsKey(cur.screen.Keys, quitKey) {
+		return tea.QuitMsg{}
+	}
+	if !cur.takesKey(k) {
 		for _, b := range app.keys {
-			if key.Matches(k, b.k) {
-				switch b.b.Action {
-				case doc.ActionQuit:
-					app.Quit = true
-				case doc.ActionBack:
-					app.back()
-				case doc.ActionScreen:
-					app.show(b.b.Target)
-				case doc.ActionFocusNext:
-					cur.setFocus(cur.focus + 1)
-				case doc.ActionFocusPrev:
-					cur.setFocus(cur.focus - 1)
-				}
-				return
+			if !key.Matches(k, b.k) {
+				continue
 			}
-		}
-		for _, b := range cur.keys {
-			if navAction(b.b.Action) && key.Matches(k, b.k) {
-				switch b.b.Action {
-				case doc.ActionQuit:
-					app.Quit = true
-				case doc.ActionBack:
-					app.back()
-				case doc.ActionScreen:
-					app.show(b.b.Target)
-				}
-				return
+			switch b.b.Action {
+			case doc.ActionQuit:
+				return tea.QuitMsg{}
+			case doc.ActionBack:
+				return backMsg{}
+			case doc.ActionScreen:
+				return showScreenMsg{b.b.Target}
+			case doc.ActionFocusNext:
+				cur.focusNext()
+			case doc.ActionFocusPrev:
+				cur.focusPrev()
 			}
+			return nil
 		}
 	}
-	app.updateScreen(k)
+	return app.updateScreen(k)
 }
 
 func (app *App) show(id string) {
+	if id == app.current {
+		return
+	}
 	app.history = append(app.history, app.current)
 	app.current = id
 }
@@ -511,10 +669,19 @@ func (app *App) back() {
 // screen shown, or "".
 func (app *App) Focus() string {
 	s := app.byID[app.current]
-	if len(s.stops) == 0 {
+	if s.focus < 0 {
 		return ""
 	}
 	return s.stops[s.focus].path
+}
+
+// FocusLabel names the widget that has the keyboard on the screen shown.
+func (app *App) FocusLabel() string {
+	s := app.byID[app.current]
+	if s.focus < 0 {
+		return ""
+	}
+	return app.a.focusLabel(s.stops[s.focus])
 }
 
 // Render draws the screen shown, as the generated app's View does.
@@ -523,4 +690,70 @@ func (app *App) Render() (*RenderResult, error) {
 	c := app.a.context(nil)
 	view, boxes := c.screen(s)
 	return c.result(view, boxes, s.width, s.height), nil
+}
+
+// resolveFocus finds the node a focus path leads to on a screen: each ID
+// but the last is an instance, the last a widget of a focusable kind. It
+// returns nil when the path leads nowhere.
+func (a *analysis) resolveFocus(s *doc.Screen, path string) *doc.Node {
+	ids := splitPath(path)
+	roots := append([]*doc.Node{s.Root}, s.Overlays...)
+	find := func(roots []*doc.Node, id string) *doc.Node {
+		var found *doc.Node
+		for _, r := range roots {
+			doc.Walk(r, func(n *doc.Node) bool {
+				if n.ID == id {
+					found = n
+				}
+				return found == nil && n.Kind != "instance"
+			})
+		}
+		return found
+	}
+	for i, id := range ids {
+		n := find(roots, id)
+		if n == nil {
+			return nil
+		}
+		if i == len(ids)-1 {
+			k := a.reg.Kind(n.Kind)
+			if k == nil || k.Widget == nil || !k.Widget.Focusable {
+				return nil
+			}
+			return n
+		}
+		if n.Kind != "instance" {
+			return nil
+		}
+		c := a.doc.Component(instanceRef(n))
+		if c == nil {
+			return nil
+		}
+		roots = []*doc.Node{c.Root}
+	}
+	return nil
+}
+
+// Normalize drops what a document holds that leads nowhere: the focus
+// paths of a screen that no longer reach a widget (after a block moved
+// into a component, was detached or deleted) and repeated ones. It
+// reports whether it changed the document.
+func Normalize(reg *Registry, d *doc.Document) bool {
+	a := analyze(reg, d)
+	changed := false
+	for _, s := range d.Screens {
+		var keep []string
+		seen := map[string]bool{}
+		for _, p := range s.Focus {
+			if !seen[p] && a.resolveFocus(s, p) != nil {
+				keep = append(keep, p)
+			}
+			seen[p] = true
+		}
+		if len(keep) != len(s.Focus) {
+			s.Focus = keep
+			changed = true
+		}
+	}
+	return changed
 }
