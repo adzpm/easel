@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -321,4 +322,29 @@ func TestCameToRestFiresOnce(t *testing.T) {
 	if flips != 1 || st.events.Load() != 1 || st.rested.Load() != 3 {
 		t.Fatalf("the panel flipped %d times, %d came-to-rest events counted over %d rests: want 1, 1 over 3", flips, st.events.Load(), st.rested.Load())
 	}
+}
+
+// TestListKeepsItsHeight: a list shorter than its title, its help and "No
+// items." draws no taller than its height (Bubbles v2.2.2 draws them all;
+// see listView), in the core and in the program: a spring sizing a list
+// passes through such heights.
+func TestListKeepsItsHeight(t *testing.T) {
+	var lists []string
+	for h := 1; h <= 6; h++ {
+		lists = append(lists, fmt.Sprintf(`{"id":"l%d","kind":"itemlist","props":{"width":{"mode":"fixed","value":16},"height":{"mode":"fixed","value":%d}}}`, h, h))
+	}
+	d := mustDoc(t, `{"format":"easel","version":5,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"container","props":{"direction":"row","gap":1},"children":[`+strings.Join(lists, ",")+`]}}]}`)
+	r, err := Render(Builtin, d, RenderRequest{Screen: "s", Width: 120, Height: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for h := 1; h <= 6; h++ {
+		if b, _ := boxOf(r, fmt.Sprintf("l%d", h)); b.H != h {
+			t.Errorf("a list %d high is %d high", h, b.H)
+		}
+	}
+	if testing.Short() {
+		return
+	}
+	checkRuns(t, d, []run{{name: "lists", start: "s", events: seq(resize(120, 20), keys("down", "/"), typed("x"))}})
 }

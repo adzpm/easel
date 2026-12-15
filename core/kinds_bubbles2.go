@@ -85,7 +85,9 @@ func registerItemList(r *Registry) {
 		},
 		sizeOn:  func(*box) (bool, bool) { return true, true },
 		sizeOps: sizeBoth[T](func(t *T, n int) { t.SetWidth(n) }, func(t *T, n int) { t.SetHeight(n) }),
-		view:    plainView[T](func(t *T) string { return t.View() }),
+		view: func(*Leaf) (string, func(*T) string) {
+			return declTok("listView") + "(\x00)", listView
+		},
 		evs: []*eventImpl{{
 			spec:    EventSpec{Name: "chosen", Label: "Item chosen", Keys: []string{"enter"}, Value: "the chosen item", Help: "Enter chooses the item under the cursor while the list has the keyboard (and is not filtering)."},
 			trigger: onKey, param: "item", typ: declTok("listItem"),
@@ -101,7 +103,7 @@ func registerItemList(r *Registry) {
 				return ok && !t.SettingFilter()
 			},
 		}},
-		declsOf: func(Props) []decl { return []decl{listItemDecl} },
+		declsOf: func(Props) []decl { return []decl{listItemDecl, listViewDecl} },
 	}
 	r.Register(&Kind{
 		Name: "itemlist", Label: "List", Category: "Data", Icon: "☰", Palette: true, Word: "list",
@@ -628,6 +630,36 @@ func registerStopwatch(r *Registry) {
 		Widget: &Widget{Package: "charm.land/bubbles/v2/stopwatch", Type: "stopwatch.Model", impl: w},
 	})
 }
+
+// listView is what a list shows, cut to its height: Bubbles v2.2.2's list
+// draws its title, its help and "No items." whatever its height, so a list
+// shorter than those (a few lines, as a spring sizing it passes through)
+// draws taller than its height. The export does the same (listViewDecl).
+func listView(l *list.Model) string {
+	v := l.View()
+	if h := l.Height(); h > 0 {
+		if lines := strings.Split(v, "\n"); len(lines) > h {
+			v = strings.Join(lines[:h], "\n")
+		}
+	}
+	return v
+}
+
+var listViewDecl = decl{key: "listView", name: "listView", shared: true, code: func(name string) string {
+	return fmt.Sprintf(`// %[1]s is what a list shows, cut to its height: Bubbles v2.2.2's list
+// draws its title, its help and "No items." whatever its height, so a short
+// list draws taller than its height. Drop this once fixed.
+func %[1]s(l list.Model) string {
+	v := l.View()
+	if h := l.Height(); h > 0 {
+		if lines := strings.Split(v, "\n"); len(lines) > h {
+			v = strings.Join(lines[:h], "\n")
+		}
+	}
+	return v
+}
+`, name)
+}}
 
 // ----- file picker -----
 

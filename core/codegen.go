@@ -494,6 +494,10 @@ func localName(id, kindWord string) string {
 			id += upperFirst(kindWord)
 		case strings.HasPrefix(id, "render") || strings.HasPrefix(id, "new"):
 			id = kindWord + upperCamel(id)
+		case globalShaped(id) && strings.HasSuffix(id, upperFirst(kindWord)):
+			// Its kind's word would keep the shape (a form named "Deploy
+			// form" is deployForm, as the form types end): another word.
+			id += "Widget"
 		case globalShaped(id):
 			id += upperFirst(kindWord)
 		default:

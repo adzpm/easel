@@ -310,7 +310,7 @@
             {
               "id": "n_form",
               "kind": "form",
-              "name": "Deploy form",
+              "name": "Checklist",
               "props": {
                 "theme": "catppuccin",
                 "width": {
