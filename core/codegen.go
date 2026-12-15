@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -77,11 +78,18 @@ type generator struct {
 	keyKinds   []*Kind
 	// screenConsts are the screenID constants by screen ID.
 	screenConsts map[string]string
+	// placed holds the components the screens place, directly or through
+	// other components: only those are exported.
+	placed map[string]bool
+	// wired caches wiredBindings by screen.
+	wired map[*doc.Screen]map[*doc.Binding]bool
 	// declNames are the names of the package-level declarations widgets
 	// need, by their key (see decl), and shared holds the code of those
-	// shared by the project, for widgets.go.
+	// shared by the project, for widgets.go: each is written only when the
+	// other files use one of its keys (declUsed, see resolveDecls).
 	declNames map[string]string
-	shared    []string
+	shared    []sharedDecl
+	declUsed  map[string]bool
 	// layout holds the code of the core/fill functions the export uses,
 	// for layout.go.
 	layout []string
@@ -114,6 +122,31 @@ func Generate(reg *Registry, d *doc.Document) (*Export, error) {
 	return nil, errors.New("easel could not settle the Go names of this design (please report it)")
 }
 
+// placedComponents returns the components the screens of a document place,
+// directly or through other components.
+func placedComponents(d *doc.Document) map[string]bool {
+	out := map[string]bool{}
+	var visit func(n *doc.Node) bool
+	visit = func(n *doc.Node) bool {
+		if n.Kind == "instance" {
+			id := instanceRef(n)
+			if c := d.Component(id); c != nil && !out[id] {
+				out[id] = true
+				doc.Walk(c.Root, visit)
+			}
+			return false
+		}
+		return true
+	}
+	for _, s := range d.Screens {
+		doc.Walk(s.Root, visit)
+		for _, o := range s.Overlays {
+			doc.Walk(o, visit)
+		}
+	}
+	return out
+}
+
 func sameSet(a, b map[string]bool) bool {
 	if len(a) != len(b) {
 		return false
@@ -137,7 +170,7 @@ var appGlobals = []string{"main", "app", "newApp", "screenID", "screenFlags", "a
 
 func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Export, map[string]bool, error) {
 	g := &generator{reg: reg, doc: d, global: map[string]bool{}, forbidden: forbidden, styleOf: map[string]string{},
-		compFunc: map[string]string{}, compBase: map[string]string{}, compModel: map[string]*modelInfo{}, a: analyze(reg, d), widgets: map[string]widgetRef{}, keyHelpers: map[string]string{}, screenConsts: map[string]string{}, declNames: map[string]string{}}
+		compFunc: map[string]string{}, compBase: map[string]string{}, compModel: map[string]*modelInfo{}, a: analyze(reg, d), widgets: map[string]widgetRef{}, keyHelpers: map[string]string{}, screenConsts: map[string]string{}, declNames: map[string]string{}, placed: placedComponents(d), wired: map[*doc.Screen]map[*doc.Binding]bool{}, declUsed: map[string]bool{}}
 	for _, name := range appGlobals {
 		g.global[name] = true
 	}
@@ -172,10 +205,13 @@ func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Expor
 		g.screenConsts[s.ID] = info.Const
 	}
 
-	if len(d.Components) > 0 {
+	if len(g.placed) > 0 {
+		// Components no screen places are left out: nothing would use them.
 		e := g.newEmitter("", "")
 		for _, c := range d.Components {
-			e.component(c)
+			if g.placed[c.ID] {
+				e.component(c)
+			}
 		}
 		src, err := e.file(d.Name, "")
 		if err != nil {
@@ -206,8 +242,14 @@ func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Expor
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(g.shared) > 0 {
-		src, err := goFile(d.Name, g.resolveDecls("// The types the widgets of the screens share.\n\n"+strings.Join(g.shared, "\n")))
+	var shared []string
+	for _, sd := range g.shared {
+		if slices.ContainsFunc(sd.keys, func(k string) bool { return g.declUsed[k] }) {
+			shared = append(shared, sd.code)
+		}
+	}
+	if len(shared) > 0 {
+		src, err := goFile(d.Name, g.resolveDecls("// The types the widgets of the screens share.\n\n"+strings.Join(shared, "\n")))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -220,10 +262,11 @@ func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Expor
 		}
 		ex.Files = append(ex.Files, File{Path: "layout.go", Content: src})
 	}
+	ex.Files = append(ex.Files, File{Path: "main.go", Content: mainSrc})
+	gomod, gosum := goModFiles(mod, importsOf(ex.Files))
 	ex.Files = append(ex.Files,
-		File{Path: "main.go", Content: mainSrc},
-		File{Path: "go.mod", Content: goMod(mod)},
-		File{Path: "go.sum", Content: goSum},
+		File{Path: "go.mod", Content: gomod},
+		File{Path: "go.sum", Content: gosum},
 		File{Path: "README.md", Content: exportReadme(d.Name, mod, ex.Screens, ex.Files)},
 	)
 	sort.SliceStable(ex.Files, func(i, j int) bool { return fileOrder(ex.Files[i].Path) < fileOrder(ex.Files[j].Path) })
@@ -985,7 +1028,12 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 		nf := len(fills)
 		for i, s := range fills {
 			var share string
+			r, constant := strconv.Atoi(rest)
 			switch {
+			case constant == nil:
+				// A fixed size: the shares are constants (an expression of
+				// constants is what staticcheck flags).
+				share = strconv.Itoa(r*(i+1)/nf - r*i/nf)
 			case nf == 1:
 				share = rest
 			case i == 0:
@@ -995,7 +1043,7 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 			default:
 				share = fmt.Sprintf("%s*%d/%d-%s*%d/%d", rest, i+1, nf, rest, i, nf)
 			}
-			if nf > 1 && rest != "rest" && !isIdent(rest) {
+			if nf > 1 && constant != nil && rest != "rest" && !isIdent(rest) {
 				share = "(" + share + ")"
 			}
 			ca := ""
@@ -1309,7 +1357,7 @@ func (e *Emitter) declare(n *doc.Node, ds []decl) {
 		if d.shared {
 			name := g.globalName(d.name)
 			g.declNames[d.key] = name
-			g.shared = append(g.shared, d.code(name))
+			g.shared = append(g.shared, sharedDecl{keys: []string{d.key}, code: d.code(name)})
 			continue
 		}
 		name := g.globalName(e.styleBase(n, false) + d.name)
@@ -1380,11 +1428,13 @@ func (g *generator) useReplies() string {
 		}
 	}
 	for _, c := range g.doc.Components {
-		doc.Walk(c.Root, visit)
+		if g.placed[c.ID] {
+			doc.Walk(c.Root, visit)
+		}
 	}
 	reply, routed, replyTo := g.globalName("reply"), g.globalName("routed"), g.globalName("replyTo")
 	g.declNames["reply"], g.declNames["routed"], g.declNames["replyTo"] = reply, routed, replyTo
-	g.shared = append(g.shared, fmt.Sprintf(`// %[1]s is a message a widget's command answered with that carries no
+	g.shared = append(g.shared, sharedDecl{keys: []string{"reply", "routed", "replyTo"}, code: fmt.Sprintf(`// %[1]s is a message a widget's command answered with that carries no
 // address of its own (a list's filter matches), sent back to that widget:
 // to is its screen and its field, through the components that hold it.
 type %[1]s struct {
@@ -1433,17 +1483,25 @@ func (r %[2]s) run() tea.Msg {
 	}
 	return msg
 }
-`, reply, routed, replyTo, strings.Join(types, ", ")))
+`, reply, routed, replyTo, strings.Join(types, ", "))})
 	return declTok("replyTo")
 }
 
-// resolveDecls puts the names of the declarations into code (see declTok).
+// sharedDecl is a declaration of widgets.go and the keys it declares.
+type sharedDecl struct {
+	keys []string
+	code string
+}
+
+// resolveDecls puts the names of the declarations into code (see declTok),
+// and notes them as used.
 func (g *generator) resolveDecls(code string) string {
 	if !strings.Contains(code, "\x03") {
 		return code
 	}
 	parts := strings.Split(code, "\x03")
 	for i := 1; i < len(parts); i += 2 {
+		g.declUsed[parts[i]] = true
 		parts[i] = g.declNames[parts[i]]
 	}
 	return strings.Join(parts, "")

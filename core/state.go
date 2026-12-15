@@ -461,7 +461,9 @@ func (a *analysis) newScreen(s *doc.Screen) *screenState {
 			continue
 		}
 		for _, e := range st.events {
-			if e.b.b == b && e.ev.trigger == onKey {
+			// An event whose widget never has the keyboard never fires: the
+			// help leaves it out, as the export does (see wiredBindings).
+			if e.b.b == b && e.ev.trigger == onKey && e.stop >= 0 {
 				st.help = append(st.help, e.b)
 			}
 		}

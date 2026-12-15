@@ -33,6 +33,11 @@ func TestInvariantSeeds(t *testing.T) {
 		seeds = 4
 	}
 	base, _ := strconv.Atoi(os.Getenv("EASEL_SEED_BASE"))
+	// One seed in every lints the export (EASEL_LINT_EVERY, 8 by default).
+	every, _ := strconv.Atoi(os.Getenv("EASEL_LINT_EVERY"))
+	if every <= 0 {
+		every = 8
+	}
 	t.Logf("seeds %d to %d: replay one with EASEL_SEEDS=1 EASEL_SEED_BASE=<seed> go test -run TestInvariantSeeds ./core", base, base+seeds-1)
 	for i := range seeds {
 		seed := uint64(base + i)
@@ -61,7 +66,7 @@ func TestInvariantSeeds(t *testing.T) {
 				// Tea, where commands run in goroutines.
 				runs = append(runs, run{name: s.Name + " sweep", start: s.ID, events: evs, hold: holdSome(seed*131 + uint64(len(runs)))})
 			}
-			checkRuns(t, d, runs)
+			checkRunsLint(t, Builtin, d, runs, seed%uint64(every) == 0)
 		})
 	}
 }

@@ -238,6 +238,13 @@ func checkRuns(t *testing.T, d *doc.Document, runs []run) {
 // checkRunsWith is checkRuns with another registry, for tests of the
 // harness itself.
 func checkRunsWith(t *testing.T, reg *Registry, d *doc.Document, runs []run) {
+	checkRunsLint(t, reg, d, runs, true)
+}
+
+// checkRunsLint is checkRunsWith that runs golangci-lint on the export only
+// when lint is set: the seed sweep lints one seed in eight by default, to
+// keep it fast.
+func checkRunsLint(t *testing.T, reg *Registry, d *doc.Document, runs []run, lint bool) {
 	ex, err := Generate(reg, d)
 	if err != nil {
 		t.Fatal(err)
@@ -266,6 +273,14 @@ func checkRunsWith(t *testing.T, reg *Registry, d *doc.Document, runs []run) {
 	var fileList strings.Builder
 	for _, f := range files.sampleList() {
 		fmt.Fprintf(&fileList, "\t{%q, %d},\n", f.path, f.size)
+	}
+	// The program's own commands answer at once.
+	ownKinds := ""
+	if ex.decls["showScreen"] != "" {
+		ownKinds += "\n\tif ptr == reflect.ValueOf(showScreen(0)).Pointer() {\n\t\treturn \"\", 1\n\t}"
+	}
+	if ex.decls["goBack"] != "" {
+		ownKinds += "\n\tif ptr == reflect.ValueOf(goBack).Pointer() {\n\t\treturn \"\", 1\n\t}"
 	}
 	// A routed command (replyTo) answers at once when the command it wraps
 	// does: a method value holds its receiver after its code pointer.
@@ -330,10 +345,7 @@ var easel_commands = []struct {
 ` + kinds.String() + `}
 
 func easel_kind(cmd tea.Cmd) (string, int) {
-	ptr := reflect.ValueOf(cmd).Pointer()
-	if ptr == reflect.ValueOf(showScreen(0)).Pointer() || ptr == reflect.ValueOf(goBack).Pointer() {
-		return "", 1
-	}` + routedKind + `
+	ptr := reflect.ValueOf(cmd).Pointer()` + ownKinds + routedKind + `
 	name := runtime.FuncForPC(ptr).Name()
 	for _, c := range easel_commands {
 		if name == c.name || (c.name[len(c.name)-1] == '.' || c.name[len(c.name)-1] == '[') && len(name) > len(c.name) && name[:len(c.name)] == c.name {
@@ -493,6 +505,68 @@ func TestEaselBehaviour(t *testing.T) {
 	run("go", "vet", "./...")
 	run("go", "build", "-o", os.DevNull, ".")
 	run("go", "test", "-count=1", ".")
+	checkExportTools(t, ex, lint)
+}
+
+// checkExportTools checks what a developer may run on an export: go mod
+// tidy changes nothing (go.mod and go.sum list what it imports), and
+// golangci-lint with its default linters reports nothing. EASEL_LINT=1
+// (set in CI) makes a missing golangci-lint an error.
+func checkExportTools(t *testing.T, ex *Export, lint bool) {
+	t.Helper()
+	dir := t.TempDir()
+	for _, f := range ex.Files {
+		if err := os.WriteFile(filepath.Join(dir, f.Path), []byte(f.Content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tool := func(name string, args ...string) {
+		cmd := exec.Command(name, args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=", "GOTOOLCHAIN=local")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
+		}
+	}
+	tool("go", "mod", "tidy", "-diff")
+	// Lip Gloss's list and table take the names lglist and lgtable only in
+	// a file that imports Bubbles' list or table.
+	for _, f := range ex.Files {
+		if !strings.HasSuffix(f.Path, ".go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), f.Path, f.Content, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths := map[string]bool{}
+		for _, im := range file.Imports {
+			p, _ := strconv.Unquote(im.Path.Value)
+			paths[p] = true
+		}
+		for _, im := range file.Imports {
+			if im.Name == nil {
+				continue
+			}
+			p, _ := strconv.Unquote(im.Path.Value)
+			plain, ok := lipglossAliases[im.Name.Name]
+			if p != packages[im.Name.Name] {
+				t.Errorf("%s: import %s %q: an alias easel does not use", f.Path, im.Name.Name, p)
+			} else if ok && !paths[packages[plain]] {
+				t.Errorf("%s: imports %q as %s without %q", f.Path, p, im.Name.Name, packages[plain])
+			}
+		}
+	}
+	if !lint {
+		return
+	}
+	if _, err := exec.LookPath("golangci-lint"); err != nil {
+		if os.Getenv("EASEL_LINT") != "" {
+			t.Fatal("golangci-lint is not installed")
+		}
+		return
+	}
+	tool("golangci-lint", "run", "--no-config", "--allow-parallel-runners", "./...")
 }
 
 // harnessPackages are the packages the generated test can use, by name.

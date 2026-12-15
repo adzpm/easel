@@ -36,8 +36,9 @@ var packages = map[string]string{
 	"textinput": "charm.land/bubbles/v2/textinput",
 	"viewport":  "charm.land/bubbles/v2/viewport",
 	// Bubbles' list and table take the plain names: they are the widgets;
-	// Lip Gloss's static list and table are imported as lglist and
-	// lgtable.
+	// Lip Gloss's static list and table are imported as lglist and lgtable
+	// in a file that imports both, and as list and table otherwise (see
+	// unalias).
 	"list":       "charm.land/bubbles/v2/list",
 	"table":      "charm.land/bubbles/v2/table",
 	"paginator":  "charm.land/bubbles/v2/paginator",
@@ -59,38 +60,88 @@ func ExportPackages() []string {
 	return out
 }
 
-// usedPackages returns the names of the packages code refers to: the X of
+// packageRefs returns the names of the packages code refers to: the X of
 // every selector x.Y where x is a package name. Generated locals,
 // parameters and package-level names never take a package's name (see
 // reserved and globalShaped), so such an x is the package.
-func usedPackages(code string) (map[string]bool, error) {
+// It also returns the offsets in code of the package names of the
+// selectors.
+func packageRefs(code string) (map[string]bool, map[string][]int, error) {
+	const head = "package main\n\n"
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "", "package main\n\n"+code, parser.SkipObjectResolution)
+	f, err := parser.ParseFile(fset, "", head+code, parser.SkipObjectResolution)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	used := map[string]bool{}
+	at := map[string][]int{}
 	ast.Inspect(f, func(n ast.Node) bool {
 		if sel, ok := n.(*ast.SelectorExpr); ok {
 			if id, ok := sel.X.(*ast.Ident); ok && packages[id.Name] != "" {
 				used[id.Name] = true
+				at[id.Name] = append(at[id.Name], fset.Position(id.Pos()).Offset-len(head))
 			}
 		}
 		return true
 	})
-	return used, nil
+	return used, at, nil
+}
+
+// lipglossAliases are the names Lip Gloss's list and table take next to
+// Bubbles' list and table. A file that does not import the Bubbles one
+// imports Lip Gloss's under its own name.
+var lipglossAliases = map[string]string{"lglist": "list", "lgtable": "table"}
+
+// unalias renames lglist and lgtable to list and table in code that does
+// not use the Bubbles list and table, and returns the import path of each
+// name it uses.
+func unalias(code string) (string, map[string]string, error) {
+	used, at, err := packageRefs(code)
+	if err != nil {
+		return "", nil, err
+	}
+	paths := map[string]string{}
+	for n := range used {
+		paths[n] = packages[n]
+	}
+	var offs []int
+	rename := map[int]string{}
+	for alias, name := range lipglossAliases {
+		if !used[alias] || used[name] {
+			continue
+		}
+		for _, o := range at[alias] {
+			offs = append(offs, o)
+			rename[o] = alias
+		}
+		delete(paths, alias)
+		paths[name] = packages[alias]
+	}
+	if len(offs) == 0 {
+		return code, paths, nil
+	}
+	sort.Ints(offs)
+	var b strings.Builder
+	last := 0
+	for _, o := range offs {
+		alias := rename[o]
+		b.WriteString(code[last:o])
+		b.WriteString(lipglossAliases[alias])
+		last = o + len(alias)
+	}
+	b.WriteString(code[last:])
+	return b.String(), paths, nil
 }
 
 // goFile assembles a generated Go file: the header, the imports its code
 // uses, the code, formatted by gofmt.
 func goFile(design, code string) (string, error) {
-	used, err := usedPackages(code)
+	code, used, err := unalias(code)
 	if err != nil {
 		return "", fmt.Errorf("easel generated invalid Go (please report it): %w\n%s", err, code)
 	}
 	var std, other []string
-	for name := range used {
-		p := packages[name]
+	for name, p := range used {
 		if strings.Contains(strings.Split(p, "/")[0], ".") {
 			other = append(other, name)
 		} else {
@@ -98,7 +149,7 @@ func goFile(design, code string) (string, error) {
 		}
 	}
 	byPath := func(v []string) {
-		sort.Slice(v, func(i, j int) bool { return packages[v[i]] < packages[v[j]] })
+		sort.Slice(v, func(i, j int) bool { return used[v[i]] < used[v[j]] })
 	}
 	byPath(std)
 	byPath(other)
@@ -108,13 +159,13 @@ func goFile(design, code string) (string, error) {
 	if len(used) > 0 {
 		b.WriteString("import (\n")
 		for _, n := range std {
-			b.WriteString("\t" + strconv.Quote(packages[n]) + "\n")
+			b.WriteString("\t" + strconv.Quote(used[n]) + "\n")
 		}
 		if len(std) > 0 && len(other) > 0 {
 			b.WriteString("\n")
 		}
 		for _, n := range other {
-			p := packages[n]
+			p := used[n]
 			if p[strings.LastIndex(p, "/")+1:] != n && !strings.HasSuffix(p, "/"+n+"/v2") {
 				b.WriteString("\t" + n + " " + strconv.Quote(p) + "\n")
 			} else {
