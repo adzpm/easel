@@ -247,6 +247,15 @@ func (d *Document) Migrate() error {
 	if d.Version > Version {
 		return fmt.Errorf("document version %d is newer than this easel (version %d): update easel to open it", d.Version, Version)
 	}
+	switch {
+	case d.Version < strictFrom:
+		// Read as it was: what it did not know is dropped.
+		d.laterFields(true)
+	case d.Version < 5:
+		if name := d.laterFields(false); name != "" {
+			return fmt.Errorf("document version %d has a field it cannot have, %q: it may come from a newer easel that wrote the wrong version", d.Version, name)
+		}
+	}
 	if d.Version == 1 {
 		// Stage 1 exports quit on q and ctrl+c: keep that, as a binding.
 		ids := d.ids()
@@ -282,6 +291,50 @@ func (d *Document) Migrate() error {
 		d.Version = 5
 	}
 	return nil
+}
+
+// laterFields reports the first field of version 5 a document of an earlier
+// version holds ("" for none), and drops them all when drop is set: a
+// document before version 4 dropped what it did not know, as it is read.
+func (d *Document) laterFields(drop bool) string {
+	found := ""
+	note := func(name string) {
+		if found == "" {
+			found = name
+		}
+	}
+	d.walkAll(func(n *Node) {
+		if n.Motion != nil {
+			note("motion")
+			if drop {
+				n.Motion = nil
+			}
+		}
+	})
+	bindings := append([]*Binding(nil), d.Keys...)
+	for _, s := range d.Screens {
+		if s != nil {
+			bindings = append(bindings, s.Keys...)
+		}
+	}
+	for _, b := range bindings {
+		if b == nil {
+			continue
+		}
+		if b.Value != nil {
+			note("value")
+			if drop {
+				b.Value = nil
+			}
+		}
+		if b.Event != nil && b.Event.At != "" {
+			note("at")
+			if drop {
+				b.Event.At = ""
+			}
+		}
+	}
+	return found
 }
 
 // walkAll calls fn for every node of the document: its screens, their

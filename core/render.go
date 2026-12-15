@@ -768,10 +768,18 @@ func (c *RenderContext) place(n *doc.Node, aw, ah int, hasW, hasH bool, inh inhe
 	if b.moveW || b.moveH {
 		// A block a spring sizes is cut to its size, on the axes it has one:
 		// what it holds can be wider or taller than the block on the way.
-		if b.moveW || knownW {
+		// The outer size: its cells or its fixed size and its margins, or
+		// the space it fills (as the generated code writes it).
+		switch {
+		case fillW:
+			st = st.MaxWidth(aw)
+		case knownW:
 			st = st.MaxWidth(boxW + b.margin.H())
 		}
-		if b.moveH || knownH {
+		switch {
+		case fillH:
+			st = st.MaxHeight(ah)
+		case knownH:
 			st = st.MaxHeight(boxH + b.margin.V())
 		}
 	}

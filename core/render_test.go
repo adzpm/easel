@@ -81,13 +81,19 @@ func TestBoxesMatchRendering(t *testing.T) {
 }
 
 // movedAway returns whether a box is of a block its spring designs away
-// from its place (or inside one): it is cut at the edges of the place, or
-// of the screen for an overlay, and so are the boxes inside it.
+// from its place, or sizes (or inside one): it is cut at the edges of the
+// place, of the screen for an overlay, or of its size, and so are the
+// boxes inside it.
 func movedAway(s *doc.Screen, byID map[string]Box) func(b Box) bool {
 	moved := map[string]bool{}
 	for _, root := range append([]*doc.Node{s.Root}, s.Overlays...) {
 		doc.Walk(root, func(n *doc.Node) bool {
 			if mo := n.Motion; mo != nil && (mo.Prop == doc.MoveX || mo.Prop == doc.MoveY) && (mo.Value != 0 || n != s.Root && root == n) {
+				moved[n.ID] = true
+			}
+			// A block a spring sizes is cut to its size: what it holds can
+			// be cut with it.
+			if mo := n.Motion; mo != nil && (mo.Prop == doc.MoveWidth || mo.Prop == doc.MoveHeight) {
 				moved[n.ID] = true
 			}
 			return true
