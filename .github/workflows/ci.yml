@@ -12,6 +12,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # The Trivy release the scan runs, as in trivy.yml (see there).
+  TRIVY_VERSION: "v0.77.0"
+
 jobs:
   go:
     name: Go (vet, test, lint)
@@ -84,6 +88,7 @@ jobs:
           scan-ref: .
           severity: HIGH,CRITICAL
           exit-code: '1'
+          version: ${{ env.TRIVY_VERSION }}
 
   web:
     name: Web (check, lint, unit, browser, build, wasm size)
@@ -108,6 +113,14 @@ jobs:
         run: npm run wasm
       - name: Wasm size budgets (the core, and the Markdown renderer it loads later)
         run: npm run size
+      # The canvas and Play render Markdown with glamour.wasm, the exported
+      # program with native Glamour: the real binary, run under Node, must
+      # render a corpus (code in several languages, every style) as native
+      # Glamour does.
+      - name: The Markdown renderer draws what native Glamour draws
+        run: |
+          (cd .. && EASEL_MARKDOWN_CORPUS="$RUNNER_TEMP/markdown.json" go test -count=1 -run '^TestWriteMarkdownCorpus$' ./core)
+          node scripts/glamour-native.mjs "$RUNNER_TEMP/markdown.json"
       - name: Type check
         run: npm run check
       - name: Lint

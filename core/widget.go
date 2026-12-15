@@ -191,10 +191,13 @@ type widgetImpl interface {
 	// keyboard: Go code with fieldTok ("" for always) and the same check at
 	// run time; nil when it never does.
 	textWhen() *textCond
-	// replies tells the messages that answer the widget's own key handling
-	// and must reach it alone (a list's filter matches carry no ID): their
-	// Go types, and the check at run time.
-	replies() ([]string, func(tea.Msg) bool)
+	// replies reports whether the messages the widget's commands give are
+	// addressed back to it (see isReply): every kind's are, unless each of
+	// them carries the widget's own ID, which Bubbles checks (a spinner's
+	// ticks). A message without one (a list's filter matches, a text input's
+	// clipboard paste, Huh's moves between fields) would otherwise reach
+	// every widget that takes it, on every screen.
+	replies() bool
 	// events are the widget's events, and verbs what a binding can tell it
 	// to do.
 	events() []*eventImpl
@@ -239,10 +242,6 @@ type widgetImpl interface {
 	// Widget.Type, or a type generated for the node (a form), with declTok
 	// for its name.
 	typeOf(p Props) string
-	// replyPkg is the Go package whose messages are all replies of the
-	// widget (Huh's: moving between fields carries no form of its own), or
-	// "".
-	replyPkg() string
 }
 
 // keyCond tells whether a running widget keeps a key: Go code with fieldTok
@@ -386,10 +385,11 @@ type widgetOf[T any] struct {
 	keys *ownKeys[T]
 	// text is when the widget takes typed text; nil: never.
 	text *cond[T]
-	// replyTypes and isReply describe the messages that answer the widget's
-	// own key handling (see widgetImpl.replies).
-	replyTypes []string
-	isReply    func(tea.Msg) bool
+	// selfAddressed: no message the widget's commands give needs an
+	// address, because each carries the widget's ID, which Bubbles checks (a
+	// spinner's ticks, a file picker's listing), or it gives none (a
+	// viewport). Every other kind's are addressed (see widgetImpl.replies).
+	selfAddressed bool
 	// evs are the widget's events, verbList its verbs and declsOf its
 	// declarations.
 	evs      []*eventImpl
@@ -403,9 +403,6 @@ type widgetOf[T any] struct {
 	typeFor func(p Props) string
 	// typ is the kind's Go type (Widget.Type), set at registration.
 	typ string
-	// replyPackage is the package whose messages are replies (see
-	// widgetImpl.replyPkg).
-	replyPackage string
 
 	claim *keyClaim
 }
@@ -563,9 +560,7 @@ func (w *widgetOf[T]) textWhen() *textCond {
 	return &textCond{code: w.text.code, fn: func(l live) bool { return fn(&l.(*liveOf[T]).v) }}
 }
 
-func (w *widgetOf[T]) replies() ([]string, func(tea.Msg) bool) { return w.replyTypes, w.isReply }
-
-func (w *widgetOf[T]) replyPkg() string { return w.replyPackage }
+func (w *widgetOf[T]) replies() bool { return !w.selfAddressed }
 
 func (w *widgetOf[T]) keyTest() *keyCond {
 	if w.keysWhen == nil {

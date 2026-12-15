@@ -2,6 +2,8 @@ package core
 
 import (
 	"encoding/json"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -9,12 +11,13 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/dlclark/regexp2"
 
+	"github.com/adzpm/easel/core/doc"
 	"github.com/adzpm/easel/core/markdown"
 )
 
 // The tests render Markdown natively, with the real Glamour, as the
-// exported program does (TestBrowserPathRendersLikeNative checks the
-// browser's round trip against this).
+// exported program does (TestAskingTheHostDrawsLikeRenderingInPlace checks
+// the browser's round trip against this).
 func init() {
 	defaultRenderer = nativeMarkdown
 	endlessRegexpClock()
@@ -40,9 +43,8 @@ func nativeMarkdown(r ExternalRequest) (string, bool) {
 }
 
 // browserRender renders what a frame misses the way the editor does in the
-// browser: the requests go to the second binary as JSON
-// (cmd/wasm-glamour), which renders each with core/markdown, and the
-// content comes back by key.
+// browser, natively: the requests go as JSON to what cmd/wasm-glamour runs
+// (core/markdown), and the content comes back by key.
 func browserRender(t *testing.T, missing []ExternalRequest, into map[string]string) {
 	t.Helper()
 	b, err := json.Marshal(missing)
@@ -64,13 +66,15 @@ func browserRender(t *testing.T, missing []ExternalRequest, into map[string]stri
 	}
 }
 
-// TestBrowserPathRendersLikeNative: the browser's path (the core asking for
-// the Markdown it misses, the second binary rendering it, the core drawing
-// again with it) draws what the native path (the real Glamour called
-// directly, as the invariant runs it) draws: every screen of the samples at
-// three sizes, and Play sessions of the forms sample, Markdown in a
-// viewport scrolled.
-func TestBrowserPathRendersLikeNative(t *testing.T) {
+// TestAskingTheHostDrawsLikeRenderingInPlace: the core's path for the
+// browser (a frame lists the Markdown it misses, the host renders it, and the
+// core draws again with the content by key) draws what rendering in place
+// draws: every screen of the samples at three sizes, and Play sessions of the
+// forms sample, Markdown in a viewport scrolled. The host here renders with
+// core/markdown natively, as the second binary does in the browser; that the
+// real glamour.wasm renders what native Glamour renders is checked in CI
+// (TestWriteMarkdownCorpus and web/scripts/glamour-native.mjs).
+func TestAskingTheHostDrawsLikeRenderingInPlace(t *testing.T) {
 	for name, d := range loadSamples(t) {
 		for _, s := range d.Screens {
 			for _, size := range [][2]int{{80, 24}, {120, 40}, {44, 14}} {
@@ -166,5 +170,101 @@ func TestViewportContentTakesMarkdown(t *testing.T) {
 		if err := Builtin.Validate(d); (err == nil) != ok {
 			t.Errorf("%s: %v", content, err)
 		}
+	}
+}
+
+// markdownCorpus is Markdown in every style at two widths: code blocks with
+// comments in several languages (the colours of code are where renderers
+// can differ), the samples' blocks, and the bits random documents use.
+func markdownCorpus(t *testing.T) []markdown.Args {
+	t.Helper()
+	code := []string{
+		"```go\nfunc main() {\n\t// say hello\n\tx := 1 + 2 // sum\n\tif x > 0 {\n\t\tfmt.Println(\"hello\", x)\n\t}\n}\n```",
+		"```python\ndef f(x):\n    # a comment\n    return x ** 2  # square\n```",
+		"```rust\nfn main() {\n    // comment\n    println!(\"{}\", 1u8);\n}\n```",
+		"```js\n// comment\nconst a = /re+/g; let b = `t${a}`;\n```",
+		"```sh\n# list\necho \"$HOME\" | grep -v x # done\n```",
+		"```json\n{\"a\": 1, \"b\": [true, null], \"c\": \"s\"}\n```",
+		"```yaml\n# config\na: 1\nb: [x, y]\n```",
+		"```sql\n-- rows\nSELECT a, count(*) FROM t WHERE b > 2 GROUP BY a;\n```",
+		"```c\n/* block */\nint main(void) { return 0; } // end\n```",
+		"```diff\n- old\n+ new\n```",
+		"```\nno language\n```",
+	}
+	var sources []string
+	sources = append(sources, code...)
+	sources = append(sources, markdownSamples...)
+	for _, d := range loadSamples(t) {
+		for _, s := range d.Screens {
+			doc.Walk(s.Root, func(n *doc.Node) bool {
+				if n.Kind == "markdown" {
+					if src, ok := n.Props["source"].(string); ok {
+						sources = append(sources, src)
+					}
+				}
+				return true
+			})
+		}
+	}
+	var out []markdown.Args
+	for _, src := range sources {
+		for _, style := range glamourStyles {
+			for _, width := range []int{60, 24} {
+				out = append(out, markdown.Args{Source: src, Style: style.Value, Width: width})
+			}
+		}
+	}
+	return out
+}
+
+// TestMarkdownRendersAlike: each block of the corpus renders to one result
+// however many times it is rendered, each time with a renderer of its own,
+// as the canvas, Play and the exported program each make theirs. (Glamour's
+// default code formatter picks between equally near colours in a map's
+// random order; see renderMarkdown.)
+func TestMarkdownRendersAlike(t *testing.T) {
+	for _, a := range markdownCorpus(t) {
+		first := markdown.Render(a)
+		for range 12 {
+			if got := markdown.Render(a); got != first {
+				t.Fatalf("%s at %d: two renders differ:\n%q\n%q", a.Style, a.Width, first, got)
+			}
+		}
+	}
+}
+
+// TestWriteMarkdownCorpus writes, when EASEL_MARKDOWN_CORPUS names a file,
+// the corpus as the core asks the second binary for it, with what native
+// Glamour renders: web/scripts/glamour-native.mjs runs the real glamour.wasm
+// on it and compares (in CI).
+func TestWriteMarkdownCorpus(t *testing.T) {
+	path := os.Getenv("EASEL_MARKDOWN_CORPUS")
+	if path == "" {
+		t.Skip("EASEL_MARKDOWN_CORPUS is not set")
+	}
+	type entry struct {
+		Key    string         `json:"key"`
+		Module string         `json:"module"`
+		Args   map[string]any `json:"args"`
+		Want   string         `json:"want"`
+	}
+	var out []entry
+	for i, a := range markdownCorpus(t) {
+		b, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var args map[string]any
+		if err := json.Unmarshal(b, &args); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, entry{Key: strconv.Itoa(i), Module: markdown.Module, Args: args, Want: markdown.RenderArgs(args)})
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -32,9 +32,7 @@ import (
 // placed twice has two forms with two sets of values, and nothing is
 // package-level state.
 
-// huhPkg is the import path of Huh: every message of its own package is a
-// reply of the form whose command gave it (moving between fields and groups
-// carries no form of its own).
+// huhPkg is the import path of Huh.
 const huhPkg = "charm.land/huh/v2"
 
 // Limits of forms.
@@ -367,7 +365,9 @@ func registerForm(r *Registry) {
 			if t.plan.multi && formDrops(t.form, t.keys, msg) {
 				return nil
 			}
+			quit := yieldQuit(t.form, t.keys, msg)
 			form, cmd := t.form.Update(msg)
+			t.keys.Quit.SetEnabled(quit)
 			if f, ok := form.(*huh.Form); ok {
 				t.form = f
 			}
@@ -377,10 +377,8 @@ func registerForm(r *Registry) {
 			code: declTok("formKeeps") + "(\x00.form, \x00.keys, msg)",
 			fn:   func(t *T, k tea.KeyPressMsg) bool { return formKeeps(t.form, t.keys, k) },
 		},
-		isReply:      func(msg tea.Msg) bool { return msg != nil && reflect.TypeOf(msg).PkgPath() == huhPkg },
-		replyPackage: huhPkg,
-		sizeOn:       func(*box) (bool, bool) { return true, true },
-		always:       true,
+		sizeOn: func(*box) (bool, bool) { return true, true },
+		always: true,
 		sizeOps: func(_ Props, width, height dim) []op[T] {
 			var out []op[T]
 			if width.ok {
@@ -1103,12 +1101,14 @@ func optionsCode(opts []option) string {
 // Keys.
 
 // formKeeps reports whether a form that has the keyboard keeps a key (the
-// generated formKeeps does the same; see formKeepsDecl): typed text while
+// generated formKeeps does the same; see useFormKeeps): typed text while
 // its focused field takes text; the keys of that field's help, which Huh
 // turns on and off as the field changes (tab at its last field and
 // shift+tab at its first are off, so they reach the screen's bindings and
 // move the keyboard on); its other keys in the form's key map and those of
-// the Bubbles widget inside it, on or off; and its abort key.
+// the Bubbles widget inside it, while the field acts on them (a file
+// picker's only while it is open, a select's half pages unless it is
+// inline); and its abort key.
 func formKeeps(form *huh.Form, keys *huh.KeyMap, msg tea.KeyPressMsg) bool {
 	if form.State != huh.StateNormal {
 		return false
@@ -1135,7 +1135,14 @@ func formKeeps(form *huh.Form, keys *huh.KeyMap, msg tea.KeyPressMsg) bool {
 			}
 			other = innerBindings(textinputKeyMap)
 		}
-		other = append(other, keyFields(keys, formExtras["formselect"])...)
+		// Huh turns an inline select's left and right on (see Select.Inline):
+		// it moves one option at a time, so its half pages do nothing.
+		inline := helpOn(form, keys.Select.Left)
+		for _, f := range formExtras["formselect"] {
+			if !inline || !strings.Contains(f, "HalfPage") {
+				other = append(other, keyFields(keys, []string{f})...)
+			}
+		}
 	case *huh.MultiSelect[string]:
 		if field.GetFiltering() {
 			if msg.Text != "" {
@@ -1145,7 +1152,11 @@ func formKeeps(form *huh.Form, keys *huh.KeyMap, msg tea.KeyPressMsg) bool {
 		}
 		other = append(other, keyFields(keys, formExtras["formmultiselect"])...)
 	case *huh.FilePicker, *pickerField:
-		other = keyFields(keys, formExtras["formfilepicker"])
+		// Huh turns Close on while the picker is open (see setPicking): its
+		// other keys move through the files it shows.
+		if helpOn(form, keys.FilePicker.Close) {
+			other = keyFields(keys, formExtras["formfilepicker"])
+		}
 	case *huh.Confirm:
 		other = keyFields(keys, formExtras["formconfirm"])
 	case *huh.Note:
@@ -1154,6 +1165,19 @@ func formKeeps(form *huh.Form, keys *huh.KeyMap, msg tea.KeyPressMsg) bool {
 	for _, b := range other {
 		if slices.Contains(b.Keys(), msg.String()) {
 			return true
+		}
+	}
+	return false
+}
+
+// helpOn reports whether the focused field of a form has a key of its help
+// on: Huh keeps a copy of the form's key map in each field and turns the
+// keys on and off there, as the field changes, so the field's help (its
+// KeyBinds) is where its state shows.
+func helpOn(form *huh.Form, b key.Binding) bool {
+	for _, l := range form.KeyBinds() {
+		if slices.Equal(l.Keys(), b.Keys()) && l.Help() == b.Help() {
+			return l.Enabled()
 		}
 	}
 	return false
@@ -1330,13 +1354,27 @@ func (a *analysis) showGroups(m *modelState, sel string) bool {
 	return moved
 }
 
+// yieldQuit turns the form's abort key off for a key press its focused
+// field takes itself, as its live help says (esc ends a select's filter, and
+// closes an open file picker): Huh reads the abort key first and would abort
+// the whole form. It returns whether the abort key was on, to turn it back
+// after the key. The generated form's Update does the same.
+func yieldQuit(form *huh.Form, keys *huh.KeyMap, msg tea.Msg) bool {
+	on := keys.Quit.Enabled()
+	if k, ok := msg.(tea.KeyPressMsg); ok && on && key.Matches(k, keys.Quit) && key.Matches(k, form.KeyBinds()...) {
+		keys.Quit.SetEnabled(false)
+	}
+	return on
+}
+
 // formDrops reports whether a form drops a message instead of passing it to
 // Huh: a key that would toggle the option under a multi-select's cursor
 // while the cursor is on no option. Huh v2.0.3 moves that cursor below zero
 // when an arrow key moves it while a filter matches nothing, and keeps it
 // there when the filter ends; the toggle then indexes the options with it
-// and panics. The export does the same (see formDropsDecl); drop both once
-// Huh is fixed.
+// and panics (charmbracelet/huh#849, fixed by charmbracelet/huh#852). The
+// export does the same (see formDecls); drop both once a Huh release has
+// the fix.
 func formDrops(form *huh.Form, keys *huh.KeyMap, msg tea.Msg) bool {
 	k, ok := msg.(tea.KeyPressMsg)
 	if !ok || form.State != huh.StateNormal {

@@ -351,7 +351,7 @@ func (g *randomDoc) part(kind string) *doc.Node {
 // code, tables, links, emoji, and text a terminal would act on.
 var markdownSamples = []string{
 	"# Title", "## Sub *title*", "Some **bold** and _italic_ text.", "- one\n- two\n  - nested", "1. first\n2. second",
-	"> a quote", "```go\nfmt.Println(\"hi\")\n```", "`code`", "| a | b |\n|---|---|\n| 1 | 2 |", "[link](https://charm.land)",
+	"> a quote", "```go\nfmt.Println(\"hi\")\n```", "```go\n// a comment\nx := 1 // and another\n```", "```python\n# a comment\nprint(1)  # and another\n```", "`code`", "| a | b |\n|---|---|\n| 1 | 2 |", "[link](https://charm.land)",
 	":smile: :rocket:", "---", "日本語のテキスト", "line\nbreak", "\x1b[31mred\x1b[0m", "tab\there", "", "a very long line of words that wraps at the width of the block and goes on",
 }
 

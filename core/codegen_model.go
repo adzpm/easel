@@ -227,7 +227,7 @@ func (e *Emitter) updateAllBody(mi *modelInfo, prefix string) string {
 		f := mi.field[n]
 		lines := append([]string{"var cmd tea.Cmd", fmt.Sprintf("m.%[1]s, cmd = m.%[1]s.Update(msg)", f)}, e.afterUpdate(n, "m."+f)...)
 		if e.gen.hasReplies(n) {
-			lines = append(lines, "cmd = "+e.gen.useReplies()+"("+e.gen.replyAddr(prefix+f, "")+", cmd)")
+			lines = append(lines, "cmd = "+e.gen.wrapReplies(n)+"("+e.gen.replyAddr(prefix+f, "")+", cmd)")
 		}
 		return strings.Join(append(lines, "return m, cmd"), "\n\t")
 	}
@@ -236,11 +236,20 @@ func (e *Emitter) updateAllBody(mi *modelInfo, prefix string) string {
 		lines = append(lines, fmt.Sprintf("m.%[1]s, cmds[%[2]d] = m.%[1]s.Update(msg)", mi.field[n], i))
 		lines = append(lines, e.afterUpdate(n, "m."+mi.field[n])...)
 		if e.gen.hasReplies(n) {
-			lines = append(lines, fmt.Sprintf("cmds[%d] = %s(%s, cmds[%[1]d])", i, e.gen.useReplies(), e.gen.replyAddr(prefix+mi.field[n], "")))
+			lines = append(lines, fmt.Sprintf("cmds[%d] = %s(%s, cmds[%[1]d])", i, e.gen.wrapReplies(n), e.gen.replyAddr(prefix+mi.field[n], "")))
 		}
 	}
 	lines = append(lines, "return m, tea.Batch(cmds...)")
 	return strings.Join(lines, "\n\t")
+}
+
+// wrapReplies is what wraps the command of a node with replies: replyTo for
+// a widget, replyThrough for a component placed by an instance.
+func (g *generator) wrapReplies(n *doc.Node) string {
+	if n.Kind == "instance" {
+		return g.useReplyThrough()
+	}
+	return g.useReplies()
 }
 
 // hasReplies reports whether a widget, or a component placed by an
@@ -255,9 +264,7 @@ func (g *generator) hasReplies(n *doc.Node) bool {
 		}
 		return false
 	}
-	impl := g.reg.Kind(n.Kind).Widget.impl
-	types, _ := impl.replies()
-	return len(types) > 0 || impl.replyPkg() != ""
+	return g.reg.Kind(n.Kind).Widget.impl.replies()
 }
 
 // replyCases are the cases of a screen's takeReply: the widgets with

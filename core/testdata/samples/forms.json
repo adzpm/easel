@@ -265,7 +265,7 @@
                     "id": "n_why_md",
                     "kind": "markdown",
                     "props": {
-                      "source": "## Why sign up\n\n- **Sync** your designs between machines.\n- Share a screen with a *link*.\n- Export to Go, as before.\n\n> The free plan keeps everything local.\n\n### What you get\n\n1. Every screen you design, in your browser and in Go.\n2. Forms made with Huh, Markdown with Glamour.\n3. A program that runs as you drew it.\n\n```go\nfmt.Println(\"hello\")\n```\n\nRead more at https://charm.land.\n",
+                      "source": "## Why sign up\n\n- **Sync** your designs between machines.\n- Share a screen with a *link*.\n- Export to Go, as before.\n\n> The free plan keeps everything local.\n\n### What you get\n\n1. Every screen you design, in your browser and in Go.\n2. Forms made with Huh, Markdown with Glamour.\n3. A program that runs as you drew it.\n\n```go\n// Say hello.\nfmt.Println(\"hello\") // once\n```\n\n```sh\n# Run it.\ngo run . # from here\n```\n\n```python\n# The same in Python.\nprint(\"hello\")  # once\n```\n\nRead more at https://charm.land.\n",
                       "style": "dark"
                     }
                   }

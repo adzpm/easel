@@ -1462,63 +1462,22 @@ func (g *generator) useReplies() string {
 	if _, done := g.declNames["replyTo"]; done {
 		return declTok("replyTo")
 	}
-	// The reply types of every kind the document uses.
-	var types, pkgs []string
-	seen := map[string]bool{}
-	visit := func(n *doc.Node) bool {
-		if k := g.reg.Kind(n.Kind); k != nil && k.Widget != nil {
-			ts, _ := k.Widget.impl.replies()
-			for _, t := range ts {
-				if !seen[t] {
-					seen[t] = true
-					types = append(types, t)
-				}
-			}
-			if p := k.Widget.impl.replyPkg(); p != "" && !seen["pkg:"+p] {
-				seen["pkg:"+p] = true
-				pkgs = append(pkgs, p)
-			}
-		}
-		return true
-	}
-	for _, s := range g.doc.Screens {
-		doc.Walk(s.Root, visit)
-		for _, o := range s.Overlays {
-			doc.Walk(o, visit)
-		}
-	}
-	for _, c := range g.doc.Components {
-		if g.placed[c.ID] {
-			doc.Walk(c.Root, visit)
-		}
-	}
 	reply, routed, replyTo := g.globalName("reply"), g.globalName("routed"), g.globalName("replyTo")
 	g.declNames["reply"], g.declNames["routed"], g.declNames["replyTo"] = reply, routed, replyTo
-	typeCase := ""
-	if len(types) > 0 {
-		typeCase = fmt.Sprintf("\n\tcase %s:\n\t\treturn %s{to: r.to, msg: msg}", strings.Join(types, ", "), reply)
-	}
-	pkgCheck := ""
-	for _, p := range pkgs {
-		pkgCheck += fmt.Sprintf(`
-	// Huh's own messages (moving between fields and groups) carry no form of
-	// their own: each goes back to the form whose command gave it.
-	if t := reflect.TypeOf(msg); t != nil && t.PkgPath() == %q {
-		return %s{to: r.to, msg: msg}
-	}`, p, reply)
-	}
-	g.shared = append(g.shared, sharedDecl{keys: []string{"reply", "routed", "replyTo"}, code: fmt.Sprintf(`// %[1]s is a message a widget's command answered with that carries no
-// address of its own (a list's filter matches), sent back to that widget:
-// to is its screen and its field, through the components that hold it.
+	g.shared = append(g.shared, sharedDecl{keys: []string{"reply", "routed", "replyTo"}, code: fmt.Sprintf(`// %[1]s is a message a widget's command answered with, sent back to that
+// widget alone: to is its screen and its field, through the components that
+// hold it.
 type %[1]s struct {
 	to  string
 	msg tea.Msg
 }
 
-// %[2]s is a command whose replies go back to one widget.
+// %[2]s is a command whose replies go back to one widget. through: the
+// command of a component, whose widgets address their own replies.
 type %[2]s struct {
-	to  string
-	cmd tea.Cmd
+	to      string
+	cmd     tea.Cmd
+	through bool
 }
 
 // %[3]s wraps a widget's command so that its replies come back to it, however
@@ -1532,30 +1491,74 @@ func %[3]s(to string, cmd tea.Cmd) tea.Cmd {
 	return %[2]s{to: to, cmd: cmd}.run
 }
 
-// run runs the command, addresses a reply, and wraps the commands of a batch
-// or a sequence the same way.
+// run runs the command and addresses its message to the widget. Every
+// message but Bubble Tea's own (quitting, the window's size) answers the
+// widget whose command gave it: a list's filter matches, a text input's
+// clipboard paste and Huh's moves between a form's fields carry no address
+// of their own, so without one they would reach every widget that takes
+// them, on every screen. The commands of a batch or a sequence are wrapped
+// the same way.
 func (r %[2]s) run() tea.Msg {
 	msg := r.cmd()
-	switch msg := msg.(type) {%[4]s
-	case %[1]s:
+	if msg, ok := msg.(%[1]s); ok {
 		// A reply of a widget in a component: its address goes on from here.
 		msg.to = r.to + "." + msg.to
 		return msg
-	}%[5]s
-	// A batch or a sequence (whose type Bubble Tea does not export): the
-	// replies of its commands come back too.
-	if v := reflect.ValueOf(msg); v.Kind() == reflect.Slice && v.Type().Elem() == reflect.TypeFor[tea.Cmd]() {
+	}
+	v := reflect.ValueOf(msg)
+	if !v.IsValid() {
+		return nil
+	}
+	// A batch or a sequence (whose type Bubble Tea does not export).
+	if v.Kind() == reflect.Slice && v.Type().Elem() == reflect.TypeFor[tea.Cmd]() {
 		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
 		for i := range v.Len() {
 			cmd, _ := v.Index(i).Interface().(tea.Cmd)
-			out.Index(i).Set(reflect.ValueOf(%[3]s(r.to, cmd)))
+			if cmd != nil {
+				cmd = %[2]s{to: r.to, cmd: cmd, through: r.through}.run
+			}
+			out.Index(i).Set(reflect.ValueOf(cmd))
 		}
 		return out.Interface()
 	}
-	return msg
+	if r.through {
+		// Not a reply of the component's widgets: a timer's timeout, which
+		// carries its ID.
+		return msg
+	}
+	t := v.Type()
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.PkgPath() == "charm.land/bubbletea/v2" {
+		return msg
+	}
+	return %[1]s{to: r.to, msg: msg}
 }
-`, reply, routed, replyTo, typeCase, pkgCheck)})
+`, reply, routed, replyTo)})
 	return declTok("replyTo")
+}
+
+// useReplyThrough declares, once, replyThrough, which wraps the command of
+// a component placed by an instance, and returns its token.
+func (g *generator) useReplyThrough() string {
+	g.useReplies()
+	if _, done := g.declNames["replyThrough"]; done {
+		return declTok("replyThrough")
+	}
+	name := g.globalName("replyThrough")
+	g.declNames["replyThrough"] = name
+	g.shared = append(g.shared, sharedDecl{keys: []string{"replyThrough"}, code: fmt.Sprintf(`// %[1]s wraps the command of a component so that the replies of its
+// widgets, which each address within it, come back through it: to is where
+// it is placed.
+func %[1]s(to string, cmd tea.Cmd) tea.Cmd {
+	if cmd == nil {
+		return nil
+	}
+	return %[2]s{to: to, cmd: cmd, through: true}.run
+}
+`, name, declTok("routed"))})
+	return declTok("replyThrough")
 }
 
 // sharedDecl is a declaration of widgets.go and the keys it declares.

@@ -34,8 +34,8 @@ func formDecls(reg *Registry, p Props) []decl {
 // Huh: a key that would toggle the option under a multi-select's cursor
 // while the cursor is on no option. Huh v2.0.3 moves that cursor below zero
 // when an arrow key moves it while a filter matches nothing, and keeps it
-// there once the filter ends; its toggle then panics. Drop this once Huh is
-// fixed.
+// there once the filter ends; its toggle then panics (charmbracelet/huh#849,
+// fixed by charmbracelet/huh#852). Drop this once a Huh release has the fix.
 func %[1]s(form *huh.Form, keys *huh.KeyMap, msg tea.Msg) bool {
 	k, ok := msg.(tea.KeyPressMsg)
 	if !ok || form.State != huh.StateNormal {
@@ -64,7 +64,7 @@ func %[1]sHovers(field *huh.MultiSelect[string]) (ok bool) {
 		{key: typeKey, name: "%[1]sForm", full: true, code: func(name string) string {
 			drops := ""
 			if plan.multi {
-				drops = "\n\t// Huh v2.0.3's multi-select panics when it toggles with its cursor on no\n\t// option: see " + declTok("formDrops") + ". Drop this once Huh is fixed.\n\tif " + declTok("formDrops") + "(f.form, f.keys, msg) {\n\t\treturn f, nil\n\t}"
+				drops = "\n\t// Huh v2.0.3's multi-select panics when it toggles with its cursor on no\n\t// option: see " + declTok("formDrops") + ".\n\tif " + declTok("formDrops") + "(f.form, f.keys, msg) {\n\t\treturn f, nil\n\t}"
 			}
 			return wrapComment(fmt.Sprintf("%s is %s, made with Huh: the form, the key map it reads, and the values its fields write. Its constructor sets up all three, so that each copy of the form has values of its own.", name, what)) + fmt.Sprintf(`
 type %[1]s struct {
@@ -82,7 +82,15 @@ func (f %[1]s) Init() tea.Cmd {
 // Update passes a message to the form, the way Huh's documentation shows for
 // a form inside a Bubble Tea model.
 func (f %[1]s) Update(msg tea.Msg) (%[1]s, tea.Cmd) {%[4]s
+	// A key the focused field takes itself, as its help says (esc ends a
+	// select's filter and closes an open file picker), goes to the field:
+	// the abort key is off while Huh reads it, or Huh would abort the form.
+	quit := f.keys.Quit.Enabled()
+	if k, ok := msg.(tea.KeyPressMsg); ok && quit && key.Matches(k, f.keys.Quit) && key.Matches(k, f.form.KeyBinds()...) {
+		f.keys.Quit.SetEnabled(false)
+	}
 	form, cmd := f.form.Update(msg)
+	f.keys.Quit.SetEnabled(quit)
 	if form, ok := form.(*huh.Form); ok {
 		f.form = form
 	}
@@ -210,29 +218,14 @@ func formCheck(name, what string, f *fieldPlan) string {
 
 // useFormKeeps declares, once, formKeeps: what a form that has the keyboard
 // keeps (see formKeeps in kinds_huh.go, which the core runs). It has a case
-// for each kind of field the document's forms use.
+// for every kind of field easel makes, whichever the document uses, so that
+// a field added by hand keeps its keys.
 func (g *generator) useFormKeeps() {
 	if _, done := g.declNames["formKeeps"]; done {
 		return
 	}
 	name := g.globalName("formKeeps")
 	g.declNames["formKeeps"] = name
-	used := map[string]bool{}
-	visit := func(n *doc.Node) bool {
-		used[n.Kind] = true
-		return true
-	}
-	for _, s := range g.doc.Screens {
-		doc.Walk(s.Root, visit)
-		for _, o := range s.Overlays {
-			doc.Walk(o, visit)
-		}
-	}
-	for _, c := range g.doc.Components {
-		if g.placed[c.ID] {
-			doc.Walk(c.Root, visit)
-		}
-	}
 	inner := func(pkg string, km any) string {
 		key := "keyList." + pkg
 		if _, ok := g.declNames[key]; ok {
@@ -251,60 +244,75 @@ func (g *generator) useFormKeeps() {
 		g.shared = append(g.shared, sharedDecl{keys: []string{key}, code: wrapComment(fmt.Sprintf("%s lists the keys of the %s.KeyMap inside a field of a form%s.", fn, pkg, skipped)) + fmt.Sprintf("\nfunc %[1]s(k %[2]s.KeyMap) []key.Binding {\n\treturn []key.Binding{\n\t\t%[3]s,\n\t}\n}\n", fn, pkg, strings.Join(items, ",\n\t\t"))})
 		return declTok(key)
 	}
-	extras := func(kind string) []string {
-		var out []string
+	// extras are a kind's other keys in the form's key map (see formExtras);
+	// halves are a select's half pages, which an inline one does nothing
+	// with.
+	extras := func(kind string) (all, halves []string) {
 		for _, e := range formExtras[kind] {
-			out = append(out, "keys."+e)
+			if kind == "formselect" && strings.Contains(e, "HalfPage") {
+				halves = append(halves, "keys."+e)
+			} else {
+				all = append(all, "keys."+e)
+			}
 		}
-		return out
+		return all, halves
 	}
-	var cases []string
-	filters := false
-	for _, ff := range formFields {
-		if !used[ff.kind] {
-			continue
+	// add appends bindings to other, or sets it.
+	add := func(to string, items []string) string {
+		if len(items) == 0 {
+			return ""
 		}
+		if to == "" {
+			return "\n\tother = []key.Binding{" + strings.Join(items, ", ") + "}"
+		}
+		return "\n\tother = append(" + to + ", " + strings.Join(items, ", ") + ")"
+	}
+	text := "\n\tif msg.Text != \"\" {\n\t\treturn true\n\t}"
+	var cases []string
+	for _, ff := range formFields {
+		all, halves := extras(ff.kind)
 		var c string
-		ex := extras(ff.kind)
 		switch ff.kind {
 		case "forminput":
-			c = "case *huh.Input:\n\tif msg.Text != \"\" {\n\t\treturn true\n\t}\n\tother = append(" + inner("textinput", textinputKeyMap) + "(textinput.DefaultKeyMap()), " + strings.Join(ex, ", ") + ")"
-			if len(ex) == 0 {
-				c = "case *huh.Input:\n\tif msg.Text != \"\" {\n\t\treturn true\n\t}\n\tother = " + inner("textinput", textinputKeyMap) + "(textinput.DefaultKeyMap())"
+			list := inner("textinput", textinputKeyMap) + "(textinput.DefaultKeyMap())"
+			c = "case *huh.Input:" + text + "\n\tother = " + list
+			if len(all) > 0 {
+				c = "case *huh.Input:" + text + add(list, all)
 			}
 		case "formtext":
-			c = "case *huh.Text:\n\tif msg.Text != \"\" {\n\t\treturn true\n\t}\n\tother = " + inner("textarea", textareaKeyMap) + "(textarea.DefaultKeyMap())"
-			if len(ex) > 0 {
-				c = "case *huh.Text:\n\tif msg.Text != \"\" {\n\t\treturn true\n\t}\n\tother = append(" + inner("textarea", textareaKeyMap) + "(textarea.DefaultKeyMap()), " + strings.Join(ex, ", ") + ")"
+			list := inner("textarea", textareaKeyMap) + "(textarea.DefaultKeyMap())"
+			c = "case *huh.Text:" + text + "\n\tother = " + list
+			if len(all) > 0 {
+				c = "case *huh.Text:" + text + add(list, all)
 			}
 		case "formselect", "formmultiselect":
-			filters = true
 			typ := "*huh.Select[string]"
 			if ff.kind == "formmultiselect" {
 				typ = "*huh.MultiSelect[string]"
 			}
-			c = "case " + typ + ":\n\tif field.GetFiltering() {\n\t\tif msg.Text != \"\" {\n\t\t\treturn true\n\t\t}\n\t\tother = " + inner("textinput", textinputKeyMap) + "(textinput.DefaultKeyMap())\n\t}"
-			if len(ex) > 0 {
-				c += "\n\tother = append(other, " + strings.Join(ex, ", ") + ")"
+			c = "case " + typ + ":\n\tif field.GetFiltering() {" + strings.ReplaceAll(text, "\n", "\n\t") + "\n\t\tother = " + inner("textinput", textinputKeyMap) + "(textinput.DefaultKeyMap())\n\t}"
+			c += add("other", all)
+			if len(halves) > 0 {
+				c += "\n\t// Huh turns an inline select's left and right on: it moves one option\n\t// at a time, so its half pages do nothing.\n\tif !on(keys.Select.Left) {" + strings.ReplaceAll(add("other", halves), "\n", "\n\t") + "\n\t}"
+			}
+		case "formfilepicker":
+			c = "case *huh.FilePicker:"
+			if len(all) > 0 {
+				c += "\n\t// Huh turns Close on while the picker is open: its other keys move\n\t// through the files it shows.\n\tif on(keys.FilePicker.Close) {" + strings.ReplaceAll(add("", all), "\n", "\n\t") + "\n\t}"
 			}
 		default:
-			if len(ex) == 0 {
-				continue
+			c = "case *huh." + ff.part + ":"
+			if len(all) == 0 {
+				c += "\n\t// Every key it acts on is in its help."
 			}
-			c = "case *huh." + ff.part + ":\n\tother = []key.Binding{" + strings.Join(ex, ", ") + "}"
+			c += add("", all)
 		}
 		cases = append(cases, c)
 	}
-	sw := ""
-	if len(cases) > 0 {
-		head := "switch form.GetFocusedField().(type) {"
-		if filters {
-			head = "switch field := form.GetFocusedField().(type) {"
-		}
-		sw = "\n\tvar other []key.Binding\n\t" + head + "\n\t" + strings.ReplaceAll(strings.Join(cases, "\n"), "\n", "\n\t") + "\n\t}\n\tfor _, b := range other {\n\t\tif slices.Contains(b.Keys(), msg.String()) {\n\t\t\treturn true\n\t\t}\n\t}"
-	}
+	cases = append(cases, "default:\n\t// A field type of your own: add a case that keeps the keys it acts on,\n\t// or they go to the screen's key bindings.")
+	sw := "\n\t// on reports whether the focused field has a key of its help on: Huh\n\t// keeps a copy of the key map in each field and turns the keys on and\n\t// off there, so the field's help is where its state shows.\n\ton := func(b key.Binding) bool {\n\t\tfor _, l := range form.KeyBinds() {\n\t\t\tif slices.Equal(l.Keys(), b.Keys()) && l.Help() == b.Help() {\n\t\t\t\treturn l.Enabled()\n\t\t\t}\n\t\t}\n\t\treturn false\n\t}\n\tvar other []key.Binding\n\tswitch field := form.GetFocusedField().(type) {\n\t" + strings.ReplaceAll(strings.Join(cases, "\n"), "\n", "\n\t") + "\n\t}\n\tfor _, b := range other {\n\t\tif slices.Contains(b.Keys(), msg.String()) {\n\t\t\treturn true\n\t\t}\n\t}"
 	g.shared = append(g.shared, sharedDecl{keys: []string{"formKeeps"}, code: fmt.Sprintf(`// %[1]s reports whether a form that has the keyboard keeps a key, so that
-// the screen's key bindings get only the keys the form does nothing with:
+// the screen's key bindings get only the keys the form does something with:
 //   - typed text, while its focused field takes text (an input, a text, a
 //     select while its options are filtered);
 //   - the keys of the focused field's help, which Huh turns on and off as the
@@ -312,10 +320,11 @@ func (g *generator) useFormKeeps() {
 //     are off, so they reach the screen's bindings and can move the keyboard
 //     on to the screen's other widgets;
 //   - the field's other keys in the form's key map, and the keys of the text
-//     input or text area inside it, on or off;
+//     input or text area inside it, while the field acts on them;
 //   - the form's abort key.
 //
-// A form that is complete or aborted keeps no key.
+// A form that is complete or aborted keeps no key. There is a case for each
+// of Huh's field types; a field type of your own needs one too.
 func %[1]s(form *huh.Form, keys *huh.KeyMap, msg tea.KeyPressMsg) bool {
 	if form.State != huh.StateNormal {
 		return false

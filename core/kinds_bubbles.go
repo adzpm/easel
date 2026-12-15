@@ -451,6 +451,8 @@ func registerSpinner(r *Registry) {
 		options = append(options, Option{s.name, s.label})
 	}
 	w := &widgetOf[spinner.Model]{
+		// Its ticks carry its ID.
+		selfAddressed: true,
 		setupOps: func(p Props) []op[spinner.Model] {
 			name := p.String("spinner")
 			code, s := spinnerOf(name)
@@ -499,8 +501,10 @@ func spinnerInterval(p Props) int {
 
 func registerProgress(r *Registry) {
 	w := &widgetOf[progress.Model]{
-		setupOps: progressSetup,
-		sizeOn:   func(*box) (bool, bool) { return true, false },
+		// It gives no commands: it shows the percent it is set to.
+		selfAddressed: true,
+		setupOps:      progressSetup,
+		sizeOn:        func(*box) (bool, bool) { return true, false },
 		sizeOps: func(_ Props, width, _ dim) []op[progress.Model] {
 			if !width.ok {
 				return nil
@@ -568,8 +572,10 @@ func progressSetup(p Props) []op[progress.Model] {
 
 func registerHelp(r *Registry) {
 	w := &widgetOf[help.Model]{
-		setupOps: helpSetup,
-		sizeOn:   func(*box) (bool, bool) { return true, false },
+		// It gives no commands.
+		selfAddressed: true,
+		setupOps:      helpSetup,
+		sizeOn:        func(*box) (bool, bool) { return true, false },
 		sizeOps: func(_ Props, width, _ dim) []op[help.Model] {
 			if !width.ok {
 				return nil
@@ -648,6 +654,8 @@ func helpStyle(s *help.Styles, name string) *lipgloss.Style {
 func registerViewport(r *Registry) {
 	type T = viewport.Model
 	w := &widgetOf[T]{
+		// It gives no commands.
+		selfAddressed: true,
 		setupOps: func(Props) []op[T] {
 			return []op[T]{{code: "viewport.New()", apply: func(t *T) { *t = viewport.New() }}}
 		},

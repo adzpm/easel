@@ -457,8 +457,10 @@ func (a *analysis) claimsQuit(s *doc.Screen) bool {
 // route wraps a widget's command so that its replies come back to it (see
 // routed), for kinds that have replies.
 func route(k *Kind, screen, path string, cmd tea.Cmd) tea.Cmd {
-	_, is := k.Widget.impl.replies()
-	return routeTo(screen, path, is, cmd)
+	if !k.Widget.impl.replies() {
+		return cmd
+	}
+	return routeTo(screen, path, cmd)
 }
 
 // widget finds the running widget of a focus stop.
@@ -647,7 +649,7 @@ func (s *screenState) hasReplies() bool {
 		for _, n := range m.order {
 			if p, ok := m.parts[n.ID]; ok {
 				walk(p)
-			} else if _, is := s.a.reg.Kind(n.Kind).Widget.impl.replies(); is != nil {
+			} else if s.a.reg.Kind(n.Kind).Widget.impl.replies() {
 				takes = true
 			}
 		}
@@ -1085,6 +1087,12 @@ func (app *App) Send(msg tea.Msg) (cmd tea.Cmd) {
 		// A file picker read a directory: the program's readDir command
 		// answers with its entries, which every screen gets.
 		cmd = app.broadcast(app.files.answer(msg))
+	case replyMsg:
+		// The same read made by a widget whose replies come back to it.
+		if r, ok := msg.msg.(readRequest); ok {
+			msg.msg = app.files.answer(r)
+		}
+		cmd = app.broadcast(msg)
 	default:
 		cmd = app.broadcast(msg)
 	}

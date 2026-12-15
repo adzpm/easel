@@ -32,7 +32,11 @@ type Args struct {
 // Render renders a block as the exported program's renderMarkdown does:
 // Glamour's output, or what went wrong in its place.
 func Render(a Args) string {
-	opts := []glamour.TermRendererOption{glamour.WithStandardStyle(a.Style)}
+	// True colour for code blocks, as the generated renderMarkdown has (see
+	// there): Glamour's default formatter picks between equally near colours
+	// in a map's random order, so the canvas, Play and the exported program
+	// could each colour one block differently.
+	opts := []glamour.TermRendererOption{glamour.WithChromaFormatter("terminal16m"), glamour.WithStandardStyle(a.Style)}
 	if a.Emoji {
 		opts = append(opts, glamour.WithEmoji())
 	}

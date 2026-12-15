@@ -44,6 +44,8 @@ type mdState struct{}
 func registerGlamour(r *Registry) {
 	type T = mdState
 	w := &widgetOf[T]{
+		// It gives no commands.
+		selfAddressed: true,
 		setupOps: func(p Props) []op[T] {
 			return []op[T]{{code: markdownCall(p, "newMarkdown", ""), apply: func(*T) {}}}
 		},
@@ -206,8 +208,16 @@ func (md %[1]s) View() string {
 	g.shared = append(g.shared, sharedDecl{keys: []string{"renderMarkdown"}, code: fmt.Sprintf(`// %[1]s renders source with Glamour, wrapped at width. What goes wrong
 // (a style Glamour does not have, a text it cannot convert) shows in place
 // of the text, so that the screen says so.
+//
+// Code blocks are coloured in true colour ("terminal16m"): Glamour's default,
+// "terminal256", picks between equally near colours in a map's random order,
+// so the same block could come out in other colours on the next run
+// (alecthomas/chroma#1527, fixed in chroma v3 only). Bubble Tea brings the
+// colours down to what the terminal has. An option of your own comes after
+// it, and wins.
 func %[1]s(source string, width int, options ...glamour.TermRendererOption) string {
-	r, err := glamour.NewTermRenderer(append(options[:len(options):len(options)], glamour.WithWordWrap(width))...)
+	all := append([]glamour.TermRendererOption{glamour.WithChromaFormatter("terminal16m")}, options...)
+	r, err := glamour.NewTermRenderer(append(all, glamour.WithWordWrap(width))...)
 	if err != nil {
 		return "markdown: " + err.Error()
 	}

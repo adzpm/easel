@@ -1,7 +1,9 @@
 package core
 
 import (
+	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"charm.land/bubbles/v2/filepicker"
 
 	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 	"github.com/charmbracelet/x/ansi"
 
@@ -95,6 +98,18 @@ var (
 	// first field comes back to it, and ctrl+c, which the card does not
 	// keep, quits.
 	formsFeedbackF4 = seq(resize(100, 30), keys("tab", "enter"), typedKeys("x"), keys("enter", "f4", "tab", "tab", "tab", "shift+tab", "ctrl+c"))
+	// Esc is the sign-up form's abort key, and the keys of fields too: it
+	// ends the plan's filter (te stays set), then clears it, and only then
+	// aborts the form.
+	formsEscFilter = seq(resize(80, 24), typedKeys("a@b.co"), keys("enter", "enter"), typedKeys("secret123"), keys("enter", "/"), typedKeys("te"), keys("esc", "esc", "esc"))
+	// Esc closes the open file picker, which moves on to the next field
+	// (Huh's Close: past the note, to the terms), and then aborts the form.
+	formsEscPicker = seq(formsComplete[:len(formsComplete)-3], keys("esc", "esc"))
+	// The topics filtered for zz, which matches nothing, the cursor moved,
+	// the filter ended with esc, and x: Huh's toggle would panic on the
+	// cursor below zero (see formDrops); then down to Go, and a toggle that
+	// works.
+	formsDrops = seq(resize(80, 24), typedKeys("a@b.co"), keys("enter", "enter"), typedKeys("secret123"), keys("enter", "enter", "/"), typedKeys("zz"), keys("down", "esc", "x", "down", "x"))
 )
 
 func formsSample(t *testing.T) *doc.Document {
@@ -145,6 +160,42 @@ func TestFormSessionsReachTheirState(t *testing.T) {
 	app = playCore(t, d, "s_signup", formsAbort)
 	if f := formOf(t, app, "s_signup", "n_form"); f.form.State != huh.StateAborted {
 		t.Errorf("esc leaves the form %v, not aborted", f.form.State)
+	}
+
+	app = playCore(t, d, "s_signup", formsEscFilter[:len(formsEscFilter)-2])
+	f = formOf(t, app, "s_signup", "n_form")
+	if sel, ok := f.form.GetFocusedField().(*huh.Select[string]); !ok || sel.GetFiltering() || f.form.State != huh.StateNormal || !strings.Contains(viewOf(t, app), "te") {
+		t.Errorf("esc while the plans are filtered for te: the form is %v, the field %T (filtering: %t)", f.form.State, f.form.GetFocusedField(), ok && sel.GetFiltering())
+	}
+	app = playCore(t, d, "s_signup", formsEscFilter[:len(formsEscFilter)-1])
+	if f := formOf(t, app, "s_signup", "n_form"); f.form.State != huh.StateNormal {
+		t.Errorf("esc on the plans' filter that is set leaves the form %v, not going on", f.form.State)
+	}
+	app = playCore(t, d, "s_signup", formsEscFilter)
+	if f := formOf(t, app, "s_signup", "n_form"); f.form.State != huh.StateAborted {
+		t.Errorf("esc once the filter is cleared leaves the form %v, not aborted", f.form.State)
+	}
+	app = playCore(t, d, "s_signup", formsEscPicker[:len(formsEscPicker)-2])
+	if v := viewOf(t, app); !strings.Contains(v, "me.png") {
+		t.Errorf("enter on the avatar does not open the picker:\n%s", v)
+	}
+	app = playCore(t, d, "s_signup", formsEscPicker[:len(formsEscPicker)-1])
+	f = formOf(t, app, "s_signup", "n_form")
+	if _, ok := f.form.GetFocusedField().(*huh.Confirm); !ok || f.form.State != huh.StateNormal {
+		t.Errorf("esc in the open picker: the form is %v on a %T, not going on past the note to the terms", f.form.State, f.form.GetFocusedField())
+	}
+	app = playCore(t, d, "s_signup", formsEscPicker)
+	if f := formOf(t, app, "s_signup", "n_form"); f.form.State != huh.StateAborted {
+		t.Errorf("esc on the note leaves the form %v, not aborted", f.form.State)
+	}
+	app = playCore(t, d, "s_signup", formsDrops[:len(formsDrops)-2])
+	f = formOf(t, app, "s_signup", "n_form")
+	if got := *f.values[4].(*[]string); f.form.State != huh.StateNormal || !slices.Equal(got, []string{"go"}) {
+		t.Errorf("x with the cursor on no option: the form is %v, the topics %v", f.form.State, got)
+	}
+	app = playCore(t, d, "s_signup", formsDrops)
+	if got := *formOf(t, app, "s_signup", "n_form").values[4].(*[]string); len(got) != 0 {
+		t.Errorf("down to Go and x after the dropped one leaves the topics %v, not none", got)
 	}
 
 	app = playCore(t, d, "s_signup", formsTabOut[:3])
@@ -220,6 +271,7 @@ func TestBehaviourForms(t *testing.T) {
 		"complete": {"s_signup", formsComplete}, "abort": {"s_signup", formsAbort}, "tab out": {"s_signup", formsTabOut},
 		"reset": {"s_signup", formsReset}, "filter": {"s_signup", formsFilter}, "two copies": {"s_two", formsTwoCopies},
 		"copy reset": {"s_two", formsFeedbackF4}, "long": {"s_signup", formsLong},
+		"esc filter": {"s_signup", formsEscFilter}, "esc picker": {"s_signup", formsEscPicker}, "drops": {"s_signup", formsDrops},
 	} {
 		runs = append(runs,
 			run{name: name, start: r.start, events: r.events},
@@ -313,78 +365,128 @@ func TestFormDrawsAsHuh(t *testing.T) {
 
 func keyBinding(k string) key.Binding { return key.NewBinding(key.WithKeys(k)) }
 
-// TestFormKeepsEveryKeyItActsOn: a form keeps, while a field of each kind
-// has the keyboard in the middle of a group (tab and shift+tab on), every
-// key of that field's part of Huh's key map and of the Bubbles key map
-// inside it, read from Huh's own types: a key Huh adds is kept without a
-// change here. At the form's last field tab is let go, and at its first
-// shift+tab, so that the keyboard can leave the form.
-func TestFormKeepsEveryKeyItActsOn(t *testing.T) {
-	inner := map[string]any{"forminput": textinputKeyMap, "formtext": textareaKeyMap}
-	for _, ff := range formFields {
-		var a, b string
-		first := huh.NewInput().Value(&a)
-		last := huh.NewInput().Value(&b)
-		field := ff.fresh()
-		km := huh.NewDefaultKeyMap()
-		form := huh.NewForm(huh.NewGroup(first, field, last)).WithKeyMap(km)
-		form.Init()
-		form.NextField()
-		if form.GetFocusedField() != field {
-			if ff.kind == "formnote" {
-				continue // a note without its next button is skipped
-			}
-			t.Fatalf("%s: the field did not take the focus", ff.kind)
+// TestFormKeepsTheKeysHuhActsOn is a differential test of formKeeps
+// against Huh itself: for each field kind in its states (filtering, a
+// filter set, inline, an open and a closed picker, ...), between two other
+// fields, every key of a wide set is pressed on a fresh form, and Huh acts
+// on it when the form's view, its values or its focused field change. The
+// form must keep every key Huh acts on, so that no screen binding takes it;
+// and where the field edits no text, keep none Huh does nothing with, so
+// that the screen's bindings on them work (a closed file picker's moves, an
+// inline select's half pages). It is the reviewer's test of PR #5, made to
+// fail.
+func TestFormKeepsTheKeysHuhActsOn(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"a.png", "b.txt", "sub/c.png"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o755); err != nil {
+			t.Fatal(err)
 		}
-		// The keys of its help, as Huh has them on or off now; the other
-		// keys of its part of the key map, on or off; those of the
-		// Bubbles widget inside it.
-		want := map[string]bool{}
-		for _, bd := range field.KeyBinds() {
-			for _, k := range bd.Keys() {
-				want[k] = want[k] || bd.Enabled()
-			}
-		}
-		for _, bd := range keyFields(km, formExtras[ff.kind]) {
-			for _, k := range bd.Keys() {
-				want[k] = true
-			}
-		}
-		if m, ok := inner[ff.kind]; ok {
-			for _, bd := range innerBindings(m) {
-				for _, k := range bd.Keys() {
-					want[k] = true
-				}
-			}
-		}
-		checked := 0
-		for k, keep := range want {
-			msg, err := ParseKey(k)
-			if err != nil {
-				continue // a key no terminal sends apart (ctrl+backspace)
-			}
-			if got := formKeeps(form, km, msg); got != keep && keep {
-				t.Errorf("%s: the form does not keep %s, a key its focused field acts on", ff.kind, k)
-			}
-			checked++
-		}
-		// Every key of its part of Huh's key map is either in its help or
-		// kept whatever its state.
-		part := reflect.ValueOf(km).Elem().FieldByName(ff.part).Interface()
-		for _, name := range bindingFields(part) {
-			listed := slices.Contains(formExtras[ff.kind], ff.part+"."+name)
-			for _, bd := range field.KeyBinds() {
-				listed = listed || (slices.Equal(bd.Keys(), reflect.ValueOf(part).FieldByName(name).Interface().(key.Binding).Keys()))
-			}
-			if !listed {
-				t.Errorf("%s: %s is neither in its help nor kept", ff.kind, name)
-			}
-		}
-		if checked < 3 {
-			t.Errorf("%s: only %d keys checked", ff.kind, checked)
+		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
-	// The ends of a form let tab and shift+tab go.
+	var universe []string
+	for c := 'a'; c <= 'z'; c++ {
+		universe = append(universe, string(c), strings.ToUpper(string(c)), "ctrl+"+string(c), "alt+"+string(c))
+	}
+	universe = append(universe, "0", "1", "9", "/", "?", ".", "-", "_", "space", "enter", "tab", "shift+tab", "esc", "backspace", "delete",
+		"up", "down", "left", "right", "home", "end", "pgup", "pgdown", "alt+enter", "ctrl+space", "shift+up", "shift+down", "shift+left", "shift+right",
+		"ctrl+left", "ctrl+right", "alt+left", "alt+right", "alt+backspace", "alt+delete", "ctrl+home", "ctrl+end", "alt+<", "alt+>", "f1", "f2", "f10", "insert")
+	settle := func(f *huh.Form, cmd tea.Cmd) {
+		msgs := expand(cmd, nil, nil)
+		for i := 0; i < len(msgs) && i < 200; i++ {
+			_, c := f.Update(msgs[i])
+			msgs = expand(c, msgs, nil)
+		}
+	}
+	var s1, s2 string
+	var ms []string
+	var ok bool
+	build := func(field func() huh.Field) func() (*huh.Form, *huh.KeyMap, func() string) {
+		return func() (*huh.Form, *huh.KeyMap, func() string) {
+			var a, b string
+			km := huh.NewDefaultKeyMap()
+			km.Quit.SetEnabled(false)
+			f := huh.NewForm(huh.NewGroup(huh.NewInput().Title("first").Value(&a), field(), huh.NewInput().Title("last").Value(&b))).
+				WithKeyMap(km).WithWidth(60).WithHeight(30)
+			settle(f, f.Init())
+			_, _ = f.Update(nil)
+			return f, km, func() string { return fmt.Sprintf("%v|%v|%v|%v|%v|%v|%v", a, b, s1, s2, ms, ok, f.State) }
+		}
+	}
+	opts := huh.NewOptions("apple", "banana", "cherry", "date", "elder", "fig", "grape", "kiwi", "lemon", "mango", "nut", "olive")
+	sel := func() huh.Field { return huh.NewSelect[string]().Options(opts...).Height(5).Value(&s1) }
+	multi := func() huh.Field { return huh.NewMultiSelect[string]().Options(opts...).Height(5).Value(&ms) }
+	picker := func() huh.Field { return huh.NewFilePicker().CurrentDirectory(dir).Value(&s1) }
+	states := []struct {
+		name  string
+		build func() (*huh.Form, *huh.KeyMap, func() string)
+		setup []string
+	}{
+		{"input empty", build(func() huh.Field { return huh.NewInput().Value(&s1) }), []string{"tab"}},
+		{"input text", build(func() huh.Field { return huh.NewInput().Value(&s1) }), []string{"tab", "a", "b", "c", "left"}},
+		{"input suggestions", build(func() huh.Field { return huh.NewInput().Suggestions([]string{"gopher", "gophette"}).Value(&s1) }), []string{"tab", "g", "o"}},
+		{"text", build(func() huh.Field { return huh.NewText().Value(&s2) }), []string{"tab", "a", "alt+enter", "b"}},
+		{"select", build(sel), []string{"tab", "down"}},
+		{"select filtering", build(sel), []string{"tab", "/", "a"}},
+		{"select filter set", build(sel), []string{"tab", "/", "a", "esc"}},
+		{"select inline", build(func() huh.Field { return huh.NewSelect[string]().Options(opts...).Inline(true).Value(&s1) }), []string{"tab", "right"}},
+		{"multi", build(multi), []string{"tab", "down"}},
+		{"multi filtering", build(multi), []string{"tab", "/", "a"}},
+		{"multi limit", build(func() huh.Field { return huh.NewMultiSelect[string]().Options(opts...).Limit(1).Height(5).Value(&ms) }), []string{"tab", "x", "down"}},
+		{"confirm", build(func() huh.Field { return huh.NewConfirm().Value(&ok) }), []string{"tab"}},
+		{"confirm inline", build(func() huh.Field { return huh.NewConfirm().Inline(true).Value(&ok) }), []string{"tab"}},
+		{"picker closed", build(picker), []string{"tab"}},
+		{"picker open", build(picker), []string{"tab", "enter", "down"}},
+	}
+	// States whose field edits no text: every key kept there must act (a
+	// field with a text input keeps its editing keys whatever the text, and
+	// a list keeps its moves at its ends).
+	strict := map[string]bool{"select": true, "select inline": true, "multi": true, "confirm": true, "confirm inline": true, "picker closed": true}
+	var leaks, dead []string
+	tried := 0
+	for _, st := range states {
+		for _, k := range universe {
+			s1, s2, ms, ok = "", "", nil, false
+			f, km, val := st.build()
+			for _, s := range st.setup {
+				m, _ := ParseKey(s)
+				_, c := f.Update(m)
+				settle(f, c)
+			}
+			m, err := ParseKey(k)
+			if err != nil {
+				continue
+			}
+			field := fmt.Sprintf("%p", f.GetFocusedField())
+			view, before := f.View(), val()
+			kept := formKeeps(f, km, m)
+			_, c := f.Update(m)
+			settle(f, c)
+			acts := f.View() != view || val() != before || fmt.Sprintf("%p", f.GetFocusedField()) != field
+			tried++
+			switch {
+			case acts && !kept:
+				leaks = append(leaks, st.name+": "+k)
+			case kept && !acts && strict[st.name]:
+				dead = append(dead, st.name+": "+k)
+			}
+		}
+	}
+	if len(leaks) > 0 {
+		t.Errorf("Huh acts on keys the form does not keep (a screen binding would take them):\n  %s", strings.Join(leaks, "\n  "))
+	}
+	if len(dead) > 0 {
+		t.Errorf("the form keeps keys Huh does nothing with (a screen binding on them is dead):\n  %s", strings.Join(dead, "\n  "))
+	}
+	if tried < len(states)*100 {
+		t.Errorf("only %d key presses tried", tried)
+	}
+}
+
+// TestFormLetsTabGoAtItsEnds: at its last field a form lets tab go, and at
+// its first shift+tab, so that the keyboard can leave the form.
+func TestFormLetsTabGoAtItsEnds(t *testing.T) {
 	var a, b string
 	km := huh.NewDefaultKeyMap()
 	form := huh.NewForm(huh.NewGroup(huh.NewInput().Value(&a), huh.NewInput().Value(&b))).WithKeyMap(km)
