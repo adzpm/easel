@@ -1414,7 +1414,7 @@ export class Editor {
    * that has none yet.
    */
   addEvent(scope: string) {
-    const r = this.result;
+    const r = this.design;
     const s = this.doc.screens.find((x) => x.id === scope);
     if (!s || !('ok' in r)) return;
     const taken = (s.keys ?? []).filter((b) => b.event).map((b) => b.event!.path + ' ' + b.event!.name);
@@ -1465,7 +1465,8 @@ export class Editor {
 
   /** The widgets of a screen a binding can tell something, with each verb. */
   verbSources(scope: string): { path: string; label: string; verb: VerbSpec }[] {
-    const r = this.result;
+    // The design's frame: Play's does not list them.
+    const r = this.design;
     if (scope === 'app' || !('ok' in r) || this.target.type !== 'screen' || this.target.id !== scope) return [];
     return (r.ok.events ?? []).flatMap((src) => (this.kind(src.kind)?.widget?.verbs ?? []).map((verb) => ({ path: src.path, label: src.label, verb })));
   }
@@ -1506,7 +1507,7 @@ export class Editor {
 
   /** The blocks with motion of a screen: what animate moves, what comes to rest. */
   motionSources(scope: string): { path: string; label: string }[] {
-    const r = this.result;
+    const r = this.design;
     if (scope === 'app' || !('ok' in r) || this.target.type !== 'screen' || this.target.id !== scope) return [];
     return (r.ok.events ?? []).filter((src) => src.motion).map((src) => ({ path: src.path, label: src.label }));
   }

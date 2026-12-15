@@ -67,7 +67,8 @@
   // on.
   const REST = { name: 'rest', label: 'Came to rest', help: 'Its spring came to rest: an exit animation can close an overlay or change screens next.' };
   const sources = $derived.by(() => {
-    const r = editor.result;
+    // The design's frame lists them; Play's does not.
+    const r = editor.design;
     if (!screen || !('ok' in r)) return [];
     return (r.ok.events ?? []).flatMap((src) => [
       ...(editor.kind(src.kind)?.widget?.events ?? []).map((ev) => ({ path: src.path, label: src.label, event: ev as { name: string; label: string; help?: string; keys?: string[] } })),
