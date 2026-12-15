@@ -1,10 +1,14 @@
 package core
 
 import (
+	"os"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"unsafe"
+
+	"charm.land/bubbles/v2/filepicker"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/huh/v2"
@@ -397,5 +401,70 @@ func TestFormKeepsEveryKeyItActsOn(t *testing.T) {
 	}
 	if formKeeps(form, km, tab) || !formKeeps(form, km, back) {
 		t.Error("at the last field the form keeps tab, or lets shift+tab go")
+	}
+}
+
+// TestPickerFieldReadsLikeHuh: Huh passes a message to the fields of the
+// group shown only, so a directory read that arrives once the form shows
+// another group is lost for a picker of the group before (the sweep met it:
+// a held move to the next group came before the read). The core gives a
+// picker its sample files the same way. Both forms here move to their
+// second group, then get the read of a directory for the picker of the
+// first: Huh's picker keeps its files, and so must the core's.
+func TestPickerFieldReadsLikeHuh(t *testing.T) {
+	d := mustDoc(t, `{"format":"easel","version":3,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"f","kind":"form",
+		"props":{"layout":"stack"},"children":[
+		{"id":"g1","kind":"formgroup","children":[{"id":"p","kind":"formfilepicker","props":{"files":"a/\n  x.txt 1\n  y.txt 2\nb.txt 3"}}]},
+		{"id":"g2","kind":"formgroup","children":[{"id":"i","kind":"forminput"}]}]}}]}`)
+	dir := t.TempDir()
+	if err := WriteSamples(Builtin, d, dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	names := func(fp *filepicker.Model) []string {
+		v := reflect.ValueOf(fp).Elem().FieldByName("files")
+		var out []string
+		for i := range v.Len() {
+			e := reflect.NewAt(v.Index(i).Type(), unsafe.Pointer(v.Index(i).UnsafeAddr())).Elem().Interface().(os.DirEntry)
+			out = append(out, e.Name())
+		}
+		return out
+	}
+
+	// Huh's own form, reading the disk.
+	var path, text string
+	field := huh.NewFilePicker().Value(&path)
+	plain := huh.NewForm(huh.NewGroup(field), huh.NewGroup(huh.NewInput().Value(&text))).WithLayout(huh.LayoutStack)
+	plain.Init()
+	pfp := huhPicker(field)
+	before := names(pfp)
+	pfp.CurrentDirectory = "a"
+	read := pfp.Init()() // the read of a, for this picker
+	plain.NextGroup()
+	plain.Update(read)
+	if got := names(pfp); !slices.Equal(got, before) {
+		t.Fatalf("Huh's picker took a read once its group was not shown: %v, was %v (Huh changed: update the core)", got, before)
+	}
+
+	// The core's form, reading the same files.
+	app, err := NewApp(Builtin, d, "s", WithFiles(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Start()
+	f := formOf(t, app, "s", "f")
+	var fp *filepicker.Model
+	for _, x := range f.pickers {
+		fp = x
+	}
+	before = names(fp)
+	f.form.NextGroup()
+	app.Run(app.files.answer(readRequest{model: fp, dir: "a"}))
+	if got := names(fp); !slices.Equal(got, before) {
+		t.Errorf("the core's picker took a read once its group was not shown: %v, was %v", got, before)
+	}
+	// Shown again, it reads its directory as Huh's does.
+	if len(before) == 0 || before[0] != "a" {
+		t.Errorf("the picker lists %v, not the sample files", before)
 	}
 }

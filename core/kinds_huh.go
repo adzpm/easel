@@ -52,6 +52,8 @@ type formState struct {
 	// by field: the core gives them the sample files where they would read
 	// the disk (see huhPicker).
 	pickers map[huh.Field]*filepicker.Model
+	// groupOf is the group of each field, by its place in the form.
+	groupOf map[huh.Field]int
 	plan    *formPlan
 	files   sampleFS
 }
@@ -352,8 +354,12 @@ func registerForm(r *Registry) {
 			if m, ok := msg.(pickerDirMsg); ok && m.err == nil {
 				// The sample files a picker of the form read, as its readDirMsg
 				// gives them; the form then takes the message like any other.
-				for _, fp := range t.pickers {
-					if fp == m.model {
+				// Huh passes a message to the fields of the group shown only
+				// (the group of the focused field): a picker of another group
+				// never gets its files.
+				shown := t.groupOf[t.form.GetFocusedField()]
+				for field, fp := range t.pickers {
+					if fp == m.model && t.groupOf[field] == shown {
 						setPickerFiles(fp, m.entries)
 					}
 				}
@@ -492,10 +498,13 @@ func newFormState(reg *Registry, p Props, files sampleFS) formState {
 	keys := huh.NewDefaultKeyMap()
 	plan.keysRun(keys)
 	var groups []*huh.Group
-	for _, g := range plan.groups {
+	groupOf := map[huh.Field]int{}
+	for gi, g := range plan.groups {
 		var fields []huh.Field
 		for _, f := range g.fields {
-			fields = append(fields, f.build(b))
+			field := f.build(b)
+			groupOf[field] = gi
+			fields = append(fields, field)
 		}
 		grp := huh.NewGroup(fields...)
 		for _, a := range g.apply {
@@ -507,7 +516,7 @@ func newFormState(reg *Registry, p Props, files sampleFS) formState {
 	for _, a := range plan.apply {
 		form = a(form)
 	}
-	return formState{form: form, keys: keys, values: values, pickers: b.pickers, plan: plan, files: files}
+	return formState{form: form, keys: keys, values: values, pickers: b.pickers, groupOf: groupOf, plan: plan, files: files}
 }
 
 // pickerField is a Huh file picker field as the core builds it: the
