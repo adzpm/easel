@@ -403,6 +403,15 @@ func (e *Emitter) component(c *doc.Component) {
 			defer func() { sizes, e.sizes = e.sizes, saved }()
 			return e.node(c.Root, aw, ah, inherit{}, true)
 		})
+		if guard := e.outerGuard(c.Root); guard != "" {
+			// A spring moves the size of the widget at its root: at 0 or
+			// less it draws nothing, and its widgets keep their size, as
+			// for a screen's root.
+			stmts = append([]string{"if " + guard + " {\n\t\treturn \"\"\n\t}"}, stmts...)
+			if len(sizes) > 0 {
+				sizes = []string{"if " + drawnIf(guard) + " {\n" + strings.Join(sizes, "\n") + "\n}"}
+			}
+		}
 		in := ""
 		if len(params) > 0 {
 			in = " in the given " + strings.Join(params, " and ")
@@ -736,10 +745,7 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		return stmts, sizes, expr
 	}
 	stmts, rsizes, rootExpr := node(s.Root, true)
-	rootGuard := ""
-	if !e.gen.reg.Kind(s.Root.Kind).Container {
-		rootGuard = e.sizeGuard(s.Root)
-	}
+	rootGuard := e.outerGuard(s.Root)
 	switch {
 	case rootGuard != "":
 		// A spring moves its size: at 0 or less it draws nothing.
@@ -770,10 +776,7 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		for i, o := range s.Overlays {
 			name := e.varName(o)
 			ostmts, osizes, oexpr := node(o, false)
-			oguard := ""
-			if !e.gen.reg.Kind(o.Kind).Container {
-				oguard = e.sizeGuard(o)
-			}
+			oguard := e.outerGuard(o)
 			if oguard != "" && len(osizes) > 0 {
 				osizes = []string{"if " + drawnIf(oguard) + " {\n" + strings.Join(osizes, "\n") + "\n}"}
 			}

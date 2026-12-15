@@ -1,8 +1,10 @@
 package core
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -431,6 +433,87 @@ func TestRestEventsOfEveryCombination(t *testing.T) {
 	if flips != 1 {
 		t.Fatalf("the first copy's event fired %d times over two rests of the second copy and one of its own: want 1", flips)
 	}
+	if testing.Short() {
+		return
+	}
+	checkInvariant(t, d, runs...)
+}
+
+// TestSizesFoldedToNothing: a block whose width or height a spring moves,
+// of every kind that has a size, in each place a block can be: a
+// component's root, a block in a container, a screen's root and an
+// overlay's root. Below its border and padding it draws nothing, in the
+// core and in the export alike, and its widgets keep their size until it
+// draws again (from seed 36466 of the sweep: the export drew a file picker,
+// the root of a component, that its spring had folded to nothing, and a
+// divider there crashed it). Each block appears from below nothing, then
+// folds to nothing and back each time it comes to rest.
+func TestSizesFoldedToNothing(t *testing.T) {
+	// A form's groups and fields, as the sweep makes them.
+	parts := &randomDoc{r: rand.New(rand.NewPCG(3, 4)), reg: Builtin}
+	from := -3
+	zero := 0
+	d := &doc.Document{Format: "easel", Version: doc.Version, Name: "t"}
+	var runs []run
+	for _, k := range Builtin.Kinds() {
+		if len(k.Parents) > 0 || !k.has(doc.MoveWidth) || !k.has(doc.MoveHeight) {
+			continue
+		}
+		var bindings []*doc.Binding
+		// block makes a block of the kind whose spring moves axis; path is
+		// its path on the screen, for the events that fold it and back.
+		block := func(id, axis, path string) *doc.Node {
+			props := map[string]any{}
+			for p, v := range k.Create {
+				props[p] = v
+			}
+			props["width"] = map[string]any{"mode": "fixed", "value": 14}
+			props["height"] = map[string]any{"mode": "fixed", "value": 5}
+			if k.has("border") {
+				props["border"] = "rounded"
+			}
+			kids := parts.parts(k)
+			if k.Container {
+				kids = []*doc.Node{{ID: id + "_t", Kind: "text", Props: map[string]any{"text": "inside 日本 " + id}}}
+			}
+			if path == "" {
+				path = id
+			}
+			bindings = append(bindings,
+				&doc.Binding{ID: id + "_fold", Name: "Fold " + id, Event: &doc.Event{Path: path, Name: doc.EventRest, At: doc.RestHome}, Action: doc.ActionAnimate, Target: path, Verb: doc.AnimateTo, Value: &zero},
+				&doc.Binding{ID: id + "_unfold", Name: "Unfold " + id, Event: &doc.Event{Path: path, Name: doc.EventRest, At: doc.RestAway}, Action: doc.ActionAnimate, Target: path, Verb: doc.AnimateBack})
+			return &doc.Node{ID: id, Kind: k.Name, Props: props, Children: kids,
+				Motion: &doc.Motion{Prop: axis, From: &from, Frequency: 12, Damping: 0.6}}
+		}
+		var row []*doc.Node
+		for _, axis := range []string{doc.MoveWidth, doc.MoveHeight} {
+			// A component's root, and a block in a container.
+			id := k.Name + "_" + axis
+			inst := "i_" + id
+			d.Components = append(d.Components, &doc.Component{ID: "c_" + id, Name: id, Root: block("n_"+id, axis, inst+"/n_"+id)})
+			row = append(row, &doc.Node{ID: inst, Kind: "instance", Props: map[string]any{"component": "c_" + id}}, block("b_"+id, axis, ""))
+		}
+		// An overlay's root.
+		overlay := block("o_"+k.Name, doc.MoveWidth, "")
+		overlay.Props["anchor"] = "bottom"
+		d.Screens = append(d.Screens, &doc.Screen{ID: "s_" + k.Name, Name: k.Name,
+			Root:     &doc.Node{ID: "r_" + k.Name, Kind: "container", Props: map[string]any{"direction": "row", "gap": 1}, Children: row},
+			Overlays: []*doc.Node{overlay}, Keys: bindings})
+		// A screen's root.
+		bindings = nil
+		root := block("root_"+k.Name, doc.MoveHeight, "")
+		d.Screens = append(d.Screens, &doc.Screen{ID: "sr_" + k.Name, Name: k.Name + " root", Root: root, Keys: bindings})
+		events := seq(resize(80, 14), wait(17), wait(400), wait(700), wait(34), wait(700), resize(20, 4), wait(700))
+		runs = append(runs, run{name: k.Name, start: "s_" + k.Name, events: events}, run{name: k.Name + " root", start: "sr_" + k.Name, events: events})
+	}
+	if len(runs) < 16 {
+		t.Fatalf("only %d kinds have a size a spring can move: the kinds changed", len(runs)/2)
+	}
+	js, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d = mustDoc(t, string(js))
 	if testing.Short() {
 		return
 	}

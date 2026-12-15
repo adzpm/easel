@@ -823,6 +823,17 @@ func (e *Emitter) sizeGuard(n *doc.Node) string {
 	return ""
 }
 
+// outerGuard is the size guard of n that the code placing it writes: a
+// container of blocks guards itself, in its own function (see
+// containerFunc); a widget, a widget that holds blocks (a viewport) and a
+// text are guarded where they are placed.
+func (e *Emitter) outerGuard(n *doc.Node) string {
+	if k := e.gen.reg.Kind(n.Kind); k.Container && k.Widget == nil {
+		return ""
+	}
+	return e.sizeGuard(n)
+}
+
 // drawnIf is the opposite of a size guard: the condition under which the
 // block draws.
 func drawnIf(guard string) string {
@@ -1110,7 +1121,7 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 			}
 			return e.node(s.node, crossAvail, mainAvail, inh, false)
 		})
-		if guard := e.sizeGuard(s.node); guard != "" && !e.gen.reg.Kind(s.node.Kind).Container {
+		if guard := e.outerGuard(s.node); guard != "" {
 			// A spring moves its size: at 0 or less it draws nothing.
 			block := s.name + " := \"\"\nif " + drawnIf(guard) + " {\n" + strings.Join(append(append([]string(nil), stmts...), s.name+" = "+expr), "\n") + "\n}"
 			lines = append(lines, block)
