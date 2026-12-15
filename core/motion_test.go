@@ -348,3 +348,16 @@ func TestListKeepsItsHeight(t *testing.T) {
 	}
 	checkRuns(t, d, []run{{name: "lists", start: "s", events: seq(resize(120, 20), keys("down", "/"), typed("x"))}})
 }
+
+// TestMotionNames: blocks, bindings and a screen named after what the
+// generator writes for motion (animate, frame, motion, newMotion,
+// shiftBlock, cutToScreen, frameRate, nextFrame, frameMsg, started...) and
+// springs at the edges of their values, moved and shown, compile, lint and
+// hold the invariant.
+func TestMotionNames(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds Go projects")
+	}
+	d := loadDocs(t, "testdata/adversarial/motion_names.json")["motion_names"]
+	checkInvariant(t, d, run{name: "moves", start: "s_frame", events: seq(resize(60, 12), wait(100), keys("f2", "f3"), wait(40), keys("f4", "f5"), wait(300), keys("f3"), ticks(10), keys("f2", "f5", "f4"), wait(4000))})
+}

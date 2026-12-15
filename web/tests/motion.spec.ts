@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { layer, openEditor, openFirstVisit, screenText } from './helpers';
+import { layer, openEditor, openFirstVisit, openWithStored, screenText } from './helpers';
 
 // Motion (Harmonica): a block's spring, the animate action, the came-to-rest
 // event, the progress bar's verbs, the replay on the canvas, Play's clock
@@ -293,4 +293,22 @@ test('the bindings panel: the animate action, its verbs and its value, a verb va
     expect.objectContaining({ action: 'widget', target: 'bar', verb: 'set', value: 75 }),
     expect.objectContaining({ event: { path: 'side', name: 'rest', at: 'away' }, action: 'none' }),
   ]);
+});
+
+test('a version 4 project in this browser opens as version 5, its text kept, and says its bars now fill with their spring', async ({ browser }) => {
+  const page = await (await browser.newContext()).newPage();
+  const v4 = {
+    format: 'easel',
+    version: 4,
+    name: 'Old',
+    screens: [{ id: 's', name: 'S', root: { id: 'r', kind: 'container', children: [{ id: 'b', kind: 'progress', props: { percent: 60, width: { mode: 'fixed', value: 30 } } }] } }],
+  };
+  const raw = JSON.stringify({ doc: v4, target: { type: 'screen', id: 's' } });
+  await openWithStored(page, raw);
+  await expect.poll(() => screenText(page)).toContain(' 60%');
+  await expect(page.getByRole('status')).toContainText('progress bars now fill to their percent with their own spring');
+  await expect
+    .poll(() => page.evaluate(() => (JSON.parse(localStorage.getItem('easel.document.v1') ?? '{}').doc ?? {}).version))
+    .toBe(5);
+  expect(await page.evaluate(() => localStorage.getItem('easel.document.v1.before-version-4'))).toBe(raw);
 });

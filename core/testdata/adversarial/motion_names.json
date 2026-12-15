@@ -1,0 +1,46 @@
+{
+  "format": "easel",
+  "version": 5,
+  "name": "Motion names",
+  "components": [
+    {"id": "c_motion", "name": "Motion", "root": {"id": "n_cm", "kind": "text", "name": "newMotion", "props": {"text": "comp"}, "motion": {"prop": "x", "from": -3, "frequency": 9, "damping": 0.35}}}
+  ],
+  "screens": [
+    {
+      "id": "s_frame",
+      "name": "Frame",
+      "root": {
+        "id": "n_root",
+        "kind": "container",
+        "name": "animate",
+        "props": {"direction": "row", "width": {"mode": "fill"}, "height": {"mode": "fill"}},
+        "children": [
+          {"id": "n_a", "kind": "text", "name": "frame", "props": {"text": "frame"}, "motion": {"prop": "y", "value": 1, "frequency": 2, "damping": 2}},
+          {"id": "n_b", "kind": "container", "name": "motion", "props": {"width": {"mode": "fixed", "value": 10}, "border": "rounded"}, "motion": {"prop": "width", "from": 0, "frequency": 50, "damping": 0.2},
+            "children": [{"id": "n_b1", "kind": "text", "name": "shiftBlock", "props": {"text": "shift"}, "motion": {"prop": "x", "value": -1, "frequency": 12, "damping": 1}}]},
+          {"id": "n_c", "kind": "text", "name": "cutToScreen", "props": {"text": "cut", "height": {"mode": "fixed", "value": 2}}, "motion": {"prop": "height", "frequency": 5, "damping": 1}},
+          {"id": "n_d", "kind": "text", "name": "frameRate", "props": {"text": "rate"}, "motion": {"prop": "x", "frequency": 5, "damping": 1}},
+          {"id": "n_e", "kind": "text", "name": "nextFrame", "props": {"text": "next"}, "motion": {"prop": "x", "frequency": 5, "damping": 1}},
+          {"id": "n_f", "kind": "text", "name": "loop", "props": {"text": "loop"}, "motion": {"prop": "x", "frequency": 5, "damping": 1}},
+          {"id": "n_g", "kind": "text", "name": "framing", "props": {"text": "framing"}, "motion": {"prop": "x", "frequency": 5, "damping": 1}},
+          {"id": "n_h", "kind": "text", "name": "started", "props": {"text": "started"}, "motion": {"prop": "x", "frequency": 5, "damping": 1}},
+          {"id": "n_i", "kind": "instance", "name": "moving", "props": {"component": "c_motion"}, "motion": {"prop": "y", "from": 2, "frequency": 9, "damping": 0.35}},
+          {"id": "n_j", "kind": "instance", "name": "shown", "props": {"component": "c_motion"}}
+        ]
+      },
+      "overlays": [
+        {"id": "n_o", "kind": "container", "name": "frameMsg", "props": {"anchor": "bottomLeft", "hidden": true}, "motion": {"prop": "y", "from": 5, "frequency": 12, "damping": 1},
+          "children": [{"id": "n_o1", "kind": "text", "name": "startedMsg", "props": {"text": "\u001b[31mnot red\u001b[0m 日本"}}]}
+      ],
+      "keys": [
+        {"id": "k_1", "name": "animate", "keys": ["f2"], "action": "animate", "target": "n_b", "verb": "toggle", "value": 0},
+        {"id": "k_2", "name": "frame", "keys": ["f3"], "action": "overlay", "target": "n_o"},
+        {"id": "k_3", "name": "moving", "keys": ["f4"], "action": "animate", "target": "n_i/n_cm", "verb": "to", "value": 1000},
+        {"id": "k_4", "name": "shown", "keys": ["f5"], "action": "animate", "target": "n_c", "verb": "toggle", "value": -1000},
+        {"id": "e_1", "name": "loop", "event": {"path": "n_b", "name": "rest", "at": "home"}, "action": "none"},
+        {"id": "e_2", "name": "framing", "event": {"path": "n_o", "name": "rest"}, "action": "overlay", "target": "n_o"},
+        {"id": "e_3", "name": "started", "event": {"path": "n_i/n_cm", "name": "rest", "at": "away"}, "action": "animate", "target": "n_i/n_cm", "verb": "back"}
+      ]
+    }
+  ]
+}
