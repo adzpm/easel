@@ -1904,7 +1904,7 @@ func exportReadme(design, mod string, screens []ExportScreen, files []File) stri
 		b.WriteString("- `layout.go` holds `joinRow` and `joinColumn`, which join blocks like Lip Gloss and fill the gaps with the container's background.\n")
 	}
 	if hasFile(files, "motion.go") {
-		b.WriteString("- `motion.go` holds `motion`, a Harmonica spring that moves a block's offset, width or height, one frame at a time: a screen's fields hold one for each block that moves. From your code, give one a target with its `to` method, then return the screen's `animate()` to run the frames (each screen's `animate` says so).\n")
+		b.WriteString("- `motion.go` holds `motion`, a Harmonica spring that moves a block's offset, width or height, one frame at a time: a screen's fields hold one for each block that moves. From your code, give one a target with its `to` method, then return the screen's `animate()` to run the frames (each screen's `animate` says so). A spring of your own on a screen that has springs is a `motion` field made with `newMotion` in the screen's constructor and listed in its `ownSprings`: the frames move it with the others, and the view reads its `cells()`.\n")
 	}
 	fmt.Fprintf(&b, "\nModule: `%s`. Needs Go 1.26 or newer.\n", mod)
 	return b.String()

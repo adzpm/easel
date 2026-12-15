@@ -301,7 +301,10 @@ func (e *Emitter) motionMethods(b *strings.Builder, t string, movers []smover, r
 	moving := e.movingCode(movers)
 	fmt.Fprintf(b, "// animate starts the loop of frames that moves the springs of the screen,\n// unless it runs: call it once you give a spring a target, as in\n// m.%s.%s(10).\nfunc (m *%s) animate() tea.Cmd {\n\tif m.framing {\n\t\treturn nil\n\t}\n\tm.framing = true\n\tm.loop++\n\treturn nextFrame(%s, m.loop)\n}\n\n",
 		strings.TrimPrefix(movers[0].expr, "m."), e.gen.useMotion("To"), t, e.screenConst)
-	fmt.Fprintf(b, "// moving reports whether a spring of the screen moves where it can (a\n// spring in a hidden overlay waits for it).\nfunc (m %s) moving() bool {\n\treturn %s\n}\n\n", t, moving)
+	mtype := e.gen.useMotion("Motion")
+	fmt.Fprintf(b, "// ownSprings are the springs of your own on the screen: the frames move\n// them with the designed ones while one of them moves. To add one, give\n// the model a field (badgeX %[2]s), make it in the constructor\n// (m.badgeX = %[3]s(0, 12, 1)) and list it here; give it a target\n// (m.badgeX.%[4]s(30)), return m.animate(), and read m.badgeX.%[5]s() in\n// the view.\nfunc (m *%[1]s) ownSprings() []*%[2]s {\n\treturn nil\n}\n\n",
+		t, mtype, e.gen.useMotion("New"), e.gen.useMotion("To"), e.gen.useMotion("Cells"))
+	fmt.Fprintf(b, "// moving reports whether a spring of the screen moves where it can (a\n// spring in a hidden overlay waits for it).\nfunc (m %s) moving() bool {\n\tfor _, s := range m.ownSprings() {\n\t\tif s.%s() {\n\t\t\treturn true\n\t\t}\n\t}\n\treturn %s\n}\n\n", t, e.gen.useMotion("Moving"), moving)
 
 	// An event whose action does nothing here (the keyboard moved on a
 	// screen where no widget takes it) gets no code.
@@ -337,6 +340,7 @@ func (e *Emitter) motionMethods(b *strings.Builder, t string, movers []smover, r
 			steps = append(steps, v+" := "+step)
 		}
 	}
+	steps = append(steps, "for _, s := range m.ownSprings() {\n\t\ts."+e.gen.useMotion("Step")+"()\n\t}")
 	var events []string
 	for _, r := range rest {
 		cond, ok := rested[r.expr]

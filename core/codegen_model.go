@@ -37,7 +37,7 @@ type modelInfo struct {
 var (
 	screenMembers = []string{"width", "height", "focus", "Init", "Update", "View", "keyPress", "updateFocused", "updateAll",
 		"setFocus", "focusNext", "focusPrev", "takesKey", "onScreen", "resize", "wheel", "takeReply",
-		"loop", "framing", "animate", "frame", "moving", "shown", "appear"}
+		"loop", "framing", "animate", "frame", "moving", "shown", "appear", "ownSprings"}
 	compMembers = []string{"Init", "Update", "View", "Resize"}
 )
 

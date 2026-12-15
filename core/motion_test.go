@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -620,5 +623,96 @@ func TestMotionAtRestDrawsTheDesign(t *testing.T) {
 	}
 	if checked < 30 {
 		t.Fatalf("only %d blocks checked", checked)
+	}
+}
+
+// TestOwnSpringRecipe applies the recipe for a spring of your own (the
+// README's, and the comment on ownSprings) to the six-module sample's
+// export, word for word: a field, a line in the constructor, the field
+// listed in ownSprings. Once the designed springs have come to rest, the
+// spring given a target and m.animate() reaches it, frame by frame, and the
+// loop stops there (from the review of stage 4: the recipe left out
+// moving, and such a spring moved one frame, or froze mid-flight when the
+// designed ones came to rest).
+func TestOwnSpringRecipe(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go project")
+	}
+	ex, err := Generate(Builtin, loadSamples(t)["launch"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, f := range ex.Files {
+		src := f.Content
+		if f.Path == "home_screen.go" {
+			for _, edit := range [][2]string{
+				{"type homeModel struct {\n", "type homeModel struct {\n\tbadgeX motion\n"},
+				{"\tm := homeModel{width: 80, height: 24}\n", "\tm := homeModel{width: 80, height: 24}\n\tm.badgeX = newMotion(0, 12, 1)\n"},
+				{"func (m *homeModel) ownSprings() []*motion {\n\treturn nil\n}", "func (m *homeModel) ownSprings() []*motion {\n\treturn []*motion{&m.badgeX}\n}"},
+			} {
+				if !strings.Contains(src, edit[0]) {
+					t.Fatalf("the recipe's place is gone from home_screen.go: %q", edit[0])
+				}
+				src = strings.Replace(src, edit[0], edit[1], 1)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, f.Path), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	test := `package main
+
+import (
+	"testing"
+	"testing/synctest"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+// run runs the frames a command leads to until none is left.
+func run(m homeModel, cmd tea.Cmd) homeModel {
+	queue := []tea.Cmd{cmd}
+	for len(queue) > 0 {
+		cmd, queue = queue[0], queue[1:]
+		if cmd == nil {
+			continue
+		}
+		switch msg := cmd().(type) {
+		case frameMsg:
+			var next tea.Cmd
+			m, next = m.frame(msg)
+			queue = append(queue, next)
+		case tea.BatchMsg:
+			queue = append(queue, msg...)
+		}
+	}
+	return m
+}
+
+func TestOwnSpring(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newHomeModel()
+		m, cmd := m.shown()
+		m = run(m, cmd)
+		if m.titleX.moving() || m.sidebarWidth.moving() {
+			t.Fatal("the designed springs still move")
+		}
+		m.badgeX.to(30)
+		m = run(m, m.animate())
+		if got := m.badgeX.cells(); got != 30 || m.badgeX.moving() {
+			t.Fatalf("the spring of your own stopped at %d, moving %t: want 30, at rest", got, m.badgeX.moving())
+		}
+	})
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "own_test.go"), []byte(test), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "test", "-count=1", "-run", "TestOwnSpring", ".")
+	cmd.Dir = dir
+	cmd.Env = exportEnv(t, "GOWORK=off", "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }
