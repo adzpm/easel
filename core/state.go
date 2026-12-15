@@ -648,7 +648,6 @@ func (a *analysis) newScreen(s *doc.Screen) *screenState {
 	if len(st.stops) > 0 {
 		st.setFocus(0, 1)
 	}
-	st.appearAll()
 	return st
 }
 
@@ -1158,6 +1157,10 @@ func NewApp(reg *Registry, d *doc.Document, start string, opts ...AppOption) (*A
 	a.files = app.files
 	for _, s := range d.Screens {
 		st := a.newScreen(s)
+		// As the generated constructor does: the program's first frame,
+		// drawn before any message, draws what appears from somewhere
+		// there. (The canvas draws the design at rest: not here.)
+		st.appearAll()
 		app.screens = append(app.screens, st)
 		app.byID[s.ID] = st
 		app.quitClaim = app.quitClaim || a.claimsQuit(s)

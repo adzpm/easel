@@ -526,3 +526,99 @@ func TestSizesFoldedToNothing(t *testing.T) {
 		})
 	}
 }
+
+// TestMotionAtRestDrawsTheDesign: a block of every kind that has a size,
+// its size fixed below what its content takes (Lip Gloss draws it taller)
+// or at the size it is drawn at (as the editor sets it when the spring is
+// turned on), with a spring on that size: at rest it draws exactly as
+// without the spring, its border included (from the review of stage 4: a
+// height spring cut a bordered text of fixed height 4 holding 4 lines to
+// its top border and 3 lines). A height below what the content takes says
+// so on the block.
+func TestMotionAtRestDrawsTheDesign(t *testing.T) {
+	parts := &randomDoc{r: rand.New(rand.NewPCG(5, 6)), reg: Builtin}
+	tall := "one\ntwo\nthree\nfour\nfive words on a line that is long"
+	checked := 0
+	for _, k := range Builtin.Kinds() {
+		if len(k.Parents) > 0 || !k.has(doc.MoveWidth) || !k.has(doc.MoveHeight) {
+			continue
+		}
+		for _, axis := range []string{doc.MoveWidth, doc.MoveHeight} {
+			for _, small := range []bool{false, true} {
+				props := map[string]any{}
+				for p, v := range k.Create {
+					props[p] = v
+				}
+				if k.has("border") {
+					props["border"] = "rounded"
+				}
+				if k.has("padding") {
+					props["padding"] = []any{1.0, 1.0, 0.0, 2.0}
+				}
+				if k.has("text") {
+					props["text"] = tall
+				}
+				// A fixed size below what the content takes: Lip Gloss draws
+				// the block taller (a least height).
+				props[axis] = map[string]any{"mode": "fixed", "value": 4.0}
+				kids := parts.parts(k)
+				if k.Container {
+					kids = nil
+					for i := range 5 {
+						kids = append(kids, &doc.Node{ID: fmt.Sprintf("c%d", i), Kind: "text", Props: map[string]any{"text": fmt.Sprintf("line %d of the block", i)}})
+					}
+				}
+				block := &doc.Node{ID: "b", Kind: k.Name, Props: props, Children: kids}
+				d := &doc.Document{Format: "easel", Version: doc.Version, Name: "t", Screens: []*doc.Screen{{ID: "s", Name: "S",
+					Root: &doc.Node{ID: "r", Kind: "container", Props: map[string]any{"width": map[string]any{"mode": "fill"}, "height": map[string]any{"mode": "fill"}}, Children: []*doc.Node{block}}}}}
+				render := func() *RenderResult {
+					t.Helper()
+					js, err := json.Marshal(d)
+					if err != nil {
+						t.Fatal(err)
+					}
+					r, err := Render(Builtin, mustDoc(t, string(js)), RenderRequest{Screen: "s", Width: 100, Height: 40})
+					if err != nil {
+						t.Fatalf("%s %s: %v", k.Name, axis, err)
+					}
+					return r
+				}
+				design := render()
+				drawn := 0
+				for _, b := range design.Boxes {
+					if b.ID == "b" {
+						drawn = b.W
+						if axis == doc.MoveHeight {
+							drawn = b.H
+						}
+					}
+				}
+				if drawn < 2 {
+					continue // nothing to move: it draws nothing at its size
+				}
+				if !small {
+					// Its size where it is drawn, as the editor sets it when the
+					// spring is turned on.
+					props[axis] = map[string]any{"mode": "fixed", "value": float64(drawn)}
+					design = render()
+				}
+				block.Motion = &doc.Motion{Prop: axis, Frequency: 12, Damping: 1}
+				moving := render()
+				warned := false
+				for _, w := range moving.Warnings {
+					warned = warned || w.ID == "b" && strings.Contains(w.Message, "only")
+				}
+				switch {
+				case moving.View != design.View:
+					t.Errorf("%s, %s spring at rest (small: %t, drawn at %d): the block draws\n%s\nwhere the design draws\n%s", k.Name, axis, small, drawn, moving.View, design.View)
+				case small && axis == doc.MoveHeight && drawn > 4 && !warned:
+					t.Errorf("%s, height spring at 4 where its content takes %d: no warning", k.Name, drawn)
+				}
+				checked++
+			}
+		}
+	}
+	if checked < 30 {
+		t.Fatalf("only %d blocks checked", checked)
+	}
+}

@@ -617,8 +617,8 @@ export class Editor {
 
   /**
    * Gives a block a spring, or changes or takes it away (undefined). A
-   * spring that moves a width or a height needs a fixed one: the block
-   * gets its size as drawn.
+   * spring that moves a width or a height needs a fixed one: turned on, the
+   * block gets its size as drawn, so that it draws at rest as before.
    */
   setMotion(id: string, motion: Motion | undefined, typing?: string) {
     this.stopReplay();
@@ -636,7 +636,12 @@ export class Editor {
         if (m.prop === 'width' || m.prop === 'height') {
           delete m.value;
           const size = p.node.props?.[m.prop] as Size | undefined;
-          if (size?.mode !== 'fixed') {
+          // Turned on for this size, the spring rests at the size the block
+          // is drawn at: a fixed height is a least height in Lip Gloss, and
+          // a block taller than it would be cut at rest.
+          const drawn = box ? (m.prop === 'width' ? box.w : box.h) : undefined;
+          const turnedOn = p.node.motion?.prop !== m.prop;
+          if (size?.mode !== 'fixed' || (turnedOn && drawn !== undefined && drawn !== size.value)) {
             if (!p.node.props) p.node.props = {};
             p.node.props[m.prop] = { mode: 'fixed', value: Math.max(1, box ? (m.prop === 'width' ? box.w : box.h) : 10) };
           }

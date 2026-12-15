@@ -806,6 +806,12 @@ func (e *Emitter) node(n *doc.Node, aw, ah string, inh inherit, root bool) strin
 	return expr
 }
 
+// limitOf is the Go of what a block whose size a spring moves is cut to:
+// size, or -1 where it stands at its designed value (see motion.Limit).
+func (e *Emitter) limitOf(n *doc.Node, size string) string {
+	return "m." + e.model.motion[n] + "." + e.gen.useMotion("Limit") + "(" + size + ")"
+}
+
 // cellsOf is the Go expression of where the spring of a block of the model
 // being written is, in cells.
 func (e *Emitter) cellsOf(n *doc.Node) string {
@@ -813,12 +819,12 @@ func (e *Emitter) cellsOf(n *doc.Node) string {
 }
 
 // sizeGuard is, for a block whose width or height a spring moves, the Go
-// condition under which it draws nothing: no wider (or taller) than its
-// border and padding. "" for any other block.
+// condition under which it draws nothing (see motion.Hidden). "" for any
+// other block.
 func (e *Emitter) sizeGuard(n *doc.Node) string {
 	if mo := n.Motion; mo != nil && (mo.Prop == doc.MoveWidth || mo.Prop == doc.MoveHeight) && n.Kind != "instance" && e.model != nil {
 		k := e.gen.reg.Kind(n.Kind)
-		return e.cellsOf(n) + " <= " + strconv.Itoa(moveFrame(resolveBox(n, k, inherit{})))
+		return "m." + e.model.motion[n] + "." + e.gen.useMotion("Hidden") + "(" + strconv.Itoa(moveFrame(resolveBox(n, k, inherit{}))) + ")"
 	}
 	return ""
 }
@@ -837,7 +843,15 @@ func (e *Emitter) outerGuard(n *doc.Node) string {
 // drawnIf is the opposite of a size guard: the condition under which the
 // block draws.
 func drawnIf(guard string) string {
-	return strings.Replace(guard, " <= ", " > ", 1)
+	return "!" + guard
+}
+
+// limitOrNone is limitOf for a size, "" for none.
+func (e *Emitter) limitOrNone(n *doc.Node, size string) string {
+	if size == "" {
+		return ""
+	}
+	return e.limitOf(n, size)
 }
 
 // maxSize is the Go of the calls that cut a block a spring sizes to its
@@ -989,6 +1003,10 @@ func (e *Emitter) place(n *doc.Node, aw, ah string, inh inherit, root bool) stri
 		// and the renderer skips it too.
 		return content
 	}
+	if b.moveH {
+		// In flight, what it holds is cut inside its border and padding.
+		content = e.gen.useMotion("FitHeight") + "(" + content + ", " + or(l.W, "0") + ", " + e.limitOf(n, l.H) + ")"
+	}
 	expr := or(style, "lipgloss.NewStyle()")
 	switch {
 	case fillW:
@@ -1003,7 +1021,7 @@ func (e *Emitter) place(n *doc.Node, aw, ah string, inh inherit, root bool) stri
 		expr += ".Height(" + e.cellsOf(n) + ")"
 	}
 	if b.moveW || b.moveH {
-		expr += maxSize(e.outerSize(n, b, true, aw, fillW), e.outerSize(n, b, false, ah, fillH))
+		expr += maxSize(e.limitOrNone(n, e.outerSize(n, b, true, aw, fillW)), e.limitOrNone(n, e.outerSize(n, b, false, ah, fillH)))
 	}
 	return expr + ".Render(" + content + ")"
 }
@@ -1292,9 +1310,13 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 			ret += ".\n\t\tHeight(" + e.cellsOf(n) + ")"
 		}
 		if b.moveW || b.moveH {
-			if m := maxSize(e.outerSize(n, b, true, "width", fillW), e.outerSize(n, b, false, "height", fillH)); m != "" {
+			if m := maxSize(e.limitOrNone(n, e.outerSize(n, b, true, "width", fillW)), e.limitOrNone(n, e.outerSize(n, b, false, "height", fillH))); m != "" {
 				ret += ".\n\t\t" + strings.TrimPrefix(strings.ReplaceAll(m, ".Max", ".\n\t\tMax"), ".\n\t\t")
 			}
+		}
+		if b.moveH {
+			// In flight, what it holds is cut inside its border and padding.
+			join = e.gen.useMotion("FitHeight") + "(" + join + ", " + or(innerW, "0") + ", " + e.limitOf(n, innerH) + ")"
 		}
 		ret += ".\n\t\tRender(" + join + ")"
 	}

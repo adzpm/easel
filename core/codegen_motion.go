@@ -23,15 +23,15 @@ import (
 var motionDecls = map[string]string{
 	"FrameRate": "frameRate", "Motion": "motion", "New": "newMotion",
 	"Cells": "cells", "Moving": "moving", "To": "to", "Back": "back", "Toggle": "toggle",
-	"Appear": "appear", "AtHome": "atHome", "Step": "step",
-	"Shift": "shiftBlock", "Cut": "cutToScreen", "cutLeft": "cutLeft",
+	"Appear": "appear", "AtHome": "atHome", "Step": "step", "Limit": "limit", "Hidden": "hidden",
+	"Shift": "shiftBlock", "Cut": "cutToScreen", "cutLeft": "cutLeft", "FitHeight": "fitHeight",
 }
 
 // motionGlobal reports whether a declaration of core/motion is
 // package-level (the others are methods).
 func motionGlobal(name string) bool {
 	switch name {
-	case "FrameRate", "Motion", "New", "Shift", "Cut", "cutLeft":
+	case "FrameRate", "Motion", "New", "Shift", "Cut", "cutLeft", "FitHeight":
 		return true
 	}
 	return false
