@@ -7,9 +7,9 @@
 // from their go test -json output: every test that go test -list lists
 // (but those -skip leaves to other jobs) ran in exactly one part, except a
 // test that splits its cases, which runs in every part, each of its cases
-// in exactly one and skipped as "runs in another shard" in the others; no
-// part ran no test. A test the parts do not know of, or know of twice,
-// fails it.
+// in exactly one and skipped as "runs in another shard" in the others, and
+// no other subtest of it in more than one; no part ran no test. A test the
+// parts do not know of, or know of twice, fails it.
 //
 //	shardcheck sweep -seeds 240 stats1.json stats2.json ...
 //
@@ -25,6 +25,7 @@ import (
 	"flag"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"regexp"
 	"slices"
@@ -235,6 +236,22 @@ func checkTests(listFile, skip string, parts []string) []string {
 				problems = append(problems, fmt.Sprintf("%s ran in parts %v: it must run in exactly one", c, ranIn))
 			}
 		}
+		// A subtest of a split test that is no case (a plain t.Run where
+		// shardRun was meant) runs in every part that runs its test.
+		other := map[string][]int{}
+		for i, res := range results {
+			for sub := range res {
+				if !strings.HasPrefix(sub, name+"/") || slices.Contains(split, sub) || slices.ContainsFunc(split, func(c string) bool { return strings.HasPrefix(sub, c+"/") }) {
+					continue
+				}
+				other[sub] = append(other[sub], i+1)
+			}
+		}
+		for _, sub := range slices.Sorted(maps.Keys(other)) {
+			if in := other[sub]; len(in) > 1 {
+				problems = append(problems, fmt.Sprintf("%s ran in parts %v: a subtest of a split test must be a case (shardRun), or it runs in every part", sub, in))
+			}
+		}
 	}
 	fmt.Printf("%d tests listed, %d of them split into %d cases, %d left to other jobs\n", len(listed), splits, cases, len(left))
 	return problems
@@ -242,10 +259,10 @@ func checkTests(listFile, skip string, parts []string) []string {
 
 // sweepPart is what a part of the sweep writes (see core/seeds_test.go).
 type sweepPart struct {
-	First   int              `json:"first"`
-	Seeds   int              `json:"seeds"`
-	Counts  map[string]int64 `json:"counts"`
-	PerSeed map[string]int64 `json:"perSeed"`
+	First   int                `json:"first"`
+	Seeds   int                `json:"seeds"`
+	Counts  map[string]int64   `json:"counts"`
+	PerSeed map[string]float64 `json:"perSeed"`
 }
 
 func checkSweep(seeds int, parts []string) []string {
@@ -279,7 +296,7 @@ func checkSweep(seeds int, parts []string) []string {
 		problems = append(problems, fmt.Sprintf("the parts ran %d seeds, not %d", total, seeds))
 	}
 	sum := map[string]int64{}
-	minimum := map[string]int64{}
+	minimum := map[string]float64{}
 	for _, s := range all {
 		for k, v := range s.Counts {
 			sum[k] += v
@@ -292,7 +309,7 @@ func checkSweep(seeds int, parts []string) []string {
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(minimum)) {
-		want := minimum[k] * int64(total)
+		want := int64(math.Ceil(minimum[k] * float64(total)))
 		fmt.Printf("%-40s %8d over %d seeds (at least %d)\n", k, sum[k], total, want)
 		if sum[k] < want {
 			problems = append(problems, fmt.Sprintf("over %d seeds %s is %d, under the %d it must reach", total, k, sum[k], want))

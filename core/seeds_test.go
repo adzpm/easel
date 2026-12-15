@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"os"
 	"strconv"
@@ -61,26 +62,29 @@ func TestInvariantSeeds(t *testing.T) {
 		t.Logf("replies: %d, held past an input: %d", r, h)
 		c, a, e, v := forms.completed.Load(), forms.aborted.Load(), forms.errors.Load(), forms.visits.Load()
 		t.Logf("forms: %d completed, %d aborted, %d checks failed, %d fields focused", c, a, e, v)
-		// What each seed reaches on average, at least.
+		// What each seed reaches on average, at least: about half of what
+		// the sessions reach (measured over 240 seeds of CI, see the
+		// README), so that a sweep reaching much less fails.
 		reached := []struct {
-			what           string
-			count, perSeed int64
+			what    string
+			count   int64
+			perSeed float64
 		}{
-			{"held commands delivered", f, 100}, {"springs started", st, 5}, {"springs retargeted in flight", re, 1}, {"springs came to rest", rs, 3}, {"came-to-rest events fired", ev, 1},
-			{"replies", r, 10}, {"replies held past an input", h, 5},
-			{"forms completed", c, 1}, {"forms aborted", a, 1}, {"form checks failed", e, 1}, {"form fields focused", v, 10},
+			{"held commands delivered", f, 1200}, {"springs started", st, 40}, {"springs retargeted in flight", re, 12}, {"springs came to rest", rs, 25}, {"came-to-rest events fired", ev, 15},
+			{"replies", r, 15}, {"replies held past an input", h, 10},
+			{"forms completed", c, 4}, {"forms aborted", a, 0.8}, {"form checks failed", e, 0.6}, {"form fields focused", v, 8},
 		}
 		part := struct {
-			First   int              `json:"first"`
-			Seeds   int              `json:"seeds"`
-			Counts  map[string]int64 `json:"counts"`
-			PerSeed map[string]int64 `json:"perSeed"`
-		}{base, seeds, map[string]int64{}, map[string]int64{}}
+			First   int                `json:"first"`
+			Seeds   int                `json:"seeds"`
+			Counts  map[string]int64   `json:"counts"`
+			PerSeed map[string]float64 `json:"perSeed"`
+		}{base, seeds, map[string]int64{}, map[string]float64{}}
 		var short []string
 		for _, x := range reached {
 			part.Counts[x.what], part.PerSeed[x.what] = x.count, x.perSeed
-			if x.count < x.perSeed*int64(seeds) {
-				short = append(short, fmt.Sprintf("%s %d (at least %d)", x.what, x.count, x.perSeed*int64(seeds)))
+			if least := int64(math.Ceil(x.perSeed * float64(seeds))); x.count < least {
+				short = append(short, fmt.Sprintf("%s %d (at least %d)", x.what, x.count, least))
 			}
 		}
 		if len(short) > 0 {
@@ -113,6 +117,13 @@ func TestInvariantSeeds(t *testing.T) {
 				r := g.r
 				for j := range evs {
 					if j == 0 {
+						continue
+					}
+					// About one step in twenty lets a long time pass, 1 to 3 s:
+					// the slowest springs and the timers' timeouts come to rest
+					// and fire inside a session.
+					if r.IntN(20) == 0 {
+						evs[j] = Event{Type: "time", Ms: 1000 + r.IntN(2001)}
 						continue
 					}
 					switch r.IntN(10) {
