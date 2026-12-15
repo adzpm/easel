@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/adzpm/easel/core/doc"
@@ -289,4 +290,76 @@ func lineDiff(a, b string) string {
 		}
 	}
 	return strings.Join(out, "\n")
+}
+
+// TestBackgroundsHaveNoHoles: a container with a background shows it in
+// every cell its children leave: the gaps between them, the lines beside a
+// shorter child and the cells after a narrower one. (Version 2 documents
+// drew those cells without it.)
+func TestBackgroundsHaveNoHoles(t *testing.T) {
+	checked := 0
+	for name, d := range intentDocs(t) {
+		d = copyDoc(t, d)
+		nodes := map[string]*doc.Node{}
+		eachNode(d, func(n *doc.Node) { nodes[n.ID] = n })
+		for _, s := range d.Screens {
+			s.Overlays, s.Keys = nil, nil // overlays cover the screen
+			for _, size := range [][2]int{{80, 24}, {120, 40}, {44, 14}} {
+				r, err := Render(Builtin, d, RenderRequest{Screen: s.ID, Width: size[0], Height: size[1]})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(r.Warnings) > 0 {
+					continue // content wider than its box wraps
+				}
+				bg := make([][]int, r.Height)
+				for y := range bg {
+					bg[y] = make([]int, r.Width)
+					for x := range bg[y] {
+						bg[y][x] = -1
+					}
+					if y < len(r.Grid.Rows) {
+						for _, run := range r.Grid.Rows[y] {
+							for x := run.X; x < run.X+run.W && x < r.Width; x++ {
+								bg[y][x] = run.Bg
+							}
+						}
+					}
+				}
+				children := map[string][]Box{}
+				for _, b := range r.Boxes {
+					children[b.Parent] = append(children[b.Parent], b)
+				}
+				for _, b := range r.Boxes {
+					n := nodes[b.ID]
+					if n == nil || n.Kind != "container" {
+						continue
+					}
+					c, _ := n.Props["background"].(string)
+					if c == "" || b.Inner.X+b.Inner.W > r.Width || b.Inner.Y+b.Inner.H > r.Height {
+						continue
+					}
+					want := colorInt(lipgloss.Color(c))
+					for y := b.Inner.Y; y < b.Inner.Y+b.Inner.H; y++ {
+					cells:
+						for x := b.Inner.X; x < b.Inner.X+b.Inner.W; x++ {
+							for _, ch := range children[b.ID] {
+								o := ch.Outer
+								if x >= o.X && x < o.X+o.W && y >= o.Y && y < o.Y+o.H {
+									continue cells
+								}
+							}
+							if bg[y][x] != want {
+								t.Fatalf("%s, screen %s at %v: the container %s has a hole at %d,%d (background %x, want %x)", name, s.Name, size, n.ID, x, y, bg[y][x], want)
+							}
+							checked++
+						}
+					}
+				}
+			}
+		}
+	}
+	if checked < 1000 {
+		t.Fatalf("only %d cells checked", checked)
+	}
 }

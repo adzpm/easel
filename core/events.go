@@ -62,8 +62,7 @@ func (app *App) Msgs(e Event) ([]tea.Msg, error) {
 		if err != nil {
 			return nil, err
 		}
-		// Only the widget's screen takes it: the others ignore its ID.
-		return []tea.Msg{targeted{screen: e.Screen, msg: app.a.reg.Kind(n.Kind).Widget.impl.ticker().msg(w)}}, nil
+		return []tea.Msg{app.a.reg.Kind(n.Kind).Widget.impl.ticker().msg(w)}, nil
 	}
 	return nil, errors.New("unknown event " + strconv.Quote(e.Type))
 }

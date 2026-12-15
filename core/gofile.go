@@ -18,6 +18,7 @@ import (
 var packages = map[string]string{
 	"flag":      "flag",
 	"fmt":       "fmt",
+	"math":      "math",
 	"os":        "os",
 	"strings":   "strings",
 	"tea":       "charm.land/bubbletea/v2",

@@ -125,6 +125,21 @@ func (a *analysis) widgetNodes(roots ...*doc.Node) []*doc.Node {
 	return out
 }
 
+// readsClock reports whether a tree holds widgets whose view reads the
+// clock (a stopwatch), directly or in components.
+func (a *analysis) readsClock(roots ...*doc.Node) bool {
+	for _, n := range a.widgetNodes(roots...) {
+		if n.Kind == "instance" {
+			if a.readsClock(a.doc.Component(instanceRef(n)).Root) {
+				return true
+			}
+		} else if a.reg.Kind(n.Kind).Widget.impl.readsClock() {
+			return true
+		}
+	}
+	return false
+}
+
 // focusStop is one place in a screen's focus order.
 type focusStop struct {
 	path    string
@@ -443,11 +458,7 @@ func (a *analysis) newScreen(s *doc.Screen) *screenState {
 		}
 	}
 	st.sized = a.screenSized(s)
-	for _, n := range a.widgetNodes(append([]*doc.Node{s.Root}, s.Overlays...)...) {
-		if n.Kind != "instance" && a.reg.Kind(n.Kind).Widget.impl.readsClock() {
-			st.clock = true
-		}
-	}
+	st.clock = a.readsClock(append([]*doc.Node{s.Root}, s.Overlays...)...)
 	for _, o := range s.Overlays {
 		if (props{node: o, kind: a.reg.Kind(o.Kind)}).Bool("hidden") {
 			st.hidden[o.ID] = true
@@ -824,7 +835,6 @@ func (app *App) Send(msg tea.Msg) (cmd tea.Cmd) {
 			cmd = nil
 		}
 	}()
-	shown := true
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		cmd = app.keyPress(msg)
@@ -841,12 +851,6 @@ func (app *App) Send(msg tea.Msg) (cmd tea.Cmd) {
 		// A file picker read a directory: the program's readDir command
 		// answers with its entries, which every screen gets.
 		cmd = app.broadcast(app.files.answer(msg))
-	case targeted:
-		// A tick for one widget: the other widgets ignore it, so only its
-		// screen takes it (Play sends these for hidden screens too).
-		s := app.byID[msg.screen]
-		shown = msg.screen == app.current
-		cmd = s.send(msg.msg)
 	default:
 		if app.isReply(msg) {
 			cmd = app.updateScreen(msg)
@@ -854,15 +858,10 @@ func (app *App) Send(msg tea.Msg) (cmd tea.Cmd) {
 			cmd = app.broadcast(msg)
 		}
 	}
-	// The app sizes the screen shown after every message, as the generated
-	// one does (sizing can move a widget: a text area scrolls), so a frame
-	// is drawn again unless the message was for another screen and the
-	// screen shown sizes nothing.
-	cur := app.byID[app.current]
-	if shown || cur.sized {
-		app.shownChanged = true
-	}
-	if cur.sized {
+	// Every message reaches the screen shown, which the app then sizes, as
+	// the generated one does. Other screens are never laid out or drawn.
+	app.shownChanged = true
+	if cur := app.byID[app.current]; cur.sized {
 		cur.resize()
 	}
 	return cmd
@@ -887,12 +886,6 @@ func (app *App) isReply(msg tea.Msg) bool {
 		}
 	}
 	return false
-}
-
-// targeted is a message for the widgets of one screen (see Send).
-type targeted struct {
-	screen string
-	msg    tea.Msg
 }
 
 // Run sends a message, then the messages its commands lead to (see

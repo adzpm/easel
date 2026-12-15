@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/adzpm/easel/core/doc"
+	bgjoin "github.com/adzpm/easel/core/fill"
 )
 
 // File is one file of the exported Go project.
@@ -78,6 +79,9 @@ type generator struct {
 	// shared by the project, for widgets.go.
 	declNames map[string]string
 	shared    []string
+	// layout holds the code of the core/fill functions the export uses,
+	// for layout.go.
+	layout []string
 }
 
 // Generate writes the Go project for a document: one file per screen,
@@ -206,6 +210,13 @@ func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Expor
 		}
 		ex.Files = append(ex.Files, File{Path: "widgets.go", Content: src})
 	}
+	if len(g.layout) > 0 {
+		src, err := goFile(d.Name, "// Joins that fill the gaps between blocks, and the space around shorter\n// ones, with the background of the container.\n\n"+strings.Join(g.layout, "\n\n"))
+		if err != nil {
+			return nil, nil, err
+		}
+		ex.Files = append(ex.Files, File{Path: "layout.go", Content: src})
+	}
 	ex.Files = append(ex.Files,
 		File{Path: "main.go", Content: mainSrc},
 		File{Path: "go.mod", Content: goMod(mod)},
@@ -281,7 +292,7 @@ var reserved = func() map[string]bool {
 		int32 int64 iota len make max min new nil panic print println real recover rune string true uint uint8
 		uint16 uint32 uint64 uintptr
 		lipgloss tea list table tree strings fmt os flag key help progress spinner textarea textinput viewport
-		lglist lgtable time paginator timer stopwatch filepicker
+		lglist lgtable time math paginator timer stopwatch filepicker
 		m w h width height rest stretch base view layers`) {
 		m[w] = true
 	}
@@ -992,13 +1003,19 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 		}
 	}
 
-	// Join in document order.
-	var parts []string
+	// Join in document order. A container with a background fills what the
+	// join adds with it (see core/fill).
+	var parts, names []string
 	for i, s := range slots {
 		if i > 0 && gap > 0 {
 			parts = append(parts, strconv.Quote(gapString(row, gap)))
 		}
 		parts = append(parts, s.name)
+		names = append(names, s.name)
+	}
+	fillStyle := style
+	if contentOnly {
+		fillStyle = e.styles[n]
 	}
 	var join string
 	switch {
@@ -1006,6 +1023,10 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 		join = `""`
 	case len(parts) == 1:
 		join = parts[0]
+	case b.bg != "" && row:
+		join = e.gen.fillFunc("JoinRow") + "(" + fillStyle + ", " + vAlign[b.vAlign].code + ", " + strconv.Itoa(gap) + ", " + strings.Join(names, ", ") + ")"
+	case b.bg != "":
+		join = e.gen.fillFunc("JoinColumn") + "(" + fillStyle + ", " + hAlign[b.hAlign].code + ", " + strconv.Itoa(gap) + ", " + strings.Join(names, ", ") + ")"
 	case row:
 		join = "lipgloss.JoinHorizontal(" + vAlign[b.vAlign].code + ", " + strings.Join(parts, ", ") + ")"
 	default:
@@ -1016,6 +1037,9 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 	case contentOnly && innerW != "":
 		// The column takes the full width, its blocks aligned in it.
 		ret = "lipgloss.NewStyle().Width(width)"
+		if b.bg != "" {
+			ret += ".Background(" + colorCode(b.bg) + ")"
+		}
 		if b.hAlign != "left" {
 			ret += ".AlignHorizontal(" + hAlign[b.hAlign].code + ")"
 		}
@@ -1289,6 +1313,39 @@ func (e *Emitter) declare(n *doc.Node, ds []decl) {
 		g.declNames[d.key] = name
 		e.declVars = append(e.declVars, ordered{e.key(n, 3), fmt.Sprintf("// %s %s %s.\nvar %s = %s", name, d.doc, e.nameOfNode(n), name, d.code(name))})
 	}
+}
+
+// fillFunc returns the name of a function of core/fill (JoinRow,
+// JoinColumn), declared in layout.go the first time it is used.
+func (g *generator) fillFunc(name string) string {
+	key := "fill." + name
+	if n, ok := g.declNames[key]; ok {
+		return n
+	}
+	n := g.globalName(lowerFirst(name))
+	g.declNames[key] = n
+	g.layout = append(g.layout, fillSource(name, n))
+	return n
+}
+
+func lowerFirst(s string) string { return strings.ToLower(s[:1]) + s[1:] }
+
+// fillSource is the code of a function of core/fill, with its comment,
+// named name.
+func fillSource(fn, name string) string {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "fill.go", bgjoin.Source, parser.ParseComments)
+	if err != nil {
+		panic("easel: core/fill does not parse: " + err.Error())
+	}
+	for _, d := range f.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Name.Name == fn {
+			src := bgjoin.Source[fset.Position(fd.Doc.Pos()).Offset:fset.Position(fd.End()).Offset]
+			src = strings.Replace(src, "// "+fn+" ", "// "+name+" ", 1)
+			return strings.Replace(src, "func "+fn+"(", "func "+name+"(", 1)
+		}
+	}
+	panic("easel: core/fill has no " + fn)
 }
 
 // resolveDecls puts the names of the declarations into code (see declTok).

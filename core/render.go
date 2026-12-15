@@ -9,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/adzpm/easel/core/doc"
+	bgjoin "github.com/adzpm/easel/core/fill"
 )
 
 // RenderRequest asks for one screen (or one component) at a terminal size.
@@ -656,19 +657,33 @@ func (c *RenderContext) layout(n *doc.Node, b *box, innerW, innerH int, knownW, 
 		}
 	}
 
-	// Join, in document order, with the gaps.
-	parts := make([]string, 0, 2*len(slots))
-	for i, s := range slots {
-		if i > 0 && gap > 0 {
-			parts = append(parts, gapString(row, gap))
-		}
-		parts = append(parts, s.r.s)
-	}
+	// Join, in document order, with the gaps. A container with a
+	// background fills what the join adds with it.
 	var content string
-	if row {
-		content = lipgloss.JoinHorizontal(vAlign[b.vAlign].pos, parts...)
+	if b.bg != "" && len(slots) > 1 {
+		blocks := make([]string, len(slots))
+		for i, s := range slots {
+			blocks[i] = s.r.s
+		}
+		bg := lipgloss.NewStyle().Background(lipgloss.Color(b.bg))
+		if row {
+			content = bgjoin.JoinRow(bg, vAlign[b.vAlign].pos, gap, blocks...)
+		} else {
+			content = bgjoin.JoinColumn(bg, hAlign[b.hAlign].pos, gap, blocks...)
+		}
 	} else {
-		content = lipgloss.JoinVertical(hAlign[b.hAlign].pos, parts...)
+		parts := make([]string, 0, 2*len(slots))
+		for i, s := range slots {
+			if i > 0 && gap > 0 {
+				parts = append(parts, gapString(row, gap))
+			}
+			parts = append(parts, s.r.s)
+		}
+		if row {
+			content = lipgloss.JoinHorizontal(vAlign[b.vAlign].pos, parts...)
+		} else {
+			content = lipgloss.JoinVertical(hAlign[b.hAlign].pos, parts...)
+		}
 	}
 
 	// Child positions inside the joined block.
@@ -728,6 +743,9 @@ func (c *RenderContext) content(n *doc.Node, b *box, width int, known bool, dept
 // width, with the alignment of its blocks.
 func contentStyle(b *box, width int) lipgloss.Style {
 	st := lipgloss.NewStyle().Width(width)
+	if b.bg != "" {
+		st = st.Background(lipgloss.Color(b.bg))
+	}
 	if b.hAlign != "left" {
 		st = st.AlignHorizontal(hAlign[b.hAlign].pos)
 	}

@@ -480,8 +480,6 @@ func TestEaselBehaviour(t *testing.T) {
 // (fmt's %T): the core's own messages stand for the program's.
 func typeName(app *App, msg tea.Msg) string {
 	switch m := msg.(type) {
-	case targeted:
-		return typeName(app, m.msg)
 	case readRequest:
 		if app.files.answer(m).(pickerDirMsg).err != nil {
 			return "filepicker.errorMsg"
