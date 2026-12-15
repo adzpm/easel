@@ -10,7 +10,7 @@ const gone = { status: 404, body: 'Not Found' };
 
 const project = {
   format: 'easel',
-  version: 4,
+  version: 5,
   name: 'Kept',
   screens: [{ id: 's', name: 'S', root: { id: 'r', kind: 'container', children: [{ id: 't', kind: 'text', props: { text: 'my work' } }] } }],
 };

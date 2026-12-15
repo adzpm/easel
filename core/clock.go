@@ -79,7 +79,7 @@ func (app *App) Advance(d time.Duration) {
 			app.Truncated = true
 			return
 		}
-		app.now = h.due
+		app.setNow(h.due)
 		msg, ok := app.runHeld(h)
 		if !ok {
 			return
@@ -88,7 +88,7 @@ func (app *App) Advance(d time.Duration) {
 		app.Run(msg)
 	}
 	if !app.Quit && app.Crash == "" {
-		app.now = end
+		app.setNow(end)
 	}
 }
 
@@ -100,7 +100,7 @@ func (app *App) DeliverNext() (tea.Msg, bool) {
 	if h == nil || app.Quit || app.Crash != "" {
 		return nil, false
 	}
-	app.now = max(app.now, h.due)
+	app.setNow(max(app.now, h.due))
 	msg, ok := app.runHeld(h)
 	if !ok {
 		return nil, false
@@ -143,4 +143,20 @@ func (app *App) runHeld(h *heldCmd) (tea.Msg, bool) {
 // runHeld): the browser cannot wait.
 func InBackground() AppOption {
 	return func(app *App) { app.background = true }
+}
+
+// OnClock tells fn the app's clock each time it moves, before what is due
+// then runs: in the browser, the WebAssembly runtime's clock follows it
+// while Play runs, so that a tea.Tick made at a time of the app's clock
+// waits from that time, however late the browser runs the step.
+func OnClock(fn func(now time.Duration)) AppOption {
+	return func(app *App) { app.onClock = fn }
+}
+
+// setNow moves the app's clock.
+func (app *App) setNow(now time.Duration) {
+	app.now = now
+	if app.onClock != nil {
+		app.onClock(now)
+	}
 }

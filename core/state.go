@@ -1114,6 +1114,8 @@ type App struct {
 	// background, set in the browser, runs a held command without waiting
 	// for its timer (see runHeld).
 	background bool
+	// onClock, when set, is told the clock as it moves (see OnClock).
+	onClock func(now time.Duration)
 }
 
 // AppOption sets up an App.

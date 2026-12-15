@@ -9,7 +9,7 @@ import { center, drag, layer, layerLabels, openEditor, screenText } from './help
 
 const twoForms = () => ({
   format: 'easel',
-  version: 4,
+  version: 5,
   name: 'Two forms',
   keys: [{ id: 'k_next', keys: ['tab'], action: 'focusNext' }],
   screens: [
@@ -197,7 +197,7 @@ test('Play: only the form with the keyboard shows a focused field', async ({ pag
 
 const filterDoc = () => ({
   format: 'easel',
-  version: 4,
+  version: 5,
   name: 'Filter',
   screens: [
     {
@@ -339,7 +339,7 @@ test('a core that arrives cut short says so plainly, with Retry and Reload', asy
 test('every refused drop says why: a field onto the root row, a group onto a viewport, a field onto a text', async ({ page }) => {
   await openEditor(page, {
     format: 'easel',
-    version: 4,
+    version: 5,
     name: 'Drops',
     screens: [
       {

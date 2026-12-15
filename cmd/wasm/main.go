@@ -261,7 +261,14 @@ func playStart(b []byte) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	app, err := core.NewApp(core.Builtin, d, in.Screen, core.InBackground())
+	// The runtime's clock follows the app's (see web/src/lib/core.ts): a
+	// command made at a time of the app's clock waits from that time.
+	clock := core.OnClock(func(now time.Duration) {
+		if f := js.Global().Get("easelPlayClock"); f.Type() == js.TypeFunction {
+			f.Invoke(float64(now.Nanoseconds()))
+		}
+	})
+	app, err := core.NewApp(core.Builtin, d, in.Screen, core.InBackground(), clock)
 	if err != nil {
 		return nil, err
 	}

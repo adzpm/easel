@@ -36,7 +36,9 @@ declare global {
     easelGlamourReady?: () => void;
     /** Milliseconds a WebAssembly program may take to say it is ready. */
     easelReadyTimeout?: number;
-    Go?: new () => { importObject: WebAssembly.Imports; run(instance: WebAssembly.Instance): Promise<void> };
+    Go?: new () => GoRuntime;
+    /** Tells the core's runtime the clock of the app Play runs (see PlayClock). */
+    easelPlayClock?: (ns: number) => void;
   }
 }
 
@@ -112,8 +114,64 @@ function loadScript(src: string, what: string): Promise<void> {
   });
 }
 
+/** What of Go's wasm_exec a page uses. */
+interface GoRuntime {
+  importObject: WebAssembly.Imports;
+  mem?: DataView;
+  run(instance: WebAssembly.Instance): Promise<void>;
+}
+
+/**
+ * The clock of the core's WebAssembly runtime. Outside Play it is the
+ * browser's. While Play runs it is the running app's: Play moves the app's
+ * clock with real time (catching up in one step when the browser was slow),
+ * and the app tells the runtime each time it moves (easelPlayClock), so
+ * that a command a widget makes to wait for time (a tea.Tick) starts from
+ * the app's time, not from the moment the browser got round to it. The
+ * app's clock never runs ahead of real time, so the runtime's clock only
+ * ever falls behind the browser's, and goes back to it when Play stops.
+ */
+class PlayClock {
+  /** The runtime's last reading of the browser's clock, in ns. */
+  private last = 0n;
+  /** The runtime's clock when Play started, or null outside Play. */
+  private base: bigint | null = null;
+  /** The app's clock, in ns since it started. */
+  private now = 0n;
+
+  /** Makes the runtime read its clock here. */
+  patch(go: GoRuntime) {
+    const gojs = go.importObject.gojs as Record<string, (sp: number) => void>;
+    const real = gojs['runtime.nanotime1'];
+    gojs['runtime.nanotime1'] = (sp: number) => {
+      sp >>>= 0;
+      if (this.base === null) {
+        real(sp);
+        this.last = go.mem!.getBigInt64(sp + 8, true);
+        return;
+      }
+      go.mem!.setBigInt64(sp + 8, this.base + this.now, true);
+    };
+    window.easelPlayClock = (ns: number) => {
+      this.now = BigInt(Math.round(ns));
+    };
+  }
+
+  start() {
+    this.base = this.last;
+    this.now = 0n;
+  }
+
+  stop() {
+    if (this.base !== null) this.last = this.base + this.now;
+    this.base = null;
+  }
+}
+
+const playClock = new PlayClock();
+
 /** Fetches a gzip-compressed WebAssembly file of the site and runs it with Go's wasm_exec. */
-async function runWasm(base: string, file: string, what: string, ready: (resolve: () => void) => void): Promise<void> {
+async function runWasm(base: string, file: string, what: string, ready: (resolve: () => void) => void, patch?: (go: GoRuntime) => void): Promise<void> {
   if (!window.Go) await loadScript(base + 'core/' + __CORE_EXEC__, what);
   const url = base + 'core/' + file;
   let res: Response;
@@ -137,6 +195,7 @@ async function runWasm(base: string, file: string, what: string, ready: (resolve
     throw new AssetError(`${what} did not arrive whole (the download may have been cut short)`, false);
   }
   const go = new window.Go!();
+  patch?.(go);
   const started = new Promise<void>((resolve) => ready(resolve));
   let instance: WebAssembly.Instance;
   try {
@@ -216,7 +275,7 @@ export class Core {
 
   /** Loads core/easel.<hash>.wasm.gz, decompressing it in the browser. */
   static async load(base = import.meta.env.BASE_URL): Promise<Core> {
-    await runWasm(base, __CORE_WASM__, 'the easel core', (resolve) => (window.easelCoreReady = resolve));
+    await runWasm(base, __CORE_WASM__, 'the easel core', (resolve) => (window.easelCoreReady = resolve), (go) => playClock.patch(go));
     return new Core(window.easelCore!);
   }
 
@@ -280,7 +339,14 @@ export class Core {
 
   /** Starts running a screen of the design (Play mode). */
   playStart(doc: EaselDocument, screen: string, width: number, height: number, external?: Record<string, string>): Frame {
-    const f = this.call<Frame>((s) => this.api.playStart(s), { doc, screen, width, height, external });
+    playClock.start();
+    let f: Frame;
+    try {
+      f = this.call<Frame>((s) => this.api.playStart(s), { doc, screen, width, height, external });
+    } catch (e) {
+      playClock.stop();
+      throw e;
+    }
     readBoxes(f.result);
     return f;
   }
@@ -294,6 +360,7 @@ export class Core {
 
   playStop(session: number): void {
     this.api.playStop(session);
+    playClock.stop();
   }
 
   generate(doc: EaselDocument): Export {
