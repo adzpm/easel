@@ -248,14 +248,7 @@ func checkRunsWith(t *testing.T, reg *Registry, d *doc.Document, runs []run) {
 	if err := files.write(samples); err != nil {
 		t.Fatal(err)
 	}
-	cases, codes := simulate(t, reg, d, ex, runs, samples)
-	imports := "\t\"fmt\"\n\t\"os\"\n\t\"path\"\n\t\"reflect\"\n\t\"runtime\"\n\t\"testing\"\n\t\"testing/synctest\"\n\t\"time\"\n\n\ttea \"charm.land/bubbletea/v2\"\n"
-	// The packages of the ticks the events send.
-	for _, k := range tickKinds(reg) {
-		if pkg := k.Widget.Package; strings.Contains(codes, pkg[strings.LastIndex(pkg, "/")+1:]+".") {
-			imports += "\t" + strconv.Quote(pkg) + "\n"
-		}
-	}
+	cases := simulate(t, reg, d, ex, runs, samples)
 	var fileList strings.Builder
 	for _, f := range files.sampleList() {
 		fmt.Fprintf(&fileList, "\t{%q, %d},\n", f.path, f.size)
@@ -264,12 +257,7 @@ func checkRunsWith(t *testing.T, reg *Registry, d *doc.Document, runs []run) {
 	for _, c := range commandKinds {
 		fmt.Fprintf(&kinds, "\t{%q, %d},\n", c.name, c.kind)
 	}
-	harness := `package main
-
-import (
-` + imports + `)
-
-type easel_step struct {
+	harness := `type easel_step struct {
 	msg   func(a app) tea.Msg // the message of an event; nil for one a command gave
 	sleep time.Duration       // the time that passes before the event
 	typ   string              // the type of the message a command gave
@@ -455,7 +443,7 @@ func TestEaselBehaviour(t *testing.T) {
 	})
 }
 `
-	formatted, err := format.Source([]byte(harness))
+	formatted, err := format.Source([]byte(harnessFile(t, harness)))
 	if err != nil {
 		t.Fatalf("harness: %v", err)
 	}
@@ -480,6 +468,45 @@ func TestEaselBehaviour(t *testing.T) {
 	run("go", "test", "-count=1", ".")
 }
 
+// harnessPackages are the packages the generated test can use, by name.
+var harnessPackages = map[string]string{
+	"fmt": "fmt", "os": "os", "path": "path", "reflect": "reflect", "runtime": "runtime", "testing": "testing",
+	"synctest": "testing/synctest", "time": "time", "tea": "charm.land/bubbletea/v2",
+	"spinner": "charm.land/bubbles/v2/spinner", "timer": "charm.land/bubbles/v2/timer", "stopwatch": "charm.land/bubbles/v2/stopwatch",
+}
+
+// harnessFile adds to the generated test the imports its finished code
+// uses, read from its syntax as the export's files are: a package is
+// imported when a selector names it, never because its name appears in a
+// string or a field.
+func harnessFile(t *testing.T, code string) string {
+	f, err := parser.ParseFile(token.NewFileSet(), "", "package main\n\n"+code, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatalf("harness: %v", err)
+	}
+	used := map[string]bool{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok {
+			if id, ok := sel.X.(*ast.Ident); ok && harnessPackages[id.Name] != "" {
+				used[id.Name] = true
+			}
+		}
+		return true
+	})
+	var paths []string
+	for name := range used {
+		p := harnessPackages[name]
+		if !strings.HasSuffix(p, "/"+name) && p != name && !strings.HasSuffix(p, "/"+name+"/v2") {
+			p = name + " " + strconv.Quote(p)
+		} else {
+			p = strconv.Quote(p)
+		}
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	return "package main\n\nimport (\n\t" + strings.Join(paths, "\n\t") + "\n)\n\n" + code
+}
+
 // typeName is the type of a message as the generated program writes it
 // (fmt's %T): the core's own messages stand for the program's.
 func typeName(app *App, msg tea.Msg) string {
@@ -500,13 +527,13 @@ func typeName(app *App, msg tea.Msg) string {
 // simulate runs every session on the core's runtime, on a fake clock, and
 // writes the steps of the generated test: after the app starts and after
 // each event's message, every message the commands lead to, with the frame
-// after each. It returns the steps and the Go of the events' messages.
-func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []run, samples string) (string, string) {
+// after each. It returns the steps.
+func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []run, samples string) string {
 	consts := map[string]string{}
 	for _, s := range ex.Screens {
 		consts[s.ID] = s.Const
 	}
-	var cases, allCodes strings.Builder
+	var cases strings.Builder
 	synctest.Test(t, func(t *testing.T) {
 		for _, r := range runs {
 			app, err := NewApp(reg, d, r.start, WithFiles(samples))
@@ -572,9 +599,6 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 				if err != nil {
 					t.Fatalf("%s: %v", r.name, err)
 				}
-				for _, c := range codes {
-					allCodes.WriteString(c + "\n")
-				}
 				sleep := app.Wait(ev)
 				for i, msg := range msgs {
 					if stopped {
@@ -592,7 +616,17 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 			cases.WriteString("\t}},\n")
 		}
 	})
-	return cases.String(), allCodes.String()
+	return cases.String()
+}
+
+// TestHarnessImportsFromSyntax: the generated test imports a package when
+// its code uses it, not when a field or a string has its name (a stopwatch
+// field named spinner).
+func TestHarnessImportsFromSyntax(t *testing.T) {
+	got := harnessFile(t, "var _ = func(a struct{ spinner struct{ ID func() int } }) any { return \"spinner.TickMsg\" + time.Second.String() }")
+	if strings.Contains(got, "bubbles/v2/spinner") || !strings.Contains(got, `"time"`) {
+		t.Fatalf("imports:\n%s", got)
+	}
 }
 
 // declaredNames returns every identifier an export declares at package
