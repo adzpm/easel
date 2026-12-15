@@ -517,10 +517,10 @@ func registerTimer(r *Registry) {
 	}
 	w := &widgetOf[T]{
 		setupOps: func(p Props) []op[T] { return []op[T]{newTimer(p)} },
-		verbList: []verbOf[T]{
-			callVerb("start", "Start", "Counts down from where it stopped; nothing once the time is up.", "Start", func(t *T) tea.Cmd { return t.Start() }),
-			callVerb("stop", "Stop", "Pauses it.", "Stop", func(t *T) tea.Cmd { return t.Stop() }),
-			callVerb("toggle", "Start or stop", "Stops it if it runs, starts it if not.", "Toggle", func(t *T) tea.Cmd { return t.Toggle() }),
+		verbList: []*verbImpl{
+			callVerb("start", "Start", "Counts down from where it stopped; nothing once the time is up.", "Start", func(w live) tea.Cmd { return valueOf[T](w).Start() }),
+			callVerb("stop", "Stop", "Pauses it.", "Stop", func(w live) tea.Cmd { return valueOf[T](w).Stop() }),
+			callVerb("toggle", "Start or stop", "Stops it if it runs, starts it if not.", "Toggle", func(w live) tea.Cmd { return valueOf[T](w).Toggle() }),
 			{
 				spec: VerbSpec{Name: "restart", Label: "Restart", Help: "Counts down again from the full time, running."},
 				code: func(p Props, _ *doc.Binding) ([]string, string) {
@@ -529,7 +529,8 @@ func registerTimer(r *Registry) {
 						fieldTok + " = " + newTimer(p).code,
 					}, fieldTok + ".Init()"
 				},
-				run: func(t *T, p Props, _ *doc.Binding) tea.Cmd {
+				run: func(w live, p Props, _ *doc.Binding) tea.Cmd {
+					t := valueOf[T](w)
 					newTimer(p).apply(t)
 					return t.Init()
 				},
@@ -593,11 +594,11 @@ func registerStopwatch(r *Registry) {
 		},
 		update: func(t *T, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
 		clock:  true,
-		verbList: []verbOf[T]{
-			callVerb("start", "Start", "Runs from where it stopped.", "Start", func(t *T) tea.Cmd { return t.Start() }),
-			callVerb("stop", "Stop", "Pauses it.", "Stop", func(t *T) tea.Cmd { return t.Stop() }),
-			callVerb("toggle", "Start or stop", "Stops it if it runs, starts it if not.", "Toggle", func(t *T) tea.Cmd { return t.Toggle() }),
-			callVerb("reset", "Reset", "Back to zero; it keeps running or stopped.", "Reset", func(t *T) tea.Cmd { return t.Reset() }),
+		verbList: []*verbImpl{
+			callVerb("start", "Start", "Runs from where it stopped.", "Start", func(w live) tea.Cmd { return valueOf[T](w).Start() }),
+			callVerb("stop", "Stop", "Pauses it.", "Stop", func(w live) tea.Cmd { return valueOf[T](w).Stop() }),
+			callVerb("toggle", "Start or stop", "Stops it if it runs, starts it if not.", "Toggle", func(w live) tea.Cmd { return valueOf[T](w).Toggle() }),
+			callVerb("reset", "Reset", "Back to zero; it keeps running or stopped.", "Reset", func(w live) tea.Cmd { return valueOf[T](w).Reset() }),
 		},
 		ticks: &tickSpec{
 			interval: func(p Props) int { return p.Int("interval") },

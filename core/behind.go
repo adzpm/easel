@@ -18,16 +18,19 @@ import (
 
 var styleType = reflect.TypeFor[lipgloss.Style]()
 
-// behind returns the ops that put the background bg behind every style of
-// a style struct S that has no background in def (its defaults). prefix is
-// the Go of the struct ("s." for the s of stylesOp, fieldTok+".Styles."
-// for a widget's field); skip names fields left alone (a nested struct the
-// widget copies elsewhere).
-func behind[S any](def S, bg, prefix string, skip ...string) []op[S] {
-	if bg == "" {
-		return nil
-	}
-	var out []op[S]
+// styleSet is one statement of behind: the Go, and the field it sets by
+// its index in the struct.
+type styleSet struct {
+	code  string
+	index []int
+}
+
+// behindFields lists the styles of a style struct (def, its defaults)
+// that have no background; prefix is the Go of the struct and skip names
+// top-level fields left alone. It is not generic, so that the wasm binary
+// keeps one copy of the walk.
+func behindFields(def any, bg, prefix string, skip ...string) []styleSet {
+	var out []styleSet
 	var walk func(v reflect.Value, path string, index []int)
 	walk = func(v reflect.Value, path string, index []int) {
 		for i := range v.NumField() {
@@ -39,23 +42,39 @@ func behind[S any](def S, bg, prefix string, skip ...string) []op[S] {
 			name := path + f.Name
 			switch {
 			case f.Type == styleType:
-				st := v.Field(i).Interface().(lipgloss.Style)
-				if _, none := st.GetBackground().(lipgloss.NoColor); !none {
-					continue
+				if _, none := v.Field(i).Interface().(lipgloss.Style).GetBackground().(lipgloss.NoColor); none {
+					out = append(out, styleSet{code: prefix + name + " = " + prefix + name + ".Background(" + colorCode(bg) + ")", index: idx})
 				}
-				out = append(out, op[S]{
-					code: prefix + name + " = " + prefix + name + ".Background(" + colorCode(bg) + ")",
-					apply: func(s *S) {
-						fv := reflect.ValueOf(s).Elem().FieldByIndex(idx)
-						fv.Set(reflect.ValueOf(fv.Interface().(lipgloss.Style).Background(lipgloss.Color(bg))))
-					},
-				})
 			case f.Type.Kind() == reflect.Struct:
 				walk(v.Field(i), name+".", idx)
 			}
 		}
 	}
 	walk(reflect.ValueOf(def), "", nil)
+	return out
+}
+
+// setBackground sets the background of the style at index in the struct
+// ptr points to.
+func setBackground(ptr any, index []int, bg string) {
+	fv := reflect.ValueOf(ptr).Elem().FieldByIndex(index)
+	fv.Set(reflect.ValueOf(fv.Interface().(lipgloss.Style).Background(lipgloss.Color(bg))))
+}
+
+// behind returns the ops that put the background bg behind every style of
+// a style struct S that has no background in def (its defaults). prefix is
+// the Go of the struct ("s." for the s of stylesOp, fieldTok+".Styles."
+// for a widget's field); skip names fields left alone (a nested struct the
+// widget copies elsewhere).
+func behind[S any](def S, bg, prefix string, skip ...string) []op[S] {
+	if bg == "" {
+		return nil
+	}
+	sets := behindFields(def, bg, prefix, skip...)
+	out := make([]op[S], len(sets))
+	for i, st := range sets {
+		out[i] = op[S]{code: st.code, apply: func(s *S) { setBackground(s, st.index, bg) }}
+	}
 	return out
 }
 

@@ -71,20 +71,14 @@ type verbImpl struct {
 	run func(w live, p Props, b *doc.Binding) tea.Cmd
 }
 
-// verbOf is a verb of a Bubbles model of type T.
-type verbOf[T any] struct {
-	spec VerbSpec
-	code func(p Props, b *doc.Binding) (stmts []string, cmd string)
-	run  func(t *T, p Props, b *doc.Binding) tea.Cmd
-}
-
 // callVerb is a verb that calls a method of the model returning a
-// command: Start, Stop, Toggle, Reset.
-func callVerb[T any](name, label, help, method string, fn func(t *T) tea.Cmd) verbOf[T] {
-	return verbOf[T]{
+// command: Start, Stop, Toggle, Reset. (Not generic: the wasm binary keeps
+// one copy.)
+func callVerb(name, label, help, method string, fn func(w live) tea.Cmd) *verbImpl {
+	return &verbImpl{
 		spec: VerbSpec{Name: name, Label: label, Help: help},
 		code: func(Props, *doc.Binding) ([]string, string) { return nil, fieldTok + "." + method + "()" },
-		run:  func(t *T, _ Props, _ *doc.Binding) tea.Cmd { return fn(t) },
+		run:  func(w live, _ Props, _ *doc.Binding) tea.Cmd { return fn(w) },
 	}
 }
 
@@ -357,7 +351,7 @@ type widgetOf[T any] struct {
 	// evs are the widget's events, verbList its verbs and declsOf its
 	// declarations.
 	evs      []*eventImpl
-	verbList []verbOf[T]
+	verbList []*verbImpl
 	declsOf  func(p Props) []decl
 
 	claim *keyClaim
@@ -513,13 +507,7 @@ func (w *widgetOf[T]) replies() ([]string, func(tea.Msg) bool) { return w.replyT
 
 func (w *widgetOf[T]) events() []*eventImpl { return w.evs }
 
-func (w *widgetOf[T]) verbs() []*verbImpl {
-	out := make([]*verbImpl, len(w.verbList))
-	for i, v := range w.verbList {
-		out[i] = &verbImpl{spec: v.spec, code: v.code, run: func(l live, p Props, b *doc.Binding) tea.Cmd { return v.run(valueOf[T](l), p, b) }}
-	}
-	return out
-}
+func (w *widgetOf[T]) verbs() []*verbImpl { return w.verbList }
 
 func (w *widgetOf[T]) readsClock() bool { return w.clock }
 

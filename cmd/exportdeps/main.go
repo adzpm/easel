@@ -100,7 +100,9 @@ func packageDeps(dir string, require, sum []byte) error {
 		index[l] = i
 	}
 	var out strings.Builder
-	out.WriteString("# variant\tpackage\tmodule@version list\tgo.sum lines (0-based)\n")
+	out.WriteString("# variant\tpackage\tmodules (by place in the modules line)\tgo.sum lines (0-based)\n")
+	moduleIndex := map[string]int{}
+	var moduleTable []string
 	// Each package with Bubble Tea, which every export imports (main.go),
 	// and again with Lip Gloss, a Bubbles package, or both: their modules
 	// select newer versions that need fewer modules, so a set of packages
@@ -166,7 +168,17 @@ func packageDeps(dir string, require, sum []byte) error {
 				}
 				lines = append(lines, fmt.Sprint(i))
 			}
-			fmt.Fprintf(&out, "%s\t%s\t%s\t%s\n", variant.name, p, strings.Join(mods, " "), strings.Join(lines, " "))
+			// Modules by their place in the table written first (each is
+			// written once: the core embeds this file).
+			var ids []string
+			for _, m := range mods {
+				if _, ok := moduleIndex[m]; !ok {
+					moduleIndex[m] = len(moduleTable)
+					moduleTable = append(moduleTable, m)
+				}
+				ids = append(ids, fmt.Sprint(moduleIndex[m]))
+			}
+			fmt.Fprintf(&out, "%s\t%s\t%s\t%s\n", variant.name, p, strings.Join(ids, " "), strings.Join(lines, " "))
 		}
 	}
 	// The packages that build with Lip Gloss: a project importing one of
@@ -192,7 +204,7 @@ func packageDeps(dir string, require, sum []byte) error {
 			fmt.Fprintf(&out, "uses\t%s\tcharm.land/lipgloss/v2\n", p)
 		}
 	}
-	return os.WriteFile("core/exportdeps/packages.txt", []byte(out.String()), 0o644)
+	return os.WriteFile("core/exportdeps/packages.txt", []byte("modules\t"+strings.Join(moduleTable, " ")+"\n"+out.String()), 0o644)
 }
 
 // currentRequire returns the version core/exportdeps/require.txt requires

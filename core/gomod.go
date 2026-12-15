@@ -48,11 +48,16 @@ var (
 
 func init() {
 	sumLines = strings.Split(strings.TrimSpace(goSum), "\n")
+	var table []string // module@version, by place
 	for _, line := range strings.Split(goPackages, "\n") {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		parts := strings.Split(line, "\t")
+		if len(parts) == 2 && parts[0] == "modules" {
+			table = strings.Fields(parts[1])
+			continue
+		}
 		if len(parts) == 3 && parts[0] == "uses" && parts[2] == "charm.land/lipgloss/v2" {
 			withLipgloss[parts[1]] = true
 			continue
@@ -61,8 +66,12 @@ func init() {
 			continue // not this format: cmd/exportdeps rewrites it
 		}
 		var d packageDeps
-		for _, mv := range strings.Fields(parts[2]) {
-			m, v, _ := strings.Cut(mv, "@")
+		for _, id := range strings.Fields(parts[2]) {
+			n, err := strconv.Atoi(id)
+			if err != nil || n < 0 || n >= len(table) {
+				continue
+			}
+			m, v, _ := strings.Cut(table[n], "@")
 			d.modules = append(d.modules, m)
 			moduleLines[m] = m + " " + v
 		}
