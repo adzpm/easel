@@ -65,7 +65,7 @@
   const noun = $derived((spec.item ?? 'Item').toLowerCase());
 </script>
 
-<div class="list" class:grid={!!spec.follows} role="group" aria-label={spec.label} style="--cols: {fields.length}">
+<div class="list" class:grid={!!spec.follows} class:scroll={!!spec.follows && fields.length > 5} role="group" aria-label={spec.label} style="--cols: {fields.length}">
   {#if spec.follows && fields.length > 1 && items.length > 0}
     <div class="item head" aria-hidden="true">
       {#each fields as f (f.name)}<span>{f.label}</span>{/each}
@@ -129,6 +129,23 @@
     gap: 2px;
     align-items: center;
     min-width: 0;
+  }
+
+  /* Past five columns the cells keep a readable width and the rows scroll
+     sideways, the row's buttons with them. */
+  .list.scroll {
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+
+  .list.scroll .item {
+    min-width: max-content;
+  }
+
+  .list.scroll .item input[type='text'],
+  .list.scroll .head span {
+    flex: 0 0 72px;
+    width: 72px;
   }
 
   .item input[type='text'],

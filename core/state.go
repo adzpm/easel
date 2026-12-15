@@ -33,6 +33,8 @@ type analysis struct {
 	nodeSized map[*doc.Node]bool // node -> its subtree holds widgets the layout sizes
 	// bgs holds the background each widget sits on (see widgetProps).
 	bgs map[*doc.Node]string
+	// conflicts caches sampleConflicts.
+	conflicts map[*doc.Node][]string
 }
 
 func analyze(reg *Registry, d *doc.Document) *analysis {

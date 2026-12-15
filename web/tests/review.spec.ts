@@ -306,3 +306,22 @@ test('a binding tells a stopwatch to start and stop, in Play and in an export th
   execFileSync('go', ['vet', './...'], { cwd: project, env });
   execFileSync('go', ['build', '-o', join(dir, 'app'), '.'], { cwd: project, env });
 });
+
+test('a table of eight columns: the rows grid scrolls sideways, its cells stay readable, its buttons in reach', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const cols = 'abcdefgh'.split('').map((id, i) => ({ id, title: `Col${i + 1}`, width: 6 }));
+  const row = Object.fromEntries(cols.map((c) => [c.id, c.title.toLowerCase()]));
+  await openEditor(page, docOf([{ id: 't', kind: 'datatable', name: 'Wide', props: { columns: cols, rows: [row, row] } }]));
+  await layer(page, 'Wide').click();
+  const cell = page.getByLabel('Col8 1', { exact: true });
+  expect((await cell.boundingBox())!.width).toBeGreaterThanOrEqual(60);
+  const remove = page.getByRole('button', { name: 'Remove row 2', exact: true });
+  await remove.scrollIntoViewIfNeeded();
+  const panel = (await page.locator('.inspector').boundingBox())!;
+  const b = (await remove.boundingBox())!;
+  expect(b.x + b.width).toBeLessThanOrEqual(panel.x + panel.width);
+  await remove.click();
+  await expect(page.getByLabel('Col1 2', { exact: true })).toHaveCount(0);
+  await cell.fill('typed');
+  await expect.poll(() => screenText(page)).toContain('typed');
+});

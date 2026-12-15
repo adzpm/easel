@@ -570,6 +570,14 @@ func registerTimer(r *Registry) {
 	r.Register(&Kind{
 		Name: "timer", Label: "Timer", Category: "Status", Icon: "⏲", Palette: true, Word: "timer",
 		Description: "A countdown (bubbles/timer). An event binding can run when it runs out; a binding can start, stop or restart it.",
+		// Bubbles' timer takes its interval off until the time is not above
+		// zero: an interval that does not divide the time ends below zero.
+		Warn: func(p Props) []PropWarning {
+			if iv := p.Int("interval"); (p.Int("timeout")*1000)%iv != 0 {
+				return []PropWarning{{Prop: "interval", Message: fmt.Sprintf("%d s is not a multiple of %d ms: the timer ends on a time below zero, as Bubbles' timer counts.", p.Int("timeout"), iv)}}
+			}
+			return nil
+		},
 		Props: group([]PropSpec{
 			{Name: "timeout", Label: "Time", Type: TypeInt, Group: "Content", Default: 60.0, Min: intp(1), Max: intp(86400), Help: "Seconds to count down."},
 			intervalProp,

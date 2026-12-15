@@ -478,3 +478,56 @@ func TestNavigationHelpersForYourHandlers(t *testing.T) {
 	}
 	checkRuns(t, d, []run{{name: "keys", start: "one", events: keys("enter")}})
 }
+
+// TestSampleConflictsAreSaid: two pickers whose sample files disagree (a
+// directory of one is a file of the other, a file has two sizes): the
+// later one is told what it loses, under its sample files.
+func TestSampleConflictsAreSaid(t *testing.T) {
+	d := &doc.Document{Format: doc.Format, Version: doc.Version, Name: "conflicts", Screens: []*doc.Screen{{
+		ID: "s", Name: "Main", Root: &doc.Node{ID: "root", Kind: "container", Children: []*doc.Node{
+			{ID: "p1", Kind: "filepicker", Props: map[string]any{"files": "docs/\n  a.md 10\nnotes.txt 5"}},
+			{ID: "p2", Kind: "filepicker", Props: map[string]any{"files": "docs 3\nnotes.txt 7\nok.txt 1"}},
+			{ID: "p3", Kind: "filepicker", Props: map[string]any{"directory": "notes.txt/sub", "files": "x.txt 1"}},
+		}},
+	}}}
+	r, err := Render(Builtin, d, RenderRequest{Screen: "s", Width: 80, Height: 40})
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := map[string][]string{}
+	for _, w := range r.Warnings {
+		said[w.ID] = append(said[w.ID], w.Prop+": "+w.Message)
+	}
+	if len(said["p1"]) != 0 {
+		t.Errorf("the first picker loses nothing: %q", said["p1"])
+	}
+	for id, want := range map[string][]string{
+		"p2": {"files: docs is a directory", "files: notes.txt has another size"},
+		"p3": {"files: notes.txt is a file in a file picker before this one: this picker's directory"},
+	} {
+		for _, w := range want {
+			if !slices.ContainsFunc(said[id], func(s string) bool { return strings.HasPrefix(s, w) }) {
+				t.Errorf("%s: no warning %q in %q", id, w, said[id])
+			}
+		}
+	}
+}
+
+// TestWarningWords: the directory's warning names the directory; a size
+// reads in GiB; a timer whose interval does not divide its time is told it
+// ends below zero.
+func TestWarningWords(t *testing.T) {
+	if err := checkPickerDir("docs/a\x01b"); err == nil || !strings.Contains(err.Error(), "directory name") || strings.Contains(err.Error(), "sample file") {
+		t.Errorf("directory: %v", err)
+	}
+	if _, problems := parseSamples("big 9999999999"); len(problems) != 1 || !strings.Contains(problems[0], "1 GiB") {
+		t.Errorf("size: %q", problems)
+	}
+	for interval, warned := range map[float64]bool{16: true, 250: false, 1000: false, 70: true} {
+		k := Builtin.Kind("timer")
+		ws := k.Warn(props{node: &doc.Node{Kind: "timer", Props: map[string]any{"timeout": 3.0, "interval": interval}}, kind: k})
+		if (len(ws) > 0) != warned || warned && (ws[0].Prop != "interval" || !strings.Contains(ws[0].Message, "below zero")) {
+			t.Errorf("interval %v ms: %+v", interval, ws)
+		}
+	}
+}

@@ -478,6 +478,11 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 			c.warnProp(n.ID, w.Prop, w.Message)
 		}
 	}
+	if n.Kind == "filepicker" && c.a != nil {
+		for _, m := range c.a.sampleConflicts()[n] {
+			c.warnProp(n.ID, "files", m)
+		}
+	}
 
 	// Box size (0 = hug) and inner size (known only when the box size is).
 	boxW, boxH := 0, 0

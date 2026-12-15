@@ -236,32 +236,33 @@ func sampleOf(line string) (*sampleNode, error) {
 		if i := strings.LastIndexAny(line, " \t"); i > 0 {
 			if size, err := strconv.ParseInt(line[i+1:], 10, 64); err == nil {
 				if size < 0 || size > maxSampleSize {
-					return nil, fmt.Errorf("the sample file %q is larger than %d bytes", strings.TrimSpace(line[:i]), int64(maxSampleSize))
+					return nil, fmt.Errorf("the sample file %q is larger than 1 GiB", strings.TrimSpace(line[:i]))
 				}
 				name, n.entry.size = strings.TrimRight(line[:i], " \t"), size
 			}
 		}
 		n.entry.name = name
 	}
-	if err := checkSampleName(n.entry.name); err != nil {
+	if err := checkName(n.entry.name, "sample file"); err != nil {
 		return nil, err
 	}
 	return n, nil
 }
 
-// checkSampleName refuses names that are not one portable file name.
-func checkSampleName(name string) error {
+// checkName refuses names that are not one portable file name; what says
+// what the name is ("sample file", "directory").
+func checkName(name, what string) error {
 	switch {
 	case name == "" || name == "." || name == "..":
-		return fmt.Errorf("%q cannot name a sample file", name)
+		return fmt.Errorf("%q cannot name a %s", name, what)
 	case len(name) > 255 || !utf8.ValidString(name):
-		return fmt.Errorf("the sample file name %q is too long or not UTF-8", name)
+		return fmt.Errorf("the %s name %q is too long or not UTF-8", what, name)
 	case strings.ContainsAny(name, `/\`):
-		return fmt.Errorf("the sample file name %q holds a slash: put files in a directory by indenting them", name)
+		return fmt.Errorf("the %s name %q holds a slash: put files in a directory by indenting them", what, name)
 	}
 	for _, r := range name {
 		if unicode.IsControl(r) {
-			return fmt.Errorf("the sample file name %q holds a control character", name)
+			return fmt.Errorf("the %s name %q holds a control character", what, name)
 		}
 	}
 	return nil
@@ -277,7 +278,7 @@ func checkPickerDir(dir string) error {
 		return fmt.Errorf("the directory %q must be relative and stay below the directory the program runs in", dir)
 	}
 	for _, part := range strings.Split(filepath.ToSlash(filepath.Clean(dir)), "/") {
-		if err := checkSampleName(part); err != nil {
+		if err := checkName(part, "directory"); err != nil {
 			return err
 		}
 	}
@@ -286,9 +287,38 @@ func checkPickerDir(dir string) error {
 
 // samples merges the sample files of every file picker of the document,
 // each below its directory, in document order: what a picker defines
-// first stays.
+// first stays. What a later picker loses that way is said on it (see
+// sampleConflicts).
 func (a *analysis) samples() virtualFS {
+	v, _ := a.mergeSamples()
+	return v
+}
+
+// sampleConflicts tells, by file picker, what of its sample files another
+// picker earlier in the document already defines differently: a file where
+// it has a directory, or the other way round, or a file of another size.
+func (a *analysis) sampleConflicts() map[*doc.Node][]string {
+	if a.conflicts == nil {
+		_, a.conflicts = a.mergeSamples()
+	}
+	return a.conflicts
+}
+
+func (a *analysis) mergeSamples() (virtualFS, map[*doc.Node][]string) {
 	v := virtualFS{".": nil}
+	conflicts := map[*doc.Node][]string{}
+	var picker *doc.Node
+	conflict := func(dir string, want sampleEntry, got *sampleEntry) {
+		p := filepath.ToSlash(filepath.Join(dir, want.name))
+		switch {
+		case got.dir && !want.dir:
+			conflicts[picker] = append(conflicts[picker], fmt.Sprintf("%s is a directory in a file picker before this one: its file is left out.", p))
+		case !got.dir && want.dir:
+			conflicts[picker] = append(conflicts[picker], fmt.Sprintf("%s is a file in a file picker before this one: its directory is left out.", p))
+		case !got.dir && got.size != want.size:
+			conflicts[picker] = append(conflicts[picker], fmt.Sprintf("%s has another size in a file picker before this one, which it keeps.", p))
+		}
+	}
 	add := func(dir string, e sampleEntry) *sampleEntry {
 		for i := range v[dir] {
 			if v[dir][i].name == e.name {
@@ -307,6 +337,7 @@ func (a *analysis) samples() virtualFS {
 	place = func(dir string, nodes []*sampleNode) {
 		for _, n := range nodes {
 			got := add(dir, n.entry)
+			conflict(dir, n.entry, got)
 			if got.dir && n.entry.dir {
 				place(filepath.Join(dir, n.entry.name), n.children)
 			}
@@ -317,6 +348,7 @@ func (a *analysis) samples() virtualFS {
 			if n.Kind != "filepicker" {
 				return true
 			}
+			picker = n
 			p := props{node: n, kind: a.reg.Kind(n.Kind)}
 			// What is not valid is left out, as the picker's setup does (see
 			// cleanDir and parseSamples).
@@ -328,6 +360,7 @@ func (a *analysis) samples() virtualFS {
 				for _, part := range strings.Split(filepath.ToSlash(dir), "/") {
 					got := add(at, sampleEntry{name: part, dir: true})
 					if !got.dir {
+						conflicts[n] = append(conflicts[n], fmt.Sprintf("%s is a file in a file picker before this one: this picker's directory and files are left out.", filepath.ToSlash(filepath.Join(at, part))))
 						return true
 					}
 					at = filepath.Join(at, part)
@@ -346,7 +379,7 @@ func (a *analysis) samples() virtualFS {
 	for _, c := range a.doc.Components {
 		each(c.Root)
 	}
-	return v
+	return v, conflicts
 }
 
 // WriteSamples creates the sample files of a document under root, as the
