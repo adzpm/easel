@@ -186,16 +186,17 @@
         const index = kids.filter((k) => (b!.dir === 'row' ? k.x + k.w / 2 : k.y + k.h / 2) < along).length;
         return { zone: 'canvas', parentId: b.id, index };
       }
-      if (!parent) return null;
+      if (!parent) break;
       const place = findNode(editor.doc, b.id);
-      if (!place?.parent) return null;
+      if (!place?.parent) break;
       const mid = parent.dir === 'row' ? b.x + b.w / 2 : b.y + b.h / 2;
       const after = (parent.dir === 'row' ? p.x : p.y) >= mid;
       if (!skip(parent) && canHold(editor.kind(parent.kind), dragged)) return { zone: 'canvas', parentId: parent.id, index: place.index + (after ? 1 : 0) };
       b = parent;
     }
-    // Over a block where it cannot go: the status line says why on drop.
-    return over ? editor.refusedDrop(item, over.id, 'canvas') : null;
+    // Over the screen where it cannot go: the status line says why on drop.
+    const at = over?.id ?? editor.roots[0]?.id;
+    return at ? editor.refusedDrop(item, at, 'canvas') : null;
   }
 
   // The drop indicator, in cells.

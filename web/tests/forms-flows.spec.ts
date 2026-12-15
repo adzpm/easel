@@ -335,3 +335,38 @@ test('a core that arrives cut short says so plainly, with Retry and Reload', asy
   await alert.getByRole('button', { name: 'Retry' }).click();
   await expect(page.getByTestId('stage')).toBeVisible({ timeout: 20000 });
 });
+
+test('every refused drop says why: a field onto the root row, a group onto a viewport, a field onto a text', async ({ page }) => {
+  await openEditor(page, {
+    format: 'easel',
+    version: 4,
+    name: 'Drops',
+    screens: [
+      {
+        id: 's',
+        name: 'S',
+        root: {
+          id: 'r',
+          kind: 'container',
+          children: [
+            { id: 'f', kind: 'form', children: [{ id: 'g', kind: 'formgroup', props: { title: 'Group' }, children: [{ id: 'i', kind: 'forminput', props: { title: 'Field' } }] }] },
+            { id: 'v', kind: 'viewport', name: 'View', children: [{ id: 'vt', kind: 'text', props: { text: 'inside' } }] },
+            { id: 't', kind: 'text', props: { text: 'plain' } },
+          ],
+        },
+      },
+    ],
+  });
+  await expect.poll(() => screenText(page)).toContain('plain');
+  const before = JSON.stringify(await stored(page));
+  for (const [from, onto, says] of [
+    ['Field', 'Column', 'goes only in a group'],
+    ['Group', 'View', 'goes only in a form'],
+    ['Field', 'plain', 'goes only in a group'],
+    ['View', 'Group', 'holds only fields'],
+  ]) {
+    await drag(page, await center(layer(page, from)), await rowPoint(page, onto));
+    await expect(page.getByRole('status'), `${from} onto ${onto}`).toContainText(says);
+  }
+  expect(JSON.stringify(await stored(page))).toBe(before);
+});

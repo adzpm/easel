@@ -872,7 +872,11 @@ export class Editor {
       const what = parts.length === 1 ? parts[0].label.toLowerCase() + 's' : 'fields';
       return `A ${owns.label.toLowerCase()} holds only ${what}: a ${kind.label.toLowerCase()} goes outside the form`;
     }
-    return 'It cannot go there';
+    // A container that does not take it (a viewport's content holds no
+    // widget), or a place with no container at all.
+    const into = this.kind(over.node.kind)?.container ? over.node : over.parent;
+    const label = into ? this.kind(into.kind)?.label.toLowerCase() : undefined;
+    return label ? `A ${label} here cannot hold a ${kind.label.toLowerCase()}` : `A ${kind.label.toLowerCase()} cannot go there: drop it into a container`;
   }
 
   /** Why a kind cannot go into a parent, or "". */
