@@ -132,7 +132,6 @@
                 },
                 "motion": {
                   "prop": "width",
-                  "from": 0,
                   "frequency": 12,
                   "damping": 1
                 },
@@ -471,6 +470,18 @@
           },
           "action": "overlay",
           "target": "n_deploy"
+        },
+        {
+          "id": "e_fresh",
+          "name": "Fresh checklist",
+          "event": {
+            "path": "n_deploy",
+            "name": "rest",
+            "at": "home"
+          },
+          "action": "widget",
+          "target": "n_form",
+          "verb": "reset"
         },
         {
           "id": "e_pick",

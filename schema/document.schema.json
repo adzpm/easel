@@ -33,7 +33,7 @@
           "additionalProperties": false,
           "properties": {
             "at": {
-              "description": "Where a block's spring came to rest: at its designed value, or away from it; anywhere when left out.",
+              "description": "Where a block's spring came to rest: at its designed value, or away from it; anywhere when left out. Version 5 on: a document of an earlier version that has it is refused.",
               "enum": [
                 "home",
                 "away"
@@ -79,7 +79,7 @@
           "type": "string"
         },
         "value": {
-          "description": "The number a verb takes: the cells the animate action moves to, the percent of a progress verb.",
+          "description": "The number a verb takes: the cells the animate action moves to, the percent of a progress verb. Version 5 on: a document of an earlier version that has it is refused.",
           "maximum": 1000,
           "minimum": -1000,
           "type": "integer"
@@ -98,7 +98,7 @@
     },
     "motion": {
       "additionalProperties": false,
-      "description": "A spring that moves one number of the block, in cells (github.com/charmbracelet/harmonica).",
+      "description": "A spring that moves one number of the block, in cells (github.com/charmbracelet/harmonica). Version 5 on: a document of an earlier version that has it is refused.",
       "properties": {
         "damping": {
           "description": "The spring's damping ratio: below 1 it overshoots.",

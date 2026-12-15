@@ -314,7 +314,7 @@ func (s *screenState) animateBlock(b *doc.Binding) tea.Cmd {
 
 // restEvent is the "came to rest" event of a block with motion.
 var restEvent = &eventImpl{
-	spec:    EventSpec{Name: doc.EventRest, Label: "Came to rest", Help: "Its spring came to rest: where it was going, or at its designed value or away from it (At)."},
+	spec:    EventSpec{Name: doc.EventRest, Label: "Came to rest", Help: "Its spring came to rest: where it was going, or at its designed value or away from it (At). Sent to where it already is, it does not move and this does not fire."},
 	trigger: onRest,
 }
 

@@ -118,7 +118,6 @@ func (g *generator) motionFile() string {
 		src := motion.Source[fset.Position(start).Offset:fset.Position(d.End()).Offset]
 		if name == "To" && !g.motionToCalled {
 			// No binding calls it: it is there for your code.
-			src += ""
 			i := strings.Index(src, "func ")
 			src = src[:i] + "//nolint:unused // for your code\n" + src[i:]
 		}

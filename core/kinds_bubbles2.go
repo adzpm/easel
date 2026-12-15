@@ -634,7 +634,8 @@ func registerStopwatch(r *Registry) {
 // listView is what a list shows, cut to its height: Bubbles v2.2.2's list
 // draws its title, its help and "No items." whatever its height, so a list
 // shorter than those (a few lines, as a spring sizing it passes through)
-// draws taller than its height. The export does the same (listViewDecl).
+// draws taller than its height (charmbracelet/bubbles#1146). The export
+// does the same (listViewDecl).
 func listView(l *list.Model) string {
 	v := l.View()
 	if h := l.Height(); h > 0 {
@@ -648,7 +649,8 @@ func listView(l *list.Model) string {
 var listViewDecl = decl{key: "listView", name: "listView", shared: true, code: func(name string) string {
 	return fmt.Sprintf(`// %[1]s is what a list shows, cut to its height: Bubbles v2.2.2's list
 // draws its title, its help and "No items." whatever its height, so a short
-// list draws taller than its height. Drop this once fixed.
+// list draws taller than its height (charmbracelet/bubbles#1146). Drop this
+// once fixed.
 func %[1]s(l list.Model) string {
 	v := l.View()
 	if h := l.Height(); h > 0 {
