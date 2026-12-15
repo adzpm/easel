@@ -273,5 +273,12 @@ func TestBehaviourProps(t *testing.T) {
 			resize(90, 30), keys("ctrl+o"), typed("hi"), []Event{{Type: "tick"}}, keys("tab", "down"), wait(60), keys("f2"), wait(40), keys("ctrl+o"), typed("x"),
 			wait(120), keys("f3", "ctrl+o"), wait(200))})
 	}
-	checkRuns(t, d, runs)
+	// In a few cases, to spread the sessions.
+	names, cases := runCases("screens", runs, 8)
+	for i, c := range cases {
+		shardRun(t, names[i], func(t *testing.T) {
+			t.Parallel()
+			checkRuns(t, d, c)
+		})
+	}
 }

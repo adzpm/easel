@@ -226,10 +226,14 @@ func TestInvariant(t *testing.T) {
 	docs["random-names"] = g2.doc(40)
 	runs["random-names"] = g2.randomRuns(docs["random-names"], 12)
 	for name, d := range docs {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			checkInvariant(t, d, runs[name]...)
-		})
+		// The random documents' sessions in a few cases, to spread them.
+		names, cases := runCases(name, append(sizeRuns(d), runs[name]...), 20)
+		for i, c := range cases {
+			shardRun(t, names[i], func(t *testing.T) {
+				t.Parallel()
+				checkRuns(t, d, c)
+			})
+		}
 	}
 }
 
@@ -365,7 +369,9 @@ func checkRunsWith(t *testing.T, reg *Registry, d *doc.Document, runs []run) {
 // when lint is set: the seed sweep lints one seed in eight by default, to
 // keep it fast.
 func checkRunsLint(t *testing.T, reg *Registry, d *doc.Document, runs []run, lint bool) {
+	done := stepTimer(t, "generate")
 	ex, err := Generate(reg, d)
+	done()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +395,9 @@ func checkRunsLint(t *testing.T, reg *Registry, d *doc.Document, runs []run, lin
 	if err := files.write(samples); err != nil {
 		t.Fatal(err)
 	}
+	done = stepTimer(t, "sessions in the core")
 	cases := simulate(t, reg, d, ex, runs, samples)
+	done()
 	var fileList strings.Builder
 	for _, f := range files.sampleList() {
 		fmt.Fprintf(&fileList, "\t{%q, %d},\n", f.path, f.size)
@@ -708,6 +716,7 @@ func TestEaselBehaviour(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := func(name string, args ...string) string {
+		defer stepTimer(t, name+" "+args[0])()
 		cmd := exec.Command(name, args...)
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=readonly", "GOTOOLCHAIN=local")
@@ -721,7 +730,8 @@ func TestEaselBehaviour(t *testing.T) {
 		t.Errorf("generated code is not gofmt-clean: %s", out)
 	}
 	run("go", "vet", "./...")
-	run("go", "build", "-o", os.DevNull, ".")
+	// go test builds the program with its tests: it fails as go build
+	// would, and a go build of its own took a seed's time for nothing.
 	run("go", "test", "-count=1", ".")
 	checkExportTools(t, ex, lint)
 }
@@ -739,6 +749,7 @@ func checkExportTools(t *testing.T, ex *Export, lint bool) {
 		}
 	}
 	tool := func(name string, args ...string) {
+		defer stepTimer(t, name+" "+args[0])()
 		cmd := exec.Command(name, args...)
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=", "GOTOOLCHAIN=local")

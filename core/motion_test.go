@@ -517,5 +517,12 @@ func TestSizesFoldedToNothing(t *testing.T) {
 	if testing.Short() {
 		return
 	}
-	checkInvariant(t, d, runs...)
+	// In a few cases, to spread the sessions.
+	names, cases := runCases("kinds", append(sizeRuns(d), runs...), 16)
+	for i, c := range cases {
+		shardRun(t, names[i], func(t *testing.T) {
+			t.Parallel()
+			checkRuns(t, d, c)
+		})
+	}
 }

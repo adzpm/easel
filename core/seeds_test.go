@@ -1,10 +1,12 @@
 package core
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/adzpm/easel/core/doc"
@@ -55,18 +57,45 @@ func TestInvariantSeeds(t *testing.T) {
 	t.Cleanup(func() {
 		f, st, re, rs, ev := moves.frames.Load(), moves.started.Load(), moves.retargeted.Load(), moves.rested.Load(), moves.events.Load()
 		t.Logf("springs: %d held commands delivered, %d started, %d retargeted in flight, %d came to rest, %d came-to-rest events fired", f, st, re, rs, ev)
-		if f < 100*int64(seeds) || st < 5*int64(seeds) || re < int64(seeds) || rs < 3*int64(seeds) || ev < int64(seeds) {
-			t.Errorf("over %d seeds the springs started %d times, were retargeted in flight %d, came to rest %d and fired %d events, with %d held commands delivered: the sessions no longer move them", seeds, st, re, rs, ev, f)
-		}
 		r, h := stats.replies.Load(), stats.held.Load()
 		t.Logf("replies: %d, held past an input: %d", r, h)
-		if r < 10*int64(seeds) || h < 5*int64(seeds) {
-			t.Errorf("only %d replies (%d held) over %d seeds: the sessions no longer filter lists", r, h, seeds)
-		}
 		c, a, e, v := forms.completed.Load(), forms.aborted.Load(), forms.errors.Load(), forms.visits.Load()
 		t.Logf("forms: %d completed, %d aborted, %d checks failed, %d fields focused", c, a, e, v)
-		if c < int64(seeds) || a < int64(seeds) || e < int64(seeds) || v < 10*int64(seeds) {
-			t.Errorf("over %d seeds the forms were completed %d times, aborted %d, failed a check %d and moved between fields %d: the sessions no longer fill forms in", seeds, c, a, e, v)
+		// What each seed reaches on average, at least.
+		reached := []struct {
+			what           string
+			count, perSeed int64
+		}{
+			{"held commands delivered", f, 100}, {"springs started", st, 5}, {"springs retargeted in flight", re, 1}, {"springs came to rest", rs, 3}, {"came-to-rest events fired", ev, 1},
+			{"replies", r, 10}, {"replies held past an input", h, 5},
+			{"forms completed", c, 1}, {"forms aborted", a, 1}, {"form checks failed", e, 1}, {"form fields focused", v, 10},
+		}
+		part := struct {
+			First   int              `json:"first"`
+			Seeds   int              `json:"seeds"`
+			Counts  map[string]int64 `json:"counts"`
+			PerSeed map[string]int64 `json:"perSeed"`
+		}{base, seeds, map[string]int64{}, map[string]int64{}}
+		var short []string
+		for _, x := range reached {
+			part.Counts[x.what], part.PerSeed[x.what] = x.count, x.perSeed
+			if x.count < x.perSeed*int64(seeds) {
+				short = append(short, fmt.Sprintf("%s %d (at least %d)", x.what, x.count, x.perSeed*int64(seeds)))
+			}
+		}
+		if len(short) > 0 {
+			t.Errorf("over %d seeds the sessions no longer reach what they test: %s", seeds, strings.Join(short, ", "))
+		}
+		// EASEL_SWEEP_STATS=<file> writes the seeds and the counts, for CI to
+		// add up the parts of the sweep (cmd/shardcheck sweep).
+		if path := os.Getenv("EASEL_SWEEP_STATS"); path != "" {
+			data, err := json.Marshal(part)
+			if err == nil {
+				err = os.WriteFile(path, data, 0o644)
+			}
+			if err != nil {
+				t.Errorf("EASEL_SWEEP_STATS: %v", err)
+			}
 		}
 	})
 	for i := range seeds {
