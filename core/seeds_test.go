@@ -62,17 +62,25 @@ func TestInvariantSeeds(t *testing.T) {
 		t.Logf("replies: %d, held past an input: %d", r, h)
 		c, a, e, v := forms.completed.Load(), forms.aborted.Load(), forms.errors.Load(), forms.visits.Load()
 		t.Logf("forms: %d completed, %d aborted, %d checks failed, %d fields focused", c, a, e, v)
-		// What each seed reaches on average, at least: about half of what
-		// the sessions reach (measured over 240 seeds of CI, see the
-		// README), so that a sweep reaching much less fails.
+		// What each seed reaches on average, at least: about half of the
+		// lowest rate of the twelve parts of 20 seeds of a CI run (mean
+		// rates in brackets), so that a sweep reaching much less fails.
 		reached := []struct {
 			what    string
 			count   int64
 			perSeed float64
 		}{
-			{"held commands delivered", f, 1200}, {"springs started", st, 40}, {"springs retargeted in flight", re, 12}, {"springs came to rest", rs, 25}, {"came-to-rest events fired", ev, 15},
-			{"replies", r, 15}, {"replies held past an input", h, 10},
-			{"forms completed", c, 4}, {"forms aborted", a, 0.8}, {"form checks failed", e, 0.6}, {"form fields focused", v, 8},
+			{"held commands delivered", f, 1700},     // lowest 3517 (4300)
+			{"springs started", st, 100},             // 208 (221)
+			{"springs retargeted in flight", re, 15}, // 32 (37)
+			{"springs came to rest", rs, 35},         // 77 (87)
+			{"came-to-rest events fired", ev, 20},    // 41 (47)
+			{"replies", r, 18},                       // 37 (46)
+			{"replies held past an input", h, 13},    // 28 (34)
+			{"forms completed", c, 0.5},              // 1.15 (4.0)
+			{"forms aborted", a, 1},                  // 2.2 (2.8)
+			{"form checks failed", e, 0.8},           // 1.7 (2.6)
+			{"form fields focused", v, 7},            // 14 (20)
 		}
 		part := struct {
 			First   int                `json:"first"`
