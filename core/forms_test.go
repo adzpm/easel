@@ -1025,3 +1025,18 @@ func TestNoFieldHandsTheTerminalOver(t *testing.T) {
 	}
 	checkRuns(t, d, []run{{name: "ctrl+e everywhere", start: "s", events: session}})
 }
+
+// TestWrapCommentKeepsQuotedNames: a comment never breaks a quoted name
+// across lines (the sweep met `"Home Style dennis"` broken after "Style",
+// which reads as two names and as a Go name that does not exist).
+func TestWrapCommentKeepsQuotedNames(t *testing.T) {
+	name := `"` + strings.Repeat("word ", 6) + `dennis"`
+	for pad := range 70 {
+		text := strings.Repeat("x", pad) + " checks the input " + name + ` of the form "Home Style": the checks chosen in the design.`
+		for _, l := range strings.Split(wrapComment(text), "\n") {
+			if strings.Count(l, `"`)%2 == 1 {
+				t.Fatalf("a quoted name breaks across lines at %d:\n%s", pad, wrapComment(text))
+			}
+		}
+	}
+}

@@ -429,11 +429,25 @@ func %[1]s(form *huh.Form, keys *huh.KeyMap, msg tea.KeyPressMsg) bool {
 }
 
 // wrapComment writes a paragraph as Go comment lines of at most 78 cells
-// (a word longer than that keeps its own line).
+// (a word, or a quoted name, longer than that keeps its own line).
 func wrapComment(text string) string {
+	// A quoted name (`the input "Home Style dennis"`) stays on one line: a
+	// reader, and the check of the names comments refer to, read it whole.
+	var words []string
+	open := false
+	for _, w := range strings.Fields(text) {
+		if open {
+			words[len(words)-1] += " " + w
+		} else {
+			words = append(words, w)
+		}
+		if strings.Count(w, `"`)%2 == 1 {
+			open = !open
+		}
+	}
 	var lines []string
 	line := "//"
-	for _, w := range strings.Fields(text) {
+	for _, w := range words {
 		if line != "//" && len(line)+1+len(w) > 78 {
 			lines = append(lines, line)
 			line = "//"
