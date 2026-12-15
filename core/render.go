@@ -171,10 +171,11 @@ func Render(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResult, e
 		if s == nil {
 			return nil, fmt.Errorf("no screen %q", req.Screen)
 		}
-		// The screen as the program shows it after its first window size:
-		// a screen in its initial state. Play mode draws running ones
-		// (App.Render).
+		// The screen as the program shows it after it started (its Init
+		// and what that leads to) and its first window size: a screen in
+		// its initial state. Play mode draws running ones (App.Render).
 		st := a.newScreen(s)
+		st.start(a.samples())
 		st.send(tea.WindowSizeMsg{Width: req.Width, Height: req.Height})
 		if st.sized {
 			st.resize()
@@ -207,6 +208,20 @@ func Render(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResult, e
 	res := c.result(view, boxes, req.Width, req.Height)
 	res.Focus = focus
 	return res, nil
+}
+
+// start runs a screen's Init and the messages it leads to, for this screen
+// alone (Init's messages concern its own widgets: a stopwatch starting, a
+// file picker's first directory).
+func (s *screenState) start(files sampleFS) {
+	queue := expand(s.init(), nil, nil)
+	for n := 0; len(queue) > 0 && n < maxFollowUps; n++ {
+		msg := queue[0]
+		if r, ok := msg.(readRequest); ok {
+			msg = files.answer(r)
+		}
+		queue = expand(s.send(msg), queue[1:], nil)
+	}
 }
 
 // focusLabel names a focus stop in the editor: the instances that lead to
@@ -251,7 +266,7 @@ func (c *RenderContext) screen(st *screenState) (string, []Box) {
 	s := st.screen
 	width, height := st.width, st.height
 	c.model = st.model
-	c.keys = withHelp(st.keys, newBindings(c.doc.Keys))
+	c.keys = withHelp(st.help, newBindings(c.doc.Keys))
 	c.focused = nil
 	if st.focus >= 0 {
 		c.focused = st.model.widget(st.stops[st.focus])

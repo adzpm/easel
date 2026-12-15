@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -87,7 +89,13 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 				doc.Walk(o, visit)
 			}
 			for _, b := range s.Keys {
-				seen["screen action:"+b.Action] = true
+				if b.Event == nil {
+					seen["screen action:"+b.Action] = true
+					continue
+				}
+				n, _ := resolveWidget(Builtin, d, s, b.Event.Path)
+				seen["event:"+n.Kind+"."+b.Event.Name] = true
+				seen["event action:"+b.Action] = true
 			}
 			if len(s.Focus) > 0 {
 				seen["focus order"] = true
@@ -111,6 +119,11 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 		"component init:true update:true", "component init:false update:true", "component init:false update:false"}
 	for _, k := range Builtin.Kinds() {
 		want = append(want, "kind:"+k.Name)
+		if k.Widget != nil {
+			for _, ev := range k.Widget.Events {
+				want = append(want, "event:"+k.Name+"."+ev.Name)
+			}
+		}
 		for _, p := range k.Props {
 			want = append(want, "prop:"+k.Name+"."+p.Name)
 		}
@@ -122,7 +135,7 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 		if a != doc.ActionOverlay {
 			want = append(want, "app action:"+a)
 		}
-		want = append(want, "screen action:"+a)
+		want = append(want, "screen action:"+a, "event action:"+a)
 	}
 	for _, w := range want {
 		if !seen[w] {
@@ -221,78 +234,28 @@ func checkRunsWith(t *testing.T, reg *Registry, d *doc.Document, runs []run) {
 			t.Fatal(err)
 		}
 	}
-	consts := map[string]string{}
-	for _, s := range ex.Screens {
-		consts[s.ID] = s.Const
+	// The sample files of the file pickers, which the core reads from disk
+	// here and the program in the directory it runs in.
+	files := analyze(reg, d).samples()
+	samples := t.TempDir()
+	if err := files.write(samples); err != nil {
+		t.Fatal(err)
 	}
-	var cases strings.Builder
-	ticks := false
-	// nextCode is the Go of a message a step's command must give.
-	nextCode := func(m tea.Msg) string {
-		switch m := m.(type) {
-		case showScreenMsg:
-			return "showScreenMsg{screen: " + consts[m.screen] + "}"
-		case backMsg:
-			return "backMsg{}"
-		case tea.QuitMsg:
-			return "tea.QuitMsg{}"
+	cases, codes := simulate(t, reg, d, ex, runs, samples)
+	imports := "\t\"fmt\"\n\t\"os\"\n\t\"path\"\n\t\"reflect\"\n\t\"runtime\"\n\t\"testing\"\n\t\"testing/synctest\"\n\t\"time\"\n\n\ttea \"charm.land/bubbletea/v2\"\n"
+	// The packages of the ticks the events send.
+	for _, k := range tickKinds(reg) {
+		if pkg := k.Widget.Package; strings.Contains(codes, pkg[strings.LastIndex(pkg, "/")+1:]+".") {
+			imports += "\t" + strconv.Quote(pkg) + "\n"
 		}
-		t.Fatalf("unexpected follow-up message %T", m)
-		return ""
 	}
-	for _, r := range runs {
-		app, err := NewApp(reg, d, r.start)
-		if err != nil {
-			t.Fatal(err)
-		}
-		fmt.Fprintf(&cases, "\t{%q, %s, []easel_step{\n", r.name, consts[r.start])
-		for _, ev := range r.events {
-			msg, err := app.Msg(ev)
-			if err != nil {
-				t.Fatalf("%s: %v", r.name, err)
-			}
-			code, err := eventCode(reg, ev, ex)
-			if err != nil {
-				t.Fatalf("%s: %v", r.name, err)
-			}
-			ticks = ticks || ev.Type == "tick"
-			next := app.Send(msg)
-			if app.Crash != "" {
-				// A widget panicked: the program must panic at this step too.
-				fmt.Fprintf(&cases, "\t\t{msg: func(a app) tea.Msg { return %s }, crash: true},\n", code)
-				break
-			}
-			res, err := app.Render()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if next == nil {
-				fmt.Fprintf(&cases, "\t\t{msg: func(a app) tea.Msg { return %s }, want: %s},\n", code, strconv.Quote(res.View))
-				continue
-			}
-			// The step's command shows a screen, goes back or quits: the
-			// program gets that message next.
-			after := ""
-			if _, quit := next.(tea.QuitMsg); !quit {
-				app.Send(next)
-				res2, err := app.Render()
-				if err != nil {
-					t.Fatal(err)
-				}
-				after = res2.View
-			}
-			fmt.Fprintf(&cases, "\t\t{msg: func(a app) tea.Msg { return %s }, want: %s, next: %s, after: %s},\n", code, strconv.Quote(res.View), nextCode(next), strconv.Quote(after))
-			if app.Quit || next == (tea.QuitMsg{}) {
-				break
-			}
-		}
-		cases.WriteString("\t}},\n")
+	var fileList strings.Builder
+	for _, f := range files.sampleList() {
+		fmt.Fprintf(&fileList, "\t{%q, %d},\n", f.path, f.size)
 	}
-	imports := "\t\"reflect\"\n\t\"testing\"\n\t\"time\"\n\n\ttea \"charm.land/bubbletea/v2\"\n"
-	if ticks {
-		for _, k := range tickKinds(reg) {
-			imports += "\t" + strconv.Quote(k.Widget.Package) + "\n"
-		}
+	var kinds strings.Builder
+	for _, c := range commandKinds {
+		fmt.Fprintf(&kinds, "\t{%q, %d},\n", c.name, c.kind)
 	}
 	harness := `package main
 
@@ -300,11 +263,12 @@ import (
 ` + imports + `)
 
 type easel_step struct {
-	msg   func(a app) tea.Msg
-	want  string
-	next  tea.Msg // the message the step's command gives, if it moves on
-	after string  // the view once next is handled
-	crash bool    // a widget panics on this step, in the core too
+	msg   func(a app) tea.Msg // the message of an event; nil for one a command gave
+	sleep time.Duration       // the time that passes before the event
+	typ   string              // the type of the message a command gave
+	want  string              // the view once the message is handled
+	quit  bool                // the core quit on this message
+	crash bool                // a widget panics on this message, in the core too
 }
 
 // easel_update runs Update and reports a panic.
@@ -323,80 +287,161 @@ var easel_runs = []struct {
 	start screenID
 	steps []easel_step
 }{
-` + cases.String() + `}
+` + cases + `}
 
-// easel_quits reports whether a command quits right away: it runs it, and
-// the commands of a batch or a sequence, waiting a moment for each.
-// Commands that wait for a timer (spinner ticks, cursor blinks) are left
-// to run.
-func easel_quits(cmd tea.Cmd) bool {
+// easel_files are the sample files of the file pickers: directories end
+// with a slash.
+var easel_files = []struct {
+	path string
+	size int64
+}{
+` + fileList.String() + `}
+
+// easel_commands classify commands by the name of their function, as the
+// easel core does: 1 answers at once, 2 waits for time, 3 reads the
+// environment, 4 reads a directory.
+var easel_commands = []struct {
+	name string
+	kind int
+}{
+` + kinds.String() + `}
+
+func easel_kind(cmd tea.Cmd) (string, int) {
+	ptr := reflect.ValueOf(cmd).Pointer()
+	if ptr == reflect.ValueOf(showScreen(0)).Pointer() || ptr == reflect.ValueOf(goBack).Pointer() {
+		return "", 1
+	}
+	name := runtime.FuncForPC(ptr).Name()
+	for _, c := range easel_commands {
+		if name == c.name || (c.name[len(c.name)-1] == '.' || c.name[len(c.name)-1] == '[') && len(name) > len(c.name) && name[:len(c.name)] == c.name {
+			return name, c.kind
+		}
+	}
+	return name, 0
+}
+
+// easel_expand runs the commands that answer at once, flattening batches
+// and sequences, and appends their messages to out, as the easel core's
+// executor does; it leaves out those that wait for time or read the
+// environment.
+func easel_expand(t *testing.T, cmd tea.Cmd, out []tea.Msg) []tea.Msg {
 	if cmd == nil {
-		return false
+		return out
 	}
-	done := make(chan tea.Msg, 1)
-	go func() { done <- cmd() }()
-	select {
-	case msg := <-done:
-		if _, ok := msg.(tea.QuitMsg); ok {
-			return true
-		}
-		if v := reflect.ValueOf(msg); v.Kind() == reflect.Slice {
-			for i := range v.Len() {
-				if c, ok := v.Index(i).Interface().(tea.Cmd); ok && easel_quits(c) {
-					return true
-				}
-			}
-		}
-		return false
-	case <-time.After(10 * time.Millisecond):
-		return false
+	name, kind := easel_kind(cmd)
+	switch kind {
+	case 1, 4:
+	case 2, 3:
+		return out
+	default:
+		t.Fatalf("the program returned a command easel does not know: %s", name)
 	}
+	msg := cmd()
+	if msg == nil {
+		return out
+	}
+	if v := reflect.ValueOf(msg); v.Kind() == reflect.Slice && v.Type().Elem() == reflect.TypeFor[tea.Cmd]() {
+		for i := range v.Len() {
+			c, _ := v.Index(i).Interface().(tea.Cmd)
+			out = easel_expand(t, c, out)
+		}
+		return out
+	}
+	return append(out, msg)
 }
 
 // TestEaselBehaviour replays scripted sessions: after every message, View
-// must equal what the easel core drew for the same state, and the program
-// must quit exactly when the core did.
+// must equal what the easel core drew for the same state; the messages the
+// program's commands give must be those the core handled, in the same
+// order; and the program must quit exactly when the core did. Time is a
+// fake clock that moves only when a tick is due.
 func TestEaselBehaviour(t *testing.T) {
-	for _, r := range easel_runs {
-		var m tea.Model = newApp(r.start)
-	steps:
-		for i, s := range r.steps {
-			var cmd tea.Cmd
-			var crashed bool
-			m, cmd, crashed = easel_update(m, s.msg(m.(app)))
-			if crashed != s.crash {
-				t.Errorf("%s: step %d: the program panicked: %t, the core: %t", r.name, i+1, crashed, s.crash)
-				break
-			}
-			if crashed {
-				break
-			}
-			if s.next == nil {
-				if easel_quits(cmd) {
-					t.Errorf("%s: step %d quit, the core did not", r.name, i+1)
-					break
+	// The program runs in a directory of its own, which holds the sample
+	// files of its file pickers.
+	{
+		dir := t.TempDir()
+		for _, f := range easel_files {
+			p := dir + "/" + f.path
+			if f.path[len(f.path)-1] == '/' {
+				if err := os.MkdirAll(p, 0o755); err != nil {
+					t.Fatal(err)
 				}
-			} else if cmd == nil || cmd() != s.next {
-				t.Errorf("%s: step %d should give %#v", r.name, i+1, s.next)
-				break
-			}
-			if got := m.View().Content; got != s.want {
-				t.Errorf("%s: step %d differs from the core:\ngot  %q\nwant %q", r.name, i+1, got, s.want)
-				break
-			}
-			switch s.next.(type) {
-			case nil:
-			case tea.QuitMsg:
-				break steps
-			default:
-				m, _ = m.Update(s.next)
-				if got := m.View().Content; got != s.after {
-					t.Errorf("%s: after step %d differs from the core:\ngot  %q\nwant %q", r.name, i+1, got, s.after)
-					break steps
+				if err := os.Chmod(p, 0o755); err != nil {
+					t.Fatal(err)
 				}
+				continue
+			}
+			if err := os.MkdirAll(path.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Truncate(p, f.size); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(p, 0o644); err != nil {
+				t.Fatal(err)
 			}
 		}
+		t.Chdir(dir)
 	}
+	synctest.Test(t, func(t *testing.T) {
+		for _, r := range easel_runs {
+			var m tea.Model = newApp(r.start)
+			queue := easel_expand(t, m.Init(), nil)
+			done := false
+		steps:
+			for i, s := range r.steps {
+				var msg tea.Msg
+				if s.msg != nil {
+					if len(queue) > 0 {
+						t.Errorf("%s: before step %d the program still has a %T to handle; the core had none", r.name, i+1, queue[0])
+						break
+					}
+					time.Sleep(s.sleep)
+					msg = s.msg(m.(app))
+				} else {
+					if len(queue) == 0 {
+						t.Errorf("%s: step %d: the core handled a %s that the program's commands did not give", r.name, i+1, s.typ)
+						break
+					}
+					msg, queue = queue[0], queue[1:]
+					if got := fmt.Sprintf("%T", msg); got != s.typ {
+						t.Errorf("%s: step %d: the program's commands gave a %s, the core's a %s", r.name, i+1, got, s.typ)
+						break
+					}
+				}
+				if _, quit := msg.(tea.QuitMsg); quit || s.quit {
+					if quit != s.quit {
+						t.Errorf("%s: step %d: the program quit: %t, the core: %t", r.name, i+1, quit, s.quit)
+					}
+					done = true
+					break steps
+				}
+				var cmd tea.Cmd
+				var crashed bool
+				m, cmd, crashed = easel_update(m, msg)
+				if crashed != s.crash {
+					t.Errorf("%s: step %d: the program panicked: %t, the core: %t", r.name, i+1, crashed, s.crash)
+					break
+				}
+				if crashed {
+					done = true
+					break
+				}
+				queue = easel_expand(t, cmd, queue)
+				if got := m.View().Content; got != s.want {
+					t.Errorf("%s: step %d differs from the core:\ngot  %q\nwant %q", r.name, i+1, got, s.want)
+					break
+				}
+				done = i == len(r.steps)-1
+			}
+			if done && len(queue) > 0 {
+				t.Errorf("%s: after the last step the program still has a %T to handle; the core had none", r.name, queue[0])
+			}
+		}
+	})
 }
 `
 	formatted, err := format.Source([]byte(harness))
@@ -422,6 +467,123 @@ func TestEaselBehaviour(t *testing.T) {
 	run("go", "vet", "./...")
 	run("go", "build", "-o", os.DevNull, ".")
 	run("go", "test", "-count=1", ".")
+}
+
+// typeName is the type of a message as the generated program writes it
+// (fmt's %T): the core's own messages stand for the program's.
+func typeName(app *App, msg tea.Msg) string {
+	switch m := msg.(type) {
+	case targeted:
+		return typeName(app, m.msg)
+	case readRequest:
+		if app.files.answer(m).(pickerDirMsg).err != nil {
+			return "filepicker.errorMsg"
+		}
+		return "filepicker.readDirMsg"
+	case showScreenMsg:
+		return "main.showScreenMsg"
+	case backMsg:
+		return "main.backMsg"
+	}
+	return fmt.Sprintf("%T", msg)
+}
+
+// simulate runs every session on the core's runtime, on a fake clock, and
+// writes the steps of the generated test: after the app starts and after
+// each event's message, every message the commands lead to, with the frame
+// after each. It returns the steps and the Go of the events' messages.
+func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []run, samples string) (string, string) {
+	consts := map[string]string{}
+	for _, s := range ex.Screens {
+		consts[s.ID] = s.Const
+	}
+	var cases, allCodes strings.Builder
+	synctest.Test(t, func(t *testing.T) {
+		for _, r := range runs {
+			app, err := NewApp(reg, d, r.start, WithFiles(samples))
+			if err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintf(&cases, "\t{%q, %s, []easel_step{\n", r.name, consts[r.start])
+			stopped := false
+			// deliver handles one message and writes its step: code is the Go
+			// of an event's message, "" for one a command gave.
+			var queue []tea.Msg
+			deliver := func(msg tea.Msg, code string, sleep time.Duration) {
+				head := "typ: " + strconv.Quote(typeName(app, msg))
+				if code != "" {
+					head = "msg: func(a app) tea.Msg { return " + code + " }"
+					if sleep > 0 {
+						head += fmt.Sprintf(", sleep: %d", sleep)
+					}
+				}
+				if _, quit := msg.(tea.QuitMsg); quit {
+					app.Send(msg)
+					fmt.Fprintf(&cases, "\t\t{%s, quit: true},\n", head)
+					stopped = true
+					return
+				}
+				cmd := app.Send(msg)
+				if app.Crash != "" {
+					fmt.Fprintf(&cases, "\t\t{%s, crash: true},\n", head)
+					stopped = true
+					return
+				}
+				if len(app.Unknown) > 0 {
+					t.Fatalf("%s: the core met commands it does not know: %v", r.name, app.Unknown)
+				}
+				res, err := app.Render(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				fmt.Fprintf(&cases, "\t\t{%s, want: %s},\n", head, strconv.Quote(res.View))
+				queue = app.expand(cmd, queue)
+			}
+			drain := func() {
+				for n := 0; len(queue) > 0 && !stopped; n++ {
+					if n > maxFollowUps {
+						t.Fatalf("%s: the commands never stop answering", r.name)
+					}
+					msg := queue[0]
+					queue = queue[1:]
+					deliver(msg, "", 0)
+				}
+			}
+			queue = app.expand(app.Init(), nil)
+			drain()
+			for _, ev := range r.events {
+				if stopped {
+					break
+				}
+				msgs, err := app.Msgs(ev)
+				if err != nil {
+					t.Fatalf("%s: %v", r.name, err)
+				}
+				codes, err := eventCodes(reg, ev, ex)
+				if err != nil {
+					t.Fatalf("%s: %v", r.name, err)
+				}
+				for _, c := range codes {
+					allCodes.WriteString(c + "\n")
+				}
+				sleep := app.Wait(ev)
+				for i, msg := range msgs {
+					if stopped {
+						break
+					}
+					if i == 0 && sleep > 0 {
+						time.Sleep(sleep)
+					} else {
+						sleep = 0
+					}
+					deliver(msg, codes[i], sleep)
+					drain()
+				}
+			}
+			cases.WriteString("\t}},\n")
+		}
+	})
+	return cases.String(), allCodes.String()
 }
 
 // declaredNames returns every identifier an export declares at package

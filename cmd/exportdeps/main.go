@@ -13,23 +13,13 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/adzpm/easel/core"
 )
 
-// imports are every package generated code can import.
-var imports = []string{
-	"charm.land/bubbles/v2/help",
-	"charm.land/bubbles/v2/key",
-	"charm.land/bubbles/v2/progress",
-	"charm.land/bubbles/v2/spinner",
-	"charm.land/bubbles/v2/textarea",
-	"charm.land/bubbles/v2/textinput",
-	"charm.land/bubbles/v2/viewport",
-	"charm.land/bubbletea/v2",
-	"charm.land/lipgloss/v2",
-	"charm.land/lipgloss/v2/list",
-	"charm.land/lipgloss/v2/table",
-	"charm.land/lipgloss/v2/tree",
-}
+// imports are every package generated code can import, read from the
+// generator's own list, so that a new widget package cannot be missed.
+var imports = core.ExportPackages()
 
 func main() {
 	if err := run(); err != nil {

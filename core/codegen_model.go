@@ -135,6 +135,7 @@ func (e *Emitter) setupFields(mi *modelInfo) []string {
 		}
 		k := e.gen.reg.Kind(n.Kind)
 		p := props{node: n, kind: k}
+		e.declare(n, k.Widget.impl.decls(p))
 		addInit(fill(k.Widget.impl.initCmd(p), "m."+f, ""))
 		if k.Widget.impl.updates() {
 			mi.updates = append(mi.updates, n)
@@ -192,9 +193,9 @@ func initFunc(mi *modelInfo, what string) string {
 	case 0:
 		return ""
 	case 1:
-		return fmt.Sprintf("// Init starts what %s needs: spinner ticks, cursor blinks.\nfunc (m %s) Init() tea.Cmd {\n\treturn %s\n}\n", what, mi.typ, mi.inits[0])
+		return fmt.Sprintf("// Init starts what the widgets of %s need: their ticks, cursor blinks.\nfunc (m %s) Init() tea.Cmd {\n\treturn %s\n}\n", what, mi.typ, mi.inits[0])
 	}
-	return fmt.Sprintf("// Init starts what %s needs: spinner ticks, cursor blinks.\nfunc (m %s) Init() tea.Cmd {\n\treturn tea.Batch(%s)\n}\n", what, mi.typ, strings.Join(mi.inits, ", "))
+	return fmt.Sprintf("// Init starts what the widgets of %s need: their ticks, cursor blinks.\nfunc (m %s) Init() tea.Cmd {\n\treturn tea.Batch(%s)\n}\n", what, mi.typ, strings.Join(mi.inits, ", "))
 }
 
 // afterUpdate returns the statements that follow an Update of a widget,
@@ -324,8 +325,30 @@ func (e *Emitter) fieldType(n *doc.Node) string {
 type keyMap struct {
 	typ, name string
 	field     map[*doc.Binding]string
-	bindings  []*doc.Binding
+	bindings  []*doc.Binding // the bindings with keys: key bindings, and events fired by keys
+	keys      map[*doc.Binding][]string
 	help      bool // it implements help.KeyMap
+}
+
+// keyedBindings returns the bindings of a screen (or the app, s nil) that
+// have keys: its key bindings and the event bindings its widgets fire on a
+// key (enter chooses a list's item), with those keys.
+func (g *generator) keyedBindings(s *doc.Screen, bs []*doc.Binding) ([]*doc.Binding, map[*doc.Binding][]string) {
+	var out []*doc.Binding
+	keys := map[*doc.Binding][]string{}
+	for _, b := range bs {
+		if b.Event == nil {
+			out = append(out, b)
+			keys[b] = b.Keys
+			continue
+		}
+		n, _ := resolveWidget(g.reg, g.doc, s, b.Event.Path)
+		if ev := g.reg.Kind(n.Kind).Widget.event(b.Event.Name); ev.trigger == onKey {
+			out = append(out, b)
+			keys[b] = ev.spec.Keys
+		}
+	}
+	return out, keys
 }
 
 // keyMaps holds the app's key map and the screens'.
@@ -339,8 +362,9 @@ type keyMaps struct {
 // bindings: appKeys for the app-wide ones, <screen>Keys for each screen's.
 func (g *generator) keyMaps(screens []screenBase) *keyMaps {
 	km := &keyMaps{screen: map[string]*keyMap{}}
-	newMap := func(typ, name string, bs []*doc.Binding) *keyMap {
-		m := &keyMap{typ: typ, name: name, field: map[*doc.Binding]string{}, bindings: bs}
+	newMap := func(typ, name string, s *doc.Screen, all []*doc.Binding) *keyMap {
+		bs, keys := g.keyedBindings(s, all)
+		m := &keyMap{typ: typ, name: name, field: map[*doc.Binding]string{}, bindings: bs, keys: keys}
 		used := map[string]bool{"ShortHelp": true, "FullHelp": true}
 		for _, b := range bs {
 			m.field[b] = unique(upperCamel(lowerCamel(b.Name, "key")), used)
@@ -364,8 +388,8 @@ func (g *generator) keyMaps(screens []screenBase) *keyMaps {
 	for _, s := range screens {
 		sc := g.doc.Screen(s.info.ID)
 		roots := append([]*doc.Node{sc.Root}, sc.Overlays...)
-		if len(sc.Keys) > 0 {
-			m := newMap(g.globalName(s.base+"KeyMap"), g.globalName(s.base+"Keys"), sc.Keys)
+		if bs, _ := g.keyedBindings(sc, sc.Keys); len(bs) > 0 {
+			m := newMap(g.globalName(s.base+"KeyMap"), g.globalName(s.base+"Keys"), sc, sc.Keys)
 			m.help = helpIn(roots...)
 			km.screen[sc.ID] = m
 		} else if helpIn(roots...) {
@@ -373,16 +397,16 @@ func (g *generator) keyMaps(screens []screenBase) *keyMaps {
 		}
 	}
 	if len(g.doc.Keys) > 0 || appHelp {
-		km.app = newMap("appKeyMap", "appKeys", g.doc.Keys)
+		km.app = newMap("appKeyMap", "appKeys", nil, g.doc.Keys)
 		km.app.help = appHelp
 	}
 	return km
 }
 
-// bindingCode is the key.Binding of a binding.
-func bindingCode(b *doc.Binding) string {
-	keys := make([]string, len(b.Keys))
-	for i, k := range b.Keys {
+// bindingCode is the key.Binding of a binding with its keys.
+func bindingCode(b *doc.Binding, ks []string) string {
+	keys := make([]string, len(ks))
+	for i, k := range ks {
 		keys[i] = strconv.Quote(k)
 	}
 	code := "key.NewBinding(key.WithKeys(" + strings.Join(keys, ", ") + ")"
@@ -427,7 +451,7 @@ func (m *keyMap) decl(what string, app *keyMap) string {
 	if len(m.bindings) > 0 {
 		b.WriteString("\n")
 		for _, k := range m.bindings {
-			fmt.Fprintf(&b, "\t%s: %s,\n", m.field[k], bindingCode(k))
+			fmt.Fprintf(&b, "\t%s: %s,\n", m.field[k], bindingCode(k, m.keys[k]))
 		}
 	}
 	b.WriteString("}\n")
@@ -449,6 +473,9 @@ type screenGen struct {
 	sized  bool // it has resize
 	ctrlC  bool // one of its bindings uses ctrl+c
 	stopsN int
+	// replies are the types of the messages that answer the key handling
+	// of its widgets (a list's filter matches): they go to the screen shown.
+	replies []string
 }
 
 // keyHelper returns the name of the function that lists the keys a kind of
@@ -499,6 +526,12 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 	toggled := e.gen.a.toggledOverlays(s)
 	toggle := map[*doc.Node]string{}
 	stops := e.gen.a.focusOrder(s)
+	evs := e.gen.a.eventBindings(s, stops)
+	eventOf := map[*doc.Binding]eventBinding{}
+	for _, ev := range evs {
+		eventOf[ev.b.b] = ev
+	}
+	keyed, _ := e.gen.keyedBindings(s, s.Keys)
 	for _, o := range s.Overlays {
 		if toggled[o.ID] {
 			mi.show[o] = unique("show"+upperCamel(e.ident(o)), mi.members)
@@ -667,17 +700,42 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 	}
 
 	// Update.
-	sg.keys = len(s.Keys) > 0 || len(stops) > 0
+	sg.keys = len(keyed) > 0 || len(stops) > 0
 	sg.takes = len(stops) > 0
 	sg.focus = len(stops) > 0
 	sg.stopsN = len(stops)
+	sg.replies = replyTypes(stops)
 	var cases []string
 	cases = append(cases, "case tea.WindowSizeMsg:\n\t\tm.width, m.height = msg.Width, msg.Height")
 	if sg.keys {
 		cases = append(cases, "case tea.KeyPressMsg:\n\t\tm, cmd = m.keyPress(msg)")
 	}
 	if len(stops) > 0 {
-		cases = append(cases, "case tea.PasteMsg:\n\t\tm, cmd = m.updateFocused(msg)")
+		c := "case " + strings.Join(append([]string{"tea.PasteMsg"}, sg.replies...), ", ") + ":"
+		if len(sg.replies) > 0 {
+			c = "// A list's filter matches answer the keys it was given: they go to\n\t// the widget that has the keyboard.\n\t" + c
+		}
+		cases = append(cases, c+"\n\t\tm, cmd = m.updateFocused(msg)")
+	}
+	// The messages that fire events (a timer's timeout) run their bindings.
+	var msgTypes []string
+	byType := map[string][]eventBinding{}
+	for _, ev := range evs {
+		if ev.ev.trigger != onMsg {
+			continue
+		}
+		if byType[ev.ev.msgType] == nil {
+			msgTypes = append(msgTypes, ev.ev.msgType)
+		}
+		byType[ev.ev.msgType] = append(byType[ev.ev.msgType], ev)
+	}
+	for _, typ := range msgTypes {
+		var lines []string
+		for _, ev := range byType[typ] {
+			lines = append(lines, "// "+e.eventSentence(ev)+"\n"+fill(ev.ev.guard(""), stopExprOf(mi, e.gen, ev.insts, ev.node), "")+" {\n"+
+				e.actionReturn(s, ev.b.b, handlerName[ev.b.b], "", "", toggle)+"\n}")
+		}
+		cases = append(cases, "case "+typ+":\n"+strings.Join(lines, "\n"))
 	}
 	if len(mi.updates) > 0 {
 		cases = append(cases, "default:\n\t\tm, cmd = m.updateAll(msg)")
@@ -717,43 +775,19 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		var body []string
 		var bcases []string
 		for _, k := range s.Keys {
-			c := "case key.Matches(msg, " + keys.name + "." + keys.field[k] + "):\n\t\t\t"
-			switch k.Action {
-			case doc.ActionFocusNext, doc.ActionFocusPrev:
-				switch {
-				case len(stops) == 0:
-					c += "// No widget on this screen takes the keyboard.\n\t\t\treturn m, nil"
-				case k.Action == doc.ActionFocusNext:
-					c += "cmd := m.focusNext()\n\t\t\treturn m, cmd"
-				default:
-					c += "cmd := m.focusPrev()\n\t\t\treturn m, cmd"
-				}
-			case doc.ActionOverlay:
-				for _, o := range s.Overlays {
-					if o.ID != k.Target {
-						continue
-					}
-					if f := toggle[o]; f != "" {
-						c += "cmd := m." + f + "()\n\t\t\treturn m, cmd"
-					} else {
-						c += "m." + mi.show[o] + " = !m." + mi.show[o] + "\n\t\t\treturn m, nil"
-					}
-				}
-			case doc.ActionScreen:
-				c += "return m, showScreen(" + screenConst(screens, k.Target) + ")"
-			case doc.ActionBack:
-				c += "return m, goBack"
-			case doc.ActionQuit:
-				c += "return m, tea.Quit"
-			case doc.ActionNone:
-				c += "return m." + handlerName[k] + "()"
+			if k.Event != nil {
+				continue
 			}
-			bcases = append(bcases, c)
+			c := "case key.Matches(msg, " + keys.name + "." + keys.field[k] + "):\n"
+			if (k.Action == doc.ActionFocusNext || k.Action == doc.ActionFocusPrev) && len(stops) == 0 {
+				c += "// No widget on this screen takes the keyboard.\n"
+			}
+			bcases = append(bcases, c+e.actionReturn(s, k, handlerName[k], "", "", toggle))
 		}
 		// The key that toggles the overlay holding the keyboard closes it,
 		// whatever the focused widget does with that key.
 		for _, k := range s.Keys {
-			if k.Action != doc.ActionOverlay {
+			if k.Event != nil || k.Action != doc.ActionOverlay {
 				continue
 			}
 			for _, o := range s.Overlays {
@@ -771,6 +805,21 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 				body = append(body, fmt.Sprintf("// %s closes the overlay %s even while one of its widgets has the keyboard.\n\tif %s && key.Matches(msg, %s.%s) {\n\t\tcmd := m.%s()\n\t\treturn m, cmd\n\t}",
 					strings.Join(k.Keys, ", "), e.overlayName(o), cond, keys.name, keys.field[k], toggle[o]))
 			}
+		}
+		// The events a key fires while their widget has the keyboard (enter
+		// chooses a list's item): the widget keeps those keys.
+		for _, ev := range evs {
+			if ev.ev.trigger != onKey || ev.stop < 0 {
+				continue
+			}
+			param, args := "", ""
+			if ev.b.b.Action == doc.ActionNone && ev.ev.param != "" {
+				param, args = ev.ev.param, ev.ev.param
+			}
+			body = append(body, fmt.Sprintf("// %s\nif m.focus == %d && key.Matches(msg, %s.%s) {\n%s {\n%s\n}\n}",
+				e.eventSentence(ev), ev.stop, keys.name, keys.field[ev.b.b],
+				fill(ev.ev.guard(param), stopExprOf(mi, e.gen, ev.insts, ev.node), ""),
+				e.actionReturn(s, ev.b.b, handlerName[ev.b.b], args, "", toggle)))
 		}
 		if len(bcases) > 0 {
 			sw := "switch {\n\t\t" + strings.Join(bcases, "\n\t\t") + "\n\t\t}"
@@ -798,6 +847,18 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 			for _, a := range e.afterUpdate(st.node, stopExpr(st)) {
 				c += "\n\t\t" + a
 			}
+			// The events that follow an update (a file picker's selection).
+			for _, ev := range evs {
+				if ev.ev.trigger != onAfter || ev.stop != i {
+					continue
+				}
+				param, args := "", ""
+				if ev.b.b.Action == doc.ActionNone && ev.ev.param != "" {
+					param, args = ev.ev.param, ev.ev.param
+				}
+				c += "\n// " + e.eventSentence(ev) + "\n" + fill(ev.ev.guard(param), stopExpr(st), "") + " {\n" +
+					e.actionReturn(s, ev.b.b, handlerName[ev.b.b], args, "cmd", toggle) + "\n}"
+			}
 			cs = append(cs, c)
 		}
 		fmt.Fprintf(&b, "// updateFocused passes a message to the widget that has the keyboard.\nfunc (m %[1]s) updateFocused(msg tea.Msg) (%[1]s, tea.Cmd) {\n\tvar cmd tea.Cmd\n\tswitch m.focus {\n\t%s\n\t}\n\treturn m, cmd\n}\n\n", t, strings.Join(cs, "\n\t"))
@@ -806,18 +867,27 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		var tc []string
 		for i, st := range stops {
 			var conds []string
-			if st.kind.Widget.Text {
-				conds = append(conds, "msg.Text != \"\"")
+			if tw := st.kind.Widget.impl.textWhen(); tw != nil {
+				c := "msg.Text != \"\""
+				if tw.code != "" {
+					c += " && " + fill(tw.code, stopExpr(st), "")
+				}
+				conds = append(conds, c)
 			}
 			if c := st.kind.Widget.impl.ownKeys(); c != nil {
 				conds = append(conds, "key.Matches(msg, "+e.gen.keyHelper(st.kind)+"("+fill(c.code, stopExpr(st), "")+")...)")
 			}
+			for _, ev := range evs {
+				if ev.ev.trigger == onKey && ev.stop == i {
+					conds = append(conds, "key.Matches(msg, "+keys.name+"."+keys.field[ev.b.b]+")")
+				}
+			}
 			if len(conds) == 0 {
 				conds = []string{"false"}
 			}
-			tc = append(tc, fmt.Sprintf("case %d:\n\t\treturn %s", i, strings.Join(conds, " || ")))
+			tc = append(tc, fmt.Sprintf("case %d:\n\t\treturn %s", i, strings.Join(conds, " ||\n")))
 		}
-		fmt.Fprintf(&b, "// takesKey reports whether the widget that has the keyboard keeps a key\n// itself: typed text in an input, or a key of its own key map (a new line\n// in a text area, a scroll in a viewport). The key bindings get the rest.\nfunc (m %s) takesKey(msg tea.KeyPressMsg) bool {\n\tswitch m.focus {\n\t%s\n\t}\n\treturn false\n}\n\n", t, strings.Join(tc, "\n\t"))
+		fmt.Fprintf(&b, "// takesKey reports whether the widget that has the keyboard keeps a key\n// itself: typed text in an input, a key of its own key map (a new line\n// in a text area, a scroll in a viewport) or the key of one of its events.\n// The key bindings get the rest.\nfunc (m %s) takesKey(msg tea.KeyPressMsg) bool {\n\tswitch m.focus {\n\t%s\n\t}\n\treturn false\n}\n\n", t, strings.Join(tc, "\n\t"))
 	}
 	if len(mi.updates) > 0 {
 		fmt.Fprintf(&b, "// updateAll passes a message to every widget: each one keeps only the\n// messages meant for it, such as its spinner ticks and cursor blinks.\nfunc (m %[1]s) updateAll(msg tea.Msg) (%[1]s, tea.Cmd) {\n\t%s\n}\n\n", t, e.updateAllBody(mi))
@@ -830,7 +900,11 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 				blur = append(blur, fill(bl, stopExpr(st), ""))
 			}
 			if focus != "" {
-				cs = append(cs, fmt.Sprintf("case %d:\n\t\treturn %s", i, fill(focus, stopExpr(st), "")))
+				if st.kind.Widget.impl.focusCmd() {
+					cs = append(cs, fmt.Sprintf("case %d:\n\t\treturn %s", i, fill(focus, stopExpr(st), "")))
+				} else {
+					cs = append(cs, fmt.Sprintf("case %d:\n\t\t%s", i, fill(focus, stopExpr(st), "")))
+				}
 			}
 		}
 		n := len(stops)
@@ -870,6 +944,18 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 	}
 	for _, k := range handlers {
 		fn := handlerName[k]
+		if ev, ok := eventOf[k]; ok {
+			params, comment := "", fmt.Sprintf("// %s runs on the event binding %q: %s.\n// It does nothing yet: this is the place for your code.", fn, k.Name, e.eventWhat(ev))
+			if ev.ev.param != "" {
+				params = ev.ev.param + " " + ev.ev.typ
+				comment += fmt.Sprintf("\n// %s is %s.", ev.ev.param, ev.ev.spec.Value)
+			}
+			for _, line := range can {
+				comment += "\n// " + line
+			}
+			fmt.Fprintf(&b, "%s\nfunc (m %[2]s) %[3]s(%[4]s) (%[2]s, tea.Cmd) {\n\treturn m, nil\n}\n\n", comment, t, fn, params)
+			continue
+		}
 		fmt.Fprintf(&b, "%s\nfunc (m %[2]s) %[3]s() (%[2]s, tea.Cmd) {\n\treturn m, nil\n}\n\n", handlerComment(fn, k, "on this screen", can), t, fn)
 	}
 	if sg.sized {
@@ -1011,6 +1097,16 @@ func goBack() tea.Msg {
 		lines = append(lines, "cmd = tea.Batch(cmds...)")
 		all = strings.Join(lines, "\n\t\t")
 	}
+	var appReplies []string
+	seenReply := map[string]bool{}
+	for _, s := range screens {
+		for _, r := range s.replies {
+			if !seenReply[r] {
+				seenReply[r] = true
+				appReplies = append(appReplies, r)
+			}
+		}
+	}
 	resizeCall := ""
 	if anySized {
 		resizeCall = "\ta.resize()\n"
@@ -1023,7 +1119,7 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		a, cmd = a.keyPress(msg)
-	case tea.PasteMsg:
+	case %s:
 		a, cmd = a.updateScreen(msg)
 	case showScreenMsg:
 		a = a.show(msg.screen)
@@ -1035,7 +1131,7 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 %s	return a, cmd
 }
 
-`, all, resizeCall)
+`, strings.Join(append([]string{"tea.PasteMsg"}, appReplies...), ", "), all, resizeCall)
 
 	// keyPress
 	var body []string
@@ -1191,4 +1287,99 @@ func screenFieldOf(screens []*screenGen, id string) string {
 		}
 	}
 	return ""
+}
+
+// replyTypes are the Go types of the messages that answer the key handling
+// of the widgets of a focus order (see widgetImpl.replies), each once.
+func replyTypes(stops []focusStop) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, st := range stops {
+		types, _ := st.kind.Widget.impl.replies()
+		for _, t := range types {
+			if !seen[t] {
+				seen[t] = true
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+// stopExprOf is the Go expression of a widget of a screen model, through
+// the stateful components that lead to it.
+func stopExprOf(mi *modelInfo, g *generator, insts []*doc.Node, n *doc.Node) string {
+	path := "m"
+	model := mi
+	for _, in := range insts {
+		path += "." + model.field[in]
+		model = g.compModel[instanceRef(in)]
+	}
+	return path + "." + model.field[n]
+}
+
+// eventWhat says what fires an event binding: "the item of the list "Files"
+// is chosen (enter)".
+func (e *Emitter) eventWhat(ev eventBinding) string {
+	what := strings.ToLower(ev.ev.spec.Label) + " in the " + strings.ToLower(ev.kind.Label) + " " + e.nameOfNode(ev.node)
+	if len(ev.ev.spec.Keys) > 0 {
+		what += " (" + strings.Join(ev.ev.spec.Keys, ", ") + ")"
+	}
+	return what
+}
+
+// eventSentence is the comment over the code that fires an event binding.
+func (e *Emitter) eventSentence(ev eventBinding) string {
+	return upperFirst(e.eventWhat(ev)) + ": the event binding " + strconv.Quote(ev.b.b.Name) + "."
+}
+
+// actionReturn writes the statements that run a binding's action on a
+// screen model and return: the handler (called with args) for your own
+// code. With prior set, the command returned batches prior's first.
+func (e *Emitter) actionReturn(s *doc.Screen, b *doc.Binding, handler, args, prior string, toggle map[*doc.Node]string) string {
+	ret := func(cmd string) string {
+		switch {
+		case prior == "":
+			return "return m, " + cmd
+		case cmd == "nil":
+			return "return m, " + prior
+		}
+		return "return m, tea.Batch(" + prior + ", " + cmd + ")"
+	}
+	call := func(method string) string {
+		return "next := m." + method + "()\n" + ret("next")
+	}
+	switch b.Action {
+	case doc.ActionFocusNext, doc.ActionFocusPrev:
+		if len(e.gen.a.focusOrder(s)) == 0 {
+			return ret("nil")
+		}
+		if b.Action == doc.ActionFocusNext {
+			return call("focusNext")
+		}
+		return call("focusPrev")
+	case doc.ActionOverlay:
+		for _, o := range s.Overlays {
+			if o.ID != b.Target {
+				continue
+			}
+			if f := toggle[o]; f != "" {
+				return call(f)
+			}
+			f := e.model.show[o]
+			return "m." + f + " = !m." + f + "\n" + ret("nil")
+		}
+	case doc.ActionScreen:
+		return ret("showScreen(" + e.gen.screenConsts[b.Target] + ")")
+	case doc.ActionBack:
+		return ret("goBack")
+	case doc.ActionQuit:
+		return ret("tea.Quit")
+	case doc.ActionNone:
+		if prior == "" {
+			return "return m." + handler + "(" + args + ")"
+		}
+		return "var next tea.Cmd\nm, next = m." + handler + "(" + args + ")\n" + ret("next")
+	}
+	return ret("nil")
 }

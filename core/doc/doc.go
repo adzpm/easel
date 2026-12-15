@@ -21,7 +21,11 @@ const Format = "easel"
 //   - 1: stage 1, layout only; exported apps quit on q and ctrl+c.
 //   - 2: key bindings (app-wide and per screen), the focus order of each
 //     screen and the Bubbles widgets. Quitting became a binding.
-const Version = 2
+//   - 3: event bindings (a list item chosen, a timer running out...), the
+//     rest of Bubbles, and containers that fill their background across
+//     gaps and around shorter children. Version 2 documents keep their
+//     content; they draw without the holes their backgrounds had.
+const Version = 3
 
 // Document is an easel project.
 type Document struct {
@@ -51,15 +55,18 @@ type Screen struct {
 	Focus []string `json:"focus,omitempty"`
 }
 
-// Binding is a key binding: keys that run an action.
+// Binding is a key binding (keys that run an action) or, on a screen, an
+// event binding: an event of one of its widgets that runs an action.
 type Binding struct {
 	ID string `json:"id"`
-	// Name names the binding in the Go code (a field of the key map) and is
-	// what the help shows when Help is empty.
+	// Name names the binding in the Go code (a field of the key map, the
+	// handler method) and is what the help shows when Help is empty.
 	Name string `json:"name,omitempty"`
 	// Keys are keystrokes as Bubble Tea writes them: "q", "ctrl+c", "enter",
-	// "shift+tab", "space".
-	Keys []string `json:"keys"`
+	// "shift+tab", "space". An event binding has none.
+	Keys []string `json:"keys,omitempty"`
+	// Event is set on an event binding: the widget and its event.
+	Event *Event `json:"event,omitempty"`
 	// Help is the description the help widget shows next to the first key.
 	// A binding without one is left out of the help.
 	Help   string `json:"help,omitempty"`
@@ -67,6 +74,14 @@ type Binding struct {
 	// Target is the screen ID of ActionScreen and the overlay root ID of
 	// ActionOverlay.
 	Target string `json:"target,omitempty"`
+}
+
+// Event names an event of a widget: the path of the widget (as FocusPath
+// writes it: the instances that lead to it, then its ID) and the name of
+// the event, one its kind declares ("chosen", "timeout", "selected").
+type Event struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
 }
 
 // Binding actions.
@@ -145,6 +160,12 @@ func (d *Document) Migrate() error {
 		}
 		d.Keys = append([]*Binding{{ID: id, Name: "Quit", Keys: []string{"q", "ctrl+c"}, Help: "quit", Action: ActionQuit}}, d.Keys...)
 		d.Version = 2
+	}
+	if d.Version == 2 {
+		// Nothing to rewrite: version 3 only adds. Containers with a
+		// background now fill it across their gaps and around shorter
+		// children, which version 2 left as holes.
+		d.Version = 3
 	}
 	return nil
 }
@@ -297,7 +318,18 @@ func (d *Document) checkBindings(use func(id, what string) error) error {
 			return err
 		}
 		what := "the key binding " + strconv.Quote(b.Name)
-		if len(b.Keys) == 0 {
+		if b.Event != nil {
+			what = "the event binding " + strconv.Quote(b.Name)
+			if s == nil {
+				return fmt.Errorf("%s works on every screen, but events belong to the widgets of a screen", what)
+			}
+			if len(b.Keys) > 0 {
+				return fmt.Errorf("%s has keys: an event binding runs on its event", what)
+			}
+			if b.Event.Path == "" || b.Event.Name == "" {
+				return fmt.Errorf("%s names no widget or no event", what)
+			}
+		} else if len(b.Keys) == 0 {
 			return fmt.Errorf("%s has no keys", what)
 		}
 		switch b.Action {

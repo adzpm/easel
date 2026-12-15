@@ -51,6 +51,12 @@ type PropSpec struct {
 	Fields []PropSpec `json:"fields,omitempty"`
 	// MaxItems caps the items of a list prop.
 	MaxItems int `json:"maxItems,omitempty"`
+	// Follows makes the fields of a list prop follow another list prop of
+	// the same node: each item of that list (a table column) has an "id"
+	// field, and each item of this one (a row) holds a string for each of
+	// those ids. Renaming or moving a column keeps the cells; the editor
+	// drops the cells of a column it deletes.
+	Follows string `json:"follows,omitempty"`
 }
 
 // Size modes.
@@ -321,6 +327,90 @@ func (p props) List(name string) []map[string]any {
 	return out
 }
 
+// Rows returns the items of a list prop that follows another (Follows):
+// one string per item of the followed list, in its order.
+func (p props) Rows(name string) [][]string {
+	_, spec := p.raw(name)
+	ids := p.ids(spec.Follows)
+	v, _ := p.raw(name)
+	items, _ := v.([]any)
+	if checkFollowing(spec, items, ids) != nil {
+		items, _ = spec.Default.([]any)
+	}
+	out := make([][]string, 0, len(items))
+	for _, it := range items {
+		obj, _ := it.(map[string]any)
+		row := make([]string, len(ids))
+		for i, id := range ids {
+			row[i], _ = obj[id].(string)
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// ids returns the "id" fields of the items of a list prop.
+func (p props) ids(name string) []string {
+	var out []string
+	for _, it := range p.List(name) {
+		id, _ := it["id"].(string)
+		out = append(out, id)
+	}
+	return out
+}
+
+// itemIDPattern is the shape of the ids of the items a list follows.
+var itemIDPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,31}$`)
+
+// checkFollowed checks the ids of a list that another follows: each item
+// has one, unique.
+func checkFollowed(spec *PropSpec, items []any) error {
+	seen := map[string]bool{}
+	for i, it := range items {
+		obj, _ := it.(map[string]any)
+		id, _ := obj["id"].(string)
+		if !itemIDPattern.MatchString(id) {
+			return fmt.Errorf("%s: item %d has an invalid id %q", spec.Name, i+1, id)
+		}
+		if seen[id] {
+			return fmt.Errorf("%s: id %q is used twice", spec.Name, id)
+		}
+		seen[id] = true
+	}
+	return nil
+}
+
+// checkFollowing checks the items of a list that follows another: each
+// holds strings for ids of the followed items only.
+func checkFollowing(spec *PropSpec, items []any, ids []string) error {
+	known := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		known[id] = true
+	}
+	for i, it := range items {
+		obj, ok := it.(map[string]any)
+		if !ok {
+			return fmt.Errorf("%s: item %d is not an object", spec.Name, i+1)
+		}
+		for k, v := range obj {
+			if !known[k] {
+				return fmt.Errorf("%s: item %d has a value for %q, which is not one of the %s", spec.Name, i+1, k, spec.Follows)
+			}
+			s, ok := v.(string)
+			if !ok {
+				return fmt.Errorf("%s: item %d: the value for %q is not text", spec.Name, i+1, k)
+			}
+			if len(s) > maxCell {
+				return fmt.Errorf("%s: item %d: the value for %q is longer than %d bytes", spec.Name, i+1, k, maxCell)
+			}
+		}
+	}
+	return nil
+}
+
+// maxCell is the longest value of a cell.
+const maxCell = 1000
+
 // Fraction returns an int prop as a fraction of its maximum (a percentage).
 func (p props) Fraction(name string) float64 {
 	_, spec := p.raw(name)
@@ -393,6 +483,16 @@ func validateProp(spec *PropSpec, v any) error {
 		}
 		if spec.MaxItems > 0 && len(items) > spec.MaxItems {
 			return fmt.Errorf("%s: more than %d items", spec.Name, spec.MaxItems)
+		}
+		if spec.Follows != "" {
+			// The fields depend on the followed prop: Registry.Validate
+			// checks them with the node.
+			for i, it := range items {
+				if _, ok := it.(map[string]any); !ok {
+					return fmt.Errorf("%s: item %d is not an object", spec.Name, i+1)
+				}
+			}
+			return nil
 		}
 		for i, it := range items {
 			obj, ok := it.(map[string]any)

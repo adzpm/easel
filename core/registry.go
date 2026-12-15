@@ -68,6 +68,10 @@ type Kind struct {
 	// field of its screen (or component) model, which runs it.
 	Widget *Widget `json:"widget,omitempty"`
 
+	// Check reports what is wrong with a node's props beyond each prop's
+	// own type (a file picker's sample files), or nil.
+	Check func(p Props) error `json:"-"`
+
 	props map[string]*PropSpec
 }
 
@@ -144,15 +148,37 @@ func (r *Registry) Register(k *Kind) {
 		if c := k.Widget.impl.ownKeys(); c != nil {
 			k.Widget.Keys = c.defaults
 		}
+		k.Widget.Text = k.Widget.impl.textWhen() != nil
+		k.Widget.Events = nil
+		for _, e := range k.Widget.impl.events() {
+			if e.trigger == onKey && (len(e.spec.Keys) == 0 || !k.Widget.Focusable) {
+				panic("easel: a key event without keys, or of a widget that never has the keyboard: " + k.Name)
+			}
+			k.Widget.Events = append(k.Widget.Events, e.spec)
+		}
 	}
 	if k.Layout != nil && (!k.Container || k.Widget == nil || k.Layout.Set == nil || k.Layout.Code == "" || k.Layout.Get == nil || k.Layout.GetCode == "") {
 		panic("easel: layout of a kind that is not a container widget, or half a layout: " + k.Name)
+	}
+	for _, p := range k.Props {
+		if f := k.props[p.Follows]; p.Follows != "" && (p.Type != TypeList || f == nil || f.Type != TypeList || !hasField(f, "id")) {
+			panic("easel: a list follows a prop that is not a list with ids: " + k.Name + "." + p.Name)
+		}
 	}
 	if k.NameProp != "" && k.props[k.NameProp] == nil {
 		panic("easel: name prop that the kind does not have: " + k.Name)
 	}
 	r.kinds[k.Name] = k
 	r.order = append(r.order, k.Name)
+}
+
+func hasField(spec *PropSpec, name string) bool {
+	for _, f := range spec.Fields {
+		if f.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // Kind returns a registered kind, or nil.
@@ -206,6 +232,14 @@ func (r *Registry) Validate(d *doc.Document) error {
 					errs = append(errs, fmt.Sprintf("%s: %s %s: %v", where, k.Label, n.ID, err))
 				}
 			}
+			if k.Check != nil {
+				if err := k.Check(props{node: n, kind: k}); err != nil {
+					errs = append(errs, fmt.Sprintf("%s: %s %s: %v", where, k.Label, n.ID, err))
+				}
+			}
+			for _, err := range checkFollows(k, n) {
+				errs = append(errs, fmt.Sprintf("%s: %s %s: %v", where, k.Label, n.ID, err))
+			}
 			return true
 		})
 	}
@@ -218,12 +252,40 @@ func (r *Registry) Validate(d *doc.Document) error {
 	for _, c := range d.Components {
 		check("component "+c.Name, c.Root)
 	}
-	errs = append(errs, checkKeys(d)...)
+	errs = append(errs, r.checkKeys(d)...)
 	errs = append(errs, r.checkContent(d)...)
 	if len(errs) > 0 {
 		return &ValidationError{Problems: errs}
 	}
 	return nil
+}
+
+// checkFollows checks the list props whose fields follow another list
+// prop of the node (table rows and their columns).
+func checkFollows(k *Kind, n *doc.Node) []error {
+	var errs []error
+	p := props{node: n, kind: k}
+	for i := range k.Props {
+		spec := &k.Props[i]
+		if spec.Follows == "" {
+			continue
+		}
+		followed := k.Prop(spec.Follows)
+		fv, _ := p.raw(spec.Follows)
+		fitems, _ := fv.([]any)
+		if validateProp(followed, fv) == nil {
+			if err := checkFollowed(followed, fitems); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		}
+		v, _ := p.raw(spec.Name)
+		items, _ := v.([]any)
+		if err := checkFollowing(spec, items, p.ids(spec.Follows)); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errs
 }
 
 // Limits of key bindings.
@@ -234,15 +296,32 @@ const (
 
 // checkKeys checks the keystrokes of the bindings: each is one Bubble Tea
 // can send, and no key does two things on a screen, counting the app-wide
-// bindings, which work on every screen.
-func checkKeys(d *doc.Document) []string {
+// bindings, which work on every screen. It checks the event bindings too:
+// each names a widget of its screen and an event of that widget's kind,
+// and no event has two bindings.
+func (r *Registry) checkKeys(d *doc.Document) []string {
 	var errs []string
-	scope := func(where string, used map[string]string, bs []*doc.Binding) {
+	scope := func(where string, used map[string]string, bs []*doc.Binding, s *doc.Screen) {
 		if len(bs) > MaxBindings {
 			errs = append(errs, fmt.Sprintf("%s has more than %d key bindings", where, MaxBindings))
 			return
 		}
+		events := map[doc.Event]bool{}
 		for _, b := range bs {
+			if b.Event != nil {
+				what := "the event binding " + strconvQuote(b.Name)
+				n, _ := resolveWidget(r, d, s, b.Event.Path)
+				switch {
+				case n == nil:
+					errs = append(errs, fmt.Sprintf("%s: %s is about a widget that is not on the screen (%q)", where, what, b.Event.Path))
+				case r.Kind(n.Kind).Widget.event(b.Event.Name) == nil:
+					errs = append(errs, fmt.Sprintf("%s: %s: a %s has no event %q", where, what, strings.ToLower(r.Kind(n.Kind).Label), b.Event.Name))
+				case events[*b.Event]:
+					errs = append(errs, fmt.Sprintf("%s: %s: that event already has a binding", where, what))
+				}
+				events[*b.Event] = true
+				continue
+			}
 			what := "the key binding " + strconvQuote(b.Name)
 			if len(b.Keys) > MaxBindingKeys {
 				errs = append(errs, fmt.Sprintf("%s: %s has more than %d keys", where, what, MaxBindingKeys))
@@ -262,13 +341,13 @@ func checkKeys(d *doc.Document) []string {
 		}
 	}
 	app := map[string]string{}
-	scope("the app", app, d.Keys)
+	scope("the app", app, d.Keys, nil)
 	for _, s := range d.Screens {
 		used := make(map[string]string, len(app))
 		for k, v := range app {
 			used[k] = v + " (on every screen)"
 		}
-		scope("screen "+s.Name, used, s.Keys)
+		scope("screen "+s.Name, used, s.Keys, s)
 		if len(s.Focus) > doc.MaxNodes {
 			errs = append(errs, fmt.Sprintf("screen %s: the focus order is longer than the document", s.Name))
 		}

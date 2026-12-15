@@ -112,6 +112,7 @@ func registerBubbles(r *Registry) {
 	registerProgress(r)
 	registerViewport(r)
 	registerHelp(r)
+	registerBubbles2(r)
 }
 
 // ----- text input -----
@@ -128,18 +129,20 @@ var echoModes = map[string]struct {
 func registerTextInput(r *Registry) {
 	w := &widgetOf[textinput.Model]{
 		setupOps: textInputSetup,
-		init: func(p Props) string {
+		init: func(p Props) *cmdOp[textinput.Model] {
 			if p.Bool("cursorBlink") {
-				return "textinput.Blink"
+				return &cmdOp[textinput.Model]{code: "textinput.Blink", run: func(*textinput.Model) tea.Cmd { return textinput.Blink }}
 			}
-			return ""
+			return nil
 		},
-		update:    func(t *textinput.Model, msg tea.Msg) { *t, _ = t.Update(msg) },
-		after:     textInputAfter,
-		focusFn:   func(t *textinput.Model) { t.Focus() },
-		blurFn:    func(t *textinput.Model) { t.Blur() },
-		focusedFn: func(t *textinput.Model) bool { return t.Focused() },
-		focusSrc:  [3]string{"\x00.Focus()", "\x00.Blur()", "\x00.Focused()"},
+		update:       func(t *textinput.Model, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
+		text:         &cond[textinput.Model]{fn: func(*textinput.Model) bool { return true }},
+		after:        textInputAfter,
+		focusFn:      func(t *textinput.Model) tea.Cmd { return t.Focus() },
+		focusReturns: true,
+		blurFn:       func(t *textinput.Model) { t.Blur() },
+		focusedFn:    func(t *textinput.Model) bool { return t.Focused() },
+		focusSrc:     [3]string{"\x00.Focus()", "\x00.Blur()", "\x00.Focused()"},
 		// Its keys, but the suggestion keys (tab, up, down), which go to the
 		// key bindings first: tab often moves the focus.
 		keys: &ownKeys[textinput.Model]{typ: "textinput.KeyMap", get: func(t *textinput.Model) any { return t.KeyMap },
@@ -311,19 +314,21 @@ func stringsCode(v []string) string {
 func registerTextArea(r *Registry) {
 	w := &widgetOf[textarea.Model]{
 		setupOps: textAreaSetup,
-		init: func(p Props) string {
+		init: func(p Props) *cmdOp[textarea.Model] {
 			if p.Bool("cursorBlink") {
-				return "textarea.Blink"
+				return &cmdOp[textarea.Model]{code: "textarea.Blink", run: func(*textarea.Model) tea.Cmd { return textarea.Blink }}
 			}
-			return ""
+			return nil
 		},
-		update:    func(t *textarea.Model, msg tea.Msg) { *t, _ = t.Update(msg) },
-		focusFn:   func(t *textarea.Model) { t.Focus() },
-		blurFn:    func(t *textarea.Model) { t.Blur() },
-		focusedFn: func(t *textarea.Model) bool { return t.Focused() },
-		focusSrc:  [3]string{"\x00.Focus()", "\x00.Blur()", "\x00.Focused()"},
-		keys:      &ownKeys[textarea.Model]{typ: "textarea.KeyMap", get: func(t *textarea.Model) any { return t.KeyMap }, fresh: textarea.New},
-		sizeOn:    func(*box) (bool, bool) { return true, true },
+		update:       func(t *textarea.Model, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
+		text:         &cond[textarea.Model]{fn: func(*textarea.Model) bool { return true }},
+		focusFn:      func(t *textarea.Model) tea.Cmd { return t.Focus() },
+		focusReturns: true,
+		blurFn:       func(t *textarea.Model) { t.Blur() },
+		focusedFn:    func(t *textarea.Model) bool { return t.Focused() },
+		focusSrc:     [3]string{"\x00.Focus()", "\x00.Blur()", "\x00.Focused()"},
+		keys:         &ownKeys[textarea.Model]{typ: "textarea.KeyMap", get: func(t *textarea.Model) any { return t.KeyMap }, fresh: textarea.New},
+		sizeOn:       func(*box) (bool, bool) { return true, true },
 		sizeOps: func(_ Props, width, height dim) []op[textarea.Model] {
 			var out []op[textarea.Model]
 			if width.ok {
@@ -454,8 +459,10 @@ func registerSpinner(r *Registry) {
 				apply: func(t *spinner.Model) { *t = spinner.New(spinner.WithSpinner(s)) },
 			}}
 		},
-		init:   func(Props) string { return "\x00.Tick" },
-		update: func(t *spinner.Model, msg tea.Msg) { *t, _ = t.Update(msg) },
+		init: func(Props) *cmdOp[spinner.Model] {
+			return &cmdOp[spinner.Model]{code: "\x00.Tick", run: func(t *spinner.Model) tea.Cmd { return t.Tick }}
+		},
+		update: func(t *spinner.Model, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
 		ticks: &tickSpec{
 			interval: spinnerInterval,
 			msg:      func(l live) tea.Msg { return spinner.TickMsg{ID: valueOf[spinner.Model](l).ID()} },
@@ -638,7 +645,7 @@ func registerViewport(r *Registry) {
 		setupOps: func(Props) []op[T] {
 			return []op[T]{{code: "viewport.New()", apply: func(t *T) { *t = viewport.New() }}}
 		},
-		update: func(t *T, msg tea.Msg) { *t, _ = t.Update(msg) },
+		update: func(t *T, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
 		keys:   &ownKeys[T]{typ: "viewport.KeyMap", get: func(t *T) any { return t.KeyMap }, fresh: func() T { return viewport.New() }},
 		// The layout sizes it whatever its box does: hugging, it takes the
 		// size of its content.

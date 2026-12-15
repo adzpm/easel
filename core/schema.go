@@ -78,13 +78,24 @@ func DocumentSchema(reg *Registry) ([]byte, error) {
 		"additionalProperties": false,
 		"$defs": map[string]any{
 			"binding": map[string]any{
+				"description":          "A key binding (keys), or on a screen an event binding (event): what runs the action.",
 				"type":                 "object",
-				"required":             []string{"id", "keys", "action"},
+				"required":             []string{"id", "action"},
+				"oneOf":                []any{map[string]any{"required": []string{"keys"}}, map[string]any{"required": []string{"event"}}},
 				"additionalProperties": false,
 				"properties": map[string]any{
-					"id":     id,
-					"name":   map[string]any{"type": "string"},
-					"keys":   map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string", "minLength": 1}},
+					"id":   id,
+					"name": map[string]any{"type": "string"},
+					"keys": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string", "minLength": 1}},
+					"event": map[string]any{
+						"type":                 "object",
+						"required":             []string{"path", "name"},
+						"additionalProperties": false,
+						"properties": map[string]any{
+							"path": map[string]any{"type": "string", "minLength": 1, "description": "The widget: the IDs of the instances that lead to it, then its own, joined by /."},
+							"name": map[string]any{"type": "string", "minLength": 1, "description": "The event, one of the widget kind's events."},
+						},
+					},
 					"help":   map[string]any{"type": "string"},
 					"action": map[string]any{"enum": doc.Actions},
 					"target": map[string]any{"type": "string"},
@@ -160,6 +171,11 @@ func propSchema(p PropSpec) map[string]any {
 		}
 		s["type"] = "array"
 		s["items"] = map[string]any{"type": "object", "properties": fields, "additionalProperties": false}
+		if p.Follows != "" {
+			// A value for each item of the followed list, by its id.
+			s["description"] = "One text per item of " + p.Follows + ", by the item's id."
+			s["items"] = map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string", "maxLength": maxCell}}
+		}
 		if p.MaxItems > 0 {
 			s["maxItems"] = p.MaxItems
 		}

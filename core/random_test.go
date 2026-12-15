@@ -64,13 +64,86 @@ func (g *randomDoc) rows() string {
 	return strings.Join(lines, "\n")
 }
 
-func (g *randomDoc) value(k *Kind, spec PropSpec) any {
+// sampleFiles makes a random tree of sample files for a file picker.
+func (g *randomDoc) sampleFiles() string {
+	names := []string{"docs/", "src/", "README.md", "go.mod", ".env", "notes.txt", "main.go", "日本.md", "a b.txt", "Empty/"}
+	var lines []string
+	used := map[string]bool{}
+	for range g.r.IntN(7) {
+		name := names[g.r.IntN(len(names))]
+		if used[name] {
+			continue
+		}
+		used[name] = true
+		if strings.HasSuffix(name, "/") {
+			lines = append(lines, name)
+			for j := range g.r.IntN(3) {
+				lines = append(lines, fmt.Sprintf("  f%d.go %d", j, g.r.IntN(5000)))
+			}
+			continue
+		}
+		if g.r.IntN(2) == 0 {
+			name += fmt.Sprintf(" %d", g.r.IntN(3000000))
+		}
+		lines = append(lines, name)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (g *randomDoc) value(k *Kind, spec PropSpec, n *doc.Node) any {
 	r := g.r
+	if spec.Type == TypeList {
+		var items []any
+		if spec.Follows != "" {
+			// Cells for the node's columns, some left out.
+			cols, _ := n.Props[spec.Follows].([]any)
+			for range r.IntN(5) {
+				row := map[string]any{}
+				for _, c := range cols {
+					if r.IntN(5) > 0 {
+						row[c.(map[string]any)["id"].(string)] = g.text(2, 1)
+					}
+				}
+				items = append(items, row)
+			}
+		} else {
+			for i := range r.IntN(5) {
+				item := map[string]any{}
+				for _, f := range spec.Fields {
+					switch {
+					case f.Name == "id":
+						item["id"] = fmt.Sprintf("c%d", i)
+					case f.Type == TypeInt:
+						item[f.Name] = float64(1 + r.IntN(14))
+					case r.IntN(4) > 0:
+						item[f.Name] = g.text(2, 1)
+					}
+				}
+				items = append(items, item)
+			}
+		}
+		if items == nil {
+			items = []any{}
+		}
+		return items
+	}
 	switch spec.Name {
 	case "text":
 		return g.text(4, 3)
 	case "items":
 		return g.outline()
+	case "files":
+		return g.sampleFiles()
+	case "directory":
+		return []string{".", ".", "docs", "a/b"}[r.IntN(4)]
+	case "allowedTypes":
+		return []string{"", ".go", ".md .txt"}[r.IntN(3)]
+	case "timeout":
+		return float64(1 + r.IntN(4))
+	case "interval":
+		return []float64{10, 100, 1000, 1500}[r.IntN(4)]
+	case "pages", "page":
+		return float64(1 + r.IntN(6))
 	case "rows":
 		return g.rows()
 	case "root":
@@ -106,15 +179,6 @@ func (g *randomDoc) value(k *Kind, spec PropSpec) any {
 		return []any{float64(r.IntN(3)), float64(r.IntN(3)), float64(r.IntN(2)), float64(r.IntN(3))}
 	case TypeEdges:
 		return []any{r.IntN(4) > 0, r.IntN(4) > 0, r.IntN(4) > 0, r.IntN(4) > 0}
-	case TypeList:
-		var items []any
-		for range r.IntN(4) {
-			items = append(items, map[string]any{"text": g.text(2, 1)})
-		}
-		if items == nil {
-			items = []any{}
-		}
-		return items
 	case TypeSize:
 		switch r.IntN(3) {
 		case 0:
@@ -164,7 +228,8 @@ func holdsWidget(reg *Registry, comps []*doc.Component, n *doc.Node) bool {
 // (a viewport), whose blocks cannot hold widgets.
 func (g *randomDoc) nodeIn(depth int, overlay, content bool) *doc.Node {
 	kinds := []string{"container", "container", "text", "text", "spacer", "divider", "list", "tree", "table",
-		"textinput", "textinput", "textarea", "spinner", "progress", "viewport", "help"}
+		"textinput", "textinput", "textarea", "spinner", "progress", "viewport", "help",
+		"itemlist", "datatable", "paginator", "timer", "stopwatch", "filepicker"}
 	comps := g.comps
 	if content {
 		kinds = []string{"container", "text", "text", "spacer", "divider", "list", "tree", "table"}
@@ -194,7 +259,7 @@ func (g *randomDoc) nodeIn(depth int, overlay, content bool) *doc.Node {
 			continue
 		}
 		if g.r.IntN(5) < 2 {
-			n.Props[spec.Name] = g.value(kd, spec)
+			n.Props[spec.Name] = g.value(kd, spec, n)
 		}
 	}
 	if g.borders && kd.has("border") {
@@ -315,6 +380,19 @@ func (g *randomDoc) bindings(d *doc.Document) {
 		for len(free) > 0 && r.IntN(3) > 0 {
 			s.Keys = append(s.Keys, newBinding(take(&free), actions, s))
 		}
+		// Event bindings on the screen's widgets with events, mixed in.
+		for _, w := range eventWidgets(a, s) {
+			for _, ev := range w.kind.Widget.Events {
+				if r.IntN(3) == 0 {
+					continue
+				}
+				b := newBinding(nil, actions, s)
+				b.Keys = nil
+				b.Event = &doc.Event{Path: w.path, Name: ev.Name}
+				at := r.IntN(len(s.Keys) + 1)
+				s.Keys = append(s.Keys[:at], append([]*doc.Binding{b}, s.Keys[at:]...)...)
+			}
+		}
 		stops := a.focusOrder(s)
 		r.Shuffle(len(stops), func(i, j int) { stops[i], stops[j] = stops[j], stops[i] })
 		for _, st := range stops[:r.IntN(len(stops)+1)] {
@@ -326,8 +404,40 @@ func (g *randomDoc) bindings(d *doc.Document) {
 	}
 }
 
+// eventWidget is a widget of a screen whose kind has events.
+type eventWidget struct {
+	path string
+	kind *Kind
+}
+
+// eventWidgets lists the widgets of a screen whose kind has events,
+// through the components placed on it.
+func eventWidgets(a *analysis, s *doc.Screen) []eventWidget {
+	var out []eventWidget
+	var walk func(n *doc.Node, insts []string)
+	walk = func(n *doc.Node, insts []string) {
+		if n.Kind == "instance" {
+			if c := a.doc.Component(instanceRef(n)); c != nil {
+				walk(c.Root, append(append([]string(nil), insts...), n.ID))
+			}
+			return
+		}
+		if k := a.reg.Kind(n.Kind); k.Widget != nil && len(k.Widget.Events) > 0 {
+			out = append(out, eventWidget{path: doc.FocusPath(insts, n.ID), kind: k})
+		}
+		for _, ch := range n.Children {
+			walk(ch, insts)
+		}
+	}
+	walk(s.Root, nil)
+	for _, o := range s.Overlays {
+		walk(o, nil)
+	}
+	return out
+}
+
 // eventPool are keys a random session presses besides the bindings.
-var eventPool = strings.Fields("a b z A é 日 1 space backspace left right up down enter tab home end delete pgdown pgup ctrl+a ctrl+e ctrl+k ctrl+w alt+b")
+var eventPool = strings.Fields("a b z A é 日 1 space backspace left right up down enter enter tab home end delete pgdown pgup ctrl+a ctrl+e ctrl+k ctrl+w alt+b / / esc j k l h g G ?")
 
 // events returns a random session on a screen: keys, bindings, text,
 // pastes, resizes and spinner ticks.
@@ -346,7 +456,7 @@ func (g *randomDoc) events(d *doc.Document, s *doc.Screen, n int) []Event {
 	if err != nil {
 		panic(err)
 	}
-	spinners := app.Spinners()
+	spinners := app.Tickers()
 	sizes := [][2]int{{80, 24}, {44, 14}, {120, 40}, {7, 3}, {1, 1}, {30, 9}}
 	out := []Event{{Type: "resize", Width: 80, Height: 24}}
 	for range n {

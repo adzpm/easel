@@ -132,10 +132,11 @@ func TestViewportShowsItsBlocksLikeAColumn(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				app.Start()
 				for _, size := range sizes {
 					app.Run(tea_resize(size))
 				}
-				r, err := app.Render()
+				r, err := app.Render(nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -153,8 +154,8 @@ func TestViewportShowsItsBlocksLikeAColumn(t *testing.T) {
 }
 
 func tea_resize(size [2]int) any {
-	msg, _ := (&App{}).Msg(Event{Type: "resize", Width: size[0], Height: size[1]})
-	return msg
+	msgs, _ := (&App{}).Msgs(Event{Type: "resize", Width: size[0], Height: size[1]})
+	return msgs[0]
 }
 
 // TestFixedWidgetsKeepTheirSize: a widget the layout sizes, whose box has a
@@ -198,14 +199,15 @@ func TestFixedWidgetsKeepTheirSize(t *testing.T) {
 							continue
 						}
 						room := sz.Value - bx.border.H() - bx.padding.H()
-						least := 12
+						least := max(12, leastWidth(p))
 						if axis == "height" {
 							room, least = sz.Value-bx.border.V()-bx.padding.V(), 3
 						}
 						// Lines wrap when the box is narrow (a text area's
-						// placeholder below its prompt and line numbers): the
-						// height holds only with room across.
-						if room < least || (axis == "height" && b.Inner.W < 20) {
+						// placeholder below its prompt and line numbers, a
+						// table's header): the height holds only with room
+						// across.
+						if room < least || (axis == "height" && b.Inner.W < max(20, leastWidth(p))) {
 							continue
 						}
 						got := b.W
@@ -226,6 +228,22 @@ func TestFixedWidgetsKeepTheirSize(t *testing.T) {
 	}
 }
 
+// leastWidth is the width a widget needs not to wrap: a table's columns, a
+// file picker's rows.
+func leastWidth(p Props) int {
+	switch p.kind.Name {
+	case "datatable":
+		n := 0
+		for _, c := range tableColumns(p) {
+			n += c.Width + 2
+		}
+		return n
+	case "filepicker":
+		return 60
+	}
+	return 0
+}
+
 // inViewportBox reports whether a box is inside a viewport, which cuts it.
 func inViewportBox(byID map[string]Box, b Box) bool {
 	for p, ok := byID[b.Parent]; ok; p, ok = byID[p.Parent] {
@@ -241,7 +259,7 @@ func inViewportBox(byID map[string]Box, b Box) bool {
 func TestSignupTermsWrap(t *testing.T) {
 	d := loadSamples(t)["signup"]
 	app := play(t, d, "s_form", seq(resize(80, 30), keys("f1")))
-	r, err := app.Render()
+	r, err := app.Render(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

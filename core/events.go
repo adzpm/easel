@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -31,60 +31,102 @@ type Event struct {
 	Path   string `json:"path,omitempty"`
 }
 
-// Msg returns the message of an event for this app.
-func (app *App) Msg(e Event) (tea.Msg, error) {
+// Msgs returns the messages of an event for this app: one, or a tick of
+// every kind that ticks for a tick without a target.
+func (app *App) Msgs(e Event) ([]tea.Msg, error) {
 	switch e.Type {
 	case "resize":
 		if e.Width < 1 || e.Height < 1 || e.Width > MaxTerminal || e.Height > MaxTerminal {
 			return nil, fmt.Errorf("terminal size %dx%d is out of range", e.Width, e.Height)
 		}
-		return tea.WindowSizeMsg{Width: e.Width, Height: e.Height}, nil
+		return []tea.Msg{tea.WindowSizeMsg{Width: e.Width, Height: e.Height}}, nil
 	case "key":
-		return ParseKey(e.Key)
+		k, err := ParseKey(e.Key)
+		if err != nil {
+			return nil, err
+		}
+		return []tea.Msg{k}, nil
 	case "paste":
-		return tea.PasteMsg{Content: e.Text}, nil
+		return []tea.Msg{tea.PasteMsg{Content: e.Text}}, nil
 	case "tick":
 		if e.Screen == "" && e.Path == "" {
-			return tickAll(app.a.reg), nil
+			var out []tea.Msg
+			for _, k := range tickKinds(app.a.reg) {
+				if all := k.Widget.impl.ticker().all; all != nil {
+					out = append(out, all)
+				}
+			}
+			return out, nil
 		}
-		s := app.byID[e.Screen]
-		if s == nil {
-			return nil, fmt.Errorf("no screen %q", e.Screen)
+		n, w, err := app.ticking(e)
+		if err != nil {
+			return nil, err
 		}
-		n, w := s.model.widgetAt(e.Path)
-		if w == nil || app.a.reg.Kind(n.Kind).Widget.impl.ticker() == nil {
-			return nil, fmt.Errorf("nothing ticks at %q on the screen %q", e.Path, e.Screen)
-		}
-		return app.a.reg.Kind(n.Kind).Widget.impl.ticker().msg(w), nil
+		// Only the widget's screen takes it: the others ignore its ID.
+		return []tea.Msg{targeted{screen: e.Screen, msg: app.a.reg.Kind(n.Kind).Widget.impl.ticker().msg(w)}}, nil
 	}
 	return nil, errors.New("unknown event " + strconv.Quote(e.Type))
 }
 
-// eventCode is the Go expression of an event's message in a generated test,
-// from the app value a.
-func eventCode(reg *Registry, e Event, ex *Export) (string, error) {
+// ticking finds the widget a tick is for.
+func (app *App) ticking(e Event) (*doc.Node, live, error) {
+	s := app.byID[e.Screen]
+	if s == nil {
+		return nil, nil, fmt.Errorf("no screen %q", e.Screen)
+	}
+	n, w := s.model.widgetAt(e.Path)
+	if w == nil || app.a.reg.Kind(n.Kind).Widget.impl.ticker() == nil {
+		return nil, nil, fmt.Errorf("nothing ticks at %q on the screen %q", e.Path, e.Screen)
+	}
+	return n, w, nil
+}
+
+// Wait is how long a tick for one widget comes after the one before: its
+// interval. The tests let that much time pass (on a fake clock) before
+// they send it, so a stopwatch measures it; Play mode sends ticks on time.
+func (app *App) Wait(e Event) time.Duration {
+	if e.Type != "tick" || (e.Screen == "" && e.Path == "") {
+		return 0
+	}
+	n, _, err := app.ticking(e)
+	if err != nil {
+		return 0
+	}
+	k := app.a.reg.Kind(n.Kind)
+	return time.Duration(k.Widget.impl.ticker().interval(props{node: n, kind: k})) * time.Millisecond
+}
+
+// eventCodes are the Go expressions of an event's messages in a generated
+// test, from the app value a.
+func eventCodes(reg *Registry, e Event, ex *Export) ([]string, error) {
 	switch e.Type {
 	case "resize":
-		return fmt.Sprintf("tea.WindowSizeMsg{Width: %d, Height: %d}", e.Width, e.Height), nil
+		return []string{fmt.Sprintf("tea.WindowSizeMsg{Width: %d, Height: %d}", e.Width, e.Height)}, nil
 	case "key":
 		k, err := ParseKey(e.Key)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		return keyCode(k), nil
+		return []string{keyCode(k)}, nil
 	case "paste":
-		return "tea.PasteMsg{Content: " + strconv.Quote(e.Text) + "}", nil
+		return []string{"tea.PasteMsg{Content: " + strconv.Quote(e.Text) + "}"}, nil
 	case "tick":
 		if e.Screen == "" && e.Path == "" {
-			return tickAllCode(reg), nil
+			var out []string
+			for _, k := range tickKinds(reg) {
+				if t := k.Widget.impl.ticker(); t.all != nil {
+					out = append(out, t.allCode)
+				}
+			}
+			return out, nil
 		}
 		w, ok := ex.widgets[e.Screen+" "+e.Path]
 		if !ok {
-			return "", fmt.Errorf("no widget %q on the screen %q", e.Path, e.Screen)
+			return nil, fmt.Errorf("no widget %q on the screen %q", e.Path, e.Screen)
 		}
-		return reg.Kind(w.kind).Widget.impl.ticker().code(w.expr), nil
+		return []string{reg.Kind(w.kind).Widget.impl.ticker().code(w.expr)}, nil
 	}
-	return "", errors.New("unknown event " + strconv.Quote(e.Type))
+	return nil, errors.New("unknown event " + strconv.Quote(e.Type))
 }
 
 // tickKinds are the registered kinds whose widgets tick.
@@ -96,33 +138,6 @@ func tickKinds(reg *Registry) []*Kind {
 		}
 	}
 	return out
-}
-
-// tickAll is the message of a tick without a target: the "all" tick of
-// every kind that ticks, batched when there are several.
-func tickAll(reg *Registry) tea.Msg {
-	ks := tickKinds(reg)
-	if len(ks) == 1 {
-		return ks[0].Widget.impl.ticker().all
-	}
-	var msgs tea.BatchMsg
-	for _, k := range ks {
-		all := k.Widget.impl.ticker().all
-		msgs = append(msgs, func() tea.Msg { return all })
-	}
-	return msgs
-}
-
-func tickAllCode(reg *Registry) string {
-	ks := tickKinds(reg)
-	if len(ks) == 1 {
-		return ks[0].Widget.impl.ticker().allCode
-	}
-	var parts []string
-	for _, k := range ks {
-		parts = append(parts, "func() tea.Msg { return "+k.Widget.impl.ticker().allCode+" }")
-	}
-	return "tea.BatchMsg{" + strings.Join(parts, ", ") + "}"
 }
 
 // widgetAt finds a running widget and its node by path.
@@ -155,10 +170,11 @@ func splitPath(p string) []string {
 	return append(out, p[start:])
 }
 
-// Spinners lists the widgets of the app that tick (spinners), with how
-// often each ticks in milliseconds, for Play mode, which sends their ticks.
-func (app *App) Spinners() []SpinnerInfo {
-	var out []SpinnerInfo
+// Tickers lists the widgets of the app that tick (spinners, timers,
+// stopwatches), with how often each ticks in milliseconds, for Play mode,
+// which sends their ticks.
+func (app *App) Tickers() []TickerInfo {
+	var out []TickerInfo
 	for _, s := range app.screens {
 		var walk func(m *modelState, insts []string)
 		walk = func(m *modelState, insts []string) {
@@ -169,7 +185,7 @@ func (app *App) Spinners() []SpinnerInfo {
 				}
 				k := app.a.reg.Kind(n.Kind)
 				if t := k.Widget.impl.ticker(); t != nil {
-					out = append(out, SpinnerInfo{Screen: s.screen.ID, Path: joinPath(insts, n.ID), Interval: t.interval(props{node: n, kind: k})})
+					out = append(out, TickerInfo{Screen: s.screen.ID, Path: joinPath(insts, n.ID), Interval: t.interval(props{node: n, kind: k})})
 				}
 			}
 		}
@@ -178,8 +194,8 @@ func (app *App) Spinners() []SpinnerInfo {
 	return out
 }
 
-// SpinnerInfo is a widget of a running app that ticks.
-type SpinnerInfo struct {
+// TickerInfo is a widget of a running app that ticks.
+type TickerInfo struct {
 	Screen   string `json:"screen"`
 	Path     string `json:"path"`
 	Interval int    `json:"interval"`

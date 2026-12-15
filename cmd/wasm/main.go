@@ -17,9 +17,11 @@
 // "width": n, "height": n, "external": {...}, "show": [overlay ids]}.
 //
 // Play mode runs a design in the core: playStart takes {"doc", "screen",
-// "width", "height"} and returns the first frame with a session ID;
-// playSend takes {"session", "events": [Event]} and returns the frame after
-// them. The document stays as it is.
+// "width", "height", "external"} and returns the first frame with a session
+// ID; playSend takes {"session", "events": [Event], "external"} and returns
+// the frame after them. A frame's result lists the external content it
+// misses, as render does: send it again with the content (and no events).
+// The document stays as it is.
 package main
 
 import (
@@ -172,16 +174,18 @@ type frame struct {
 	FocusLabel string `json:"focusLabel"`
 	Quit       bool   `json:"quit"`
 	// Crash says why the program would crash at this point, or "".
-	Crash    string             `json:"crash,omitempty"`
-	Spinners []core.SpinnerInfo `json:"spinners"`
+	Crash string `json:"crash,omitempty"`
+	// Tickers are the widgets that tick (spinners, timers, stopwatches):
+	// the host sends their ticks on time.
+	Tickers []core.TickerInfo `json:"tickers"`
 }
 
-func frameOf(id int, app *core.App) (any, error) {
-	r, err := app.Render()
+func frameOf(id int, app *core.App, external map[string]string) (any, error) {
+	r, err := app.Render(external)
 	if err != nil {
 		return nil, err
 	}
-	return frame{Session: id, Result: r, Screen: app.Screen(), Focus: app.Focus(), FocusLabel: app.FocusLabel(), Quit: app.Quit, Crash: app.Crash, Spinners: app.Spinners()}, nil
+	return frame{Session: id, Result: r, Screen: app.Screen(), Focus: app.Focus(), FocusLabel: app.FocusLabel(), Quit: app.Quit, Crash: app.Crash, Tickers: app.Tickers()}, nil
 }
 
 func playStart(b []byte) (any, error) {
@@ -190,6 +194,8 @@ func playStart(b []byte) (any, error) {
 		Screen string          `json:"screen"`
 		Width  int             `json:"width"`
 		Height int             `json:"height"`
+		// External is content rendered by another module, as for render.
+		External map[string]string `json:"external"`
 	}
 	if err := json.Unmarshal(b, &in); err != nil {
 		return nil, err
@@ -202,20 +208,24 @@ func playStart(b []byte) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	msg, err := app.Msg(core.Event{Type: "resize", Width: in.Width, Height: in.Height})
+	msgs, err := app.Msgs(core.Event{Type: "resize", Width: in.Width, Height: in.Height})
 	if err != nil {
 		return nil, err
 	}
-	app.Run(msg)
+	app.Start()
+	for _, msg := range msgs {
+		app.Run(msg)
+	}
 	lastSession++
 	sessions[lastSession] = app
-	return frameOf(lastSession, app)
+	return frameOf(lastSession, app, in.External)
 }
 
 func playSend(b []byte) (any, error) {
 	var in struct {
-		Session int          `json:"session"`
-		Events  []core.Event `json:"events"`
+		Session  int               `json:"session"`
+		Events   []core.Event      `json:"events"`
+		External map[string]string `json:"external"`
 	}
 	if err := json.Unmarshal(b, &in); err != nil {
 		return nil, err
@@ -225,11 +235,13 @@ func playSend(b []byte) (any, error) {
 		return nil, errors.New("the Play session has ended")
 	}
 	for _, e := range in.Events {
-		msg, err := app.Msg(e)
+		msgs, err := app.Msgs(e)
 		if err != nil {
 			continue // a key the design cannot receive
 		}
-		app.Run(msg)
+		for _, msg := range msgs {
+			app.Run(msg)
+		}
 	}
-	return frameOf(in.Session, app)
+	return frameOf(in.Session, app, in.External)
 }

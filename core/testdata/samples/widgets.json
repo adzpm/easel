@@ -1,0 +1,631 @@
+{
+  "format": "easel",
+  "version": 3,
+  "name": "Widgets",
+  "module": "example.com/widgets",
+  "keys": [
+    {
+      "id": "k_quit",
+      "name": "Quit",
+      "keys": [
+        "ctrl+c"
+      ],
+      "help": "quit",
+      "action": "quit"
+    },
+    {
+      "id": "k_files",
+      "name": "Files",
+      "keys": [
+        "f2"
+      ],
+      "help": "files",
+      "action": "screen",
+      "target": "s_files"
+    }
+  ],
+  "screens": [
+    {
+      "id": "s_browse",
+      "name": "Browse",
+      "keys": [
+        {
+          "id": "k_next",
+          "name": "Next",
+          "keys": [
+            "tab"
+          ],
+          "help": "next",
+          "action": "focusNext"
+        },
+        {
+          "id": "k_prev",
+          "name": "Prev",
+          "keys": [
+            "shift+tab"
+          ],
+          "action": "focusPrev"
+        },
+        {
+          "id": "k_open",
+          "name": "Open recipe",
+          "event": {
+            "path": "n_recipes",
+            "name": "chosen"
+          },
+          "help": "open",
+          "action": "screen",
+          "target": "s_detail"
+        },
+        {
+          "id": "k_score",
+          "name": "Pick score",
+          "event": {
+            "path": "n_scores",
+            "name": "chosen"
+          },
+          "help": "pick",
+          "action": "none"
+        },
+        {
+          "id": "k_up",
+          "name": "Times up",
+          "event": {
+            "path": "n_count",
+            "name": "timeout"
+          },
+          "action": "overlay",
+          "target": "n_upbox"
+        },
+        {
+          "id": "k_close",
+          "name": "Close",
+          "keys": [
+            "ctrl+o"
+          ],
+          "help": "close",
+          "action": "overlay",
+          "target": "n_upbox"
+        }
+      ],
+      "focus": [
+        "n_scores",
+        "n_recipes",
+        "n_pages"
+      ],
+      "root": {
+        "id": "n_broot",
+        "kind": "container",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          },
+          "background": "#1a1b26",
+          "foreground": "#c0caf5",
+          "padding": [
+            1,
+            2,
+            0,
+            2
+          ],
+          "gap": 1
+        },
+        "children": [
+          {
+            "id": "n_btitle",
+            "kind": "text",
+            "props": {
+              "text": "Recipe box",
+              "bold": true,
+              "foreground": "#7aa2f7"
+            }
+          },
+          {
+            "id": "n_brow",
+            "kind": "container",
+            "props": {
+              "direction": "row",
+              "gap": 3,
+              "width": {
+                "mode": "fill"
+              },
+              "height": {
+                "mode": "fill"
+              }
+            },
+            "children": [
+              {
+                "id": "n_recipes",
+                "kind": "itemlist",
+                "name": "Recipes",
+                "props": {
+                  "title": "Recipes",
+                  "width": {
+                    "mode": "fixed",
+                    "value": 34
+                  },
+                  "height": {
+                    "mode": "fill"
+                  },
+                  "selectedColor": "#e0af68",
+                  "items": [
+                    {
+                      "title": "Pancakes",
+                      "description": "Flour, eggs, milk"
+                    },
+                    {
+                      "title": "Ramen",
+                      "description": "Noodles in broth"
+                    },
+                    {
+                      "title": "Shakshuka",
+                      "description": "Eggs in tomato sauce"
+                    },
+                    {
+                      "title": "Risotto",
+                      "description": "Rice, stock, parmesan"
+                    },
+                    {
+                      "title": "Tacos",
+                      "description": "Tortillas and fillings"
+                    },
+                    {
+                      "title": "Pho",
+                      "description": "Rice noodles, herbs"
+                    },
+                    {
+                      "title": "Paella",
+                      "description": "Rice, saffron, seafood"
+                    },
+                    {
+                      "title": "Borscht",
+                      "description": "Beet soup"
+                    },
+                    {
+                      "title": "Falafel",
+                      "description": "Fried chickpeas"
+                    },
+                    {
+                      "title": "Dumplings",
+                      "description": "Filled dough"
+                    },
+                    {
+                      "title": "Curry",
+                      "description": "Spiced sauce"
+                    },
+                    {
+                      "title": "Pierogi",
+                      "description": "Filled dumplings"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "n_side",
+                "kind": "container",
+                "props": {
+                  "gap": 1,
+                  "width": {
+                    "mode": "fill"
+                  }
+                },
+                "children": [
+                  {
+                    "id": "n_scores",
+                    "kind": "datatable",
+                    "name": "Scores",
+                    "props": {
+                      "headerBorder": true,
+                      "selectedColor": "#9ece6a",
+                      "height": {
+                        "mode": "fixed",
+                        "value": 6
+                      },
+                      "columns": [
+                        {
+                          "id": "c1",
+                          "title": "Player",
+                          "width": 10
+                        },
+                        {
+                          "id": "c2",
+                          "title": "Score",
+                          "width": 6
+                        },
+                        {
+                          "id": "c3",
+                          "title": "When",
+                          "width": 10
+                        }
+                      ],
+                      "rows": [
+                        {
+                          "c1": "Ada",
+                          "c2": "120",
+                          "c3": "Monday"
+                        },
+                        {
+                          "c1": "Grace",
+                          "c2": "95",
+                          "c3": "Tuesday"
+                        },
+                        {
+                          "c1": "Alan",
+                          "c2": "88"
+                        },
+                        {
+                          "c1": "Linus",
+                          "c2": "70",
+                          "c3": "Friday"
+                        },
+                        {
+                          "c1": "Ken",
+                          "c3": "Sunday"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "n_pages",
+                    "kind": "paginator",
+                    "name": "Pages",
+                    "props": {
+                      "pages": 4,
+                      "activeColor": "#7aa2f7"
+                    }
+                  },
+                  {
+                    "id": "n_clocks",
+                    "kind": "container",
+                    "props": {
+                      "direction": "row",
+                      "gap": 2
+                    },
+                    "children": [
+                      {
+                        "id": "n_cl1",
+                        "kind": "text",
+                        "props": {
+                          "text": "Timer"
+                        }
+                      },
+                      {
+                        "id": "n_count",
+                        "kind": "timer",
+                        "name": "Countdown",
+                        "props": {
+                          "timeout": 3,
+                          "bold": true,
+                          "foreground": "#f7768e"
+                        }
+                      },
+                      {
+                        "id": "n_cl2",
+                        "kind": "text",
+                        "props": {
+                          "text": "Stopwatch"
+                        }
+                      },
+                      {
+                        "id": "n_watch",
+                        "kind": "stopwatch",
+                        "name": "Elapsed",
+                        "props": {
+                          "interval": 500
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "n_bhelp",
+            "kind": "help",
+            "props": {
+              "width": {
+                "mode": "fill"
+              }
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_upbox",
+          "kind": "container",
+          "name": "Time is up",
+          "props": {
+            "hidden": true,
+            "border": "rounded",
+            "padding": [
+              1,
+              3,
+              1,
+              3
+            ],
+            "anchor": "center",
+            "background": "#24283b"
+          },
+          "children": [
+            {
+              "id": "n_uptext",
+              "kind": "text",
+              "props": {
+                "text": "Time is up! ctrl+o closes this."
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "s_files",
+      "name": "Files",
+      "keys": [
+        {
+          "id": "k_pick",
+          "name": "Open file",
+          "event": {
+            "path": "n_picker",
+            "name": "selected"
+          },
+          "action": "none"
+        },
+        {
+          "id": "k_fback",
+          "name": "Back",
+          "keys": [
+            "ctrl+b"
+          ],
+          "help": "back",
+          "action": "back"
+        },
+        {
+          "id": "k_recent",
+          "name": "Leave",
+          "event": {
+            "path": "n_recent",
+            "name": "chosen"
+          },
+          "help": "leave",
+          "action": "quit"
+        },
+        {
+          "id": "k_auto",
+          "name": "Back to picker",
+          "event": {
+            "path": "n_auto",
+            "name": "timeout"
+          },
+          "action": "focusPrev"
+        }
+      ],
+      "root": {
+        "id": "n_froot",
+        "kind": "container",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          },
+          "padding": [
+            1,
+            2,
+            1,
+            2
+          ],
+          "gap": 1
+        },
+        "children": [
+          {
+            "id": "n_ftitle",
+            "kind": "text",
+            "props": {
+              "text": "Pick a file (Go or Markdown)",
+              "bold": true
+            }
+          },
+          {
+            "id": "n_picker",
+            "kind": "filepicker",
+            "name": "Picker",
+            "props": {
+              "allowedTypes": ".go .md",
+              "height": {
+                "mode": "fill"
+              },
+              "selectedColor": "#e0af68",
+              "files": "docs/\n  guide.md 2048\n  notes.txt 512\n  images/\n    logo.png 30000\nsrc/\n  main.go 1300\n  util.go 420\nREADME.md 4100\ngo.mod 120\n.env 12"
+            }
+          },
+          {
+            "id": "n_frow",
+            "kind": "container",
+            "props": {
+              "direction": "row",
+              "gap": 2
+            },
+            "children": [
+              {
+                "id": "n_recent",
+                "kind": "datatable",
+                "name": "Recent",
+                "props": {
+                  "columns": [
+                    {
+                      "id": "c1",
+                      "title": "Recent",
+                      "width": 12
+                    }
+                  ],
+                  "rows": [
+                    {
+                      "c1": "main.go"
+                    },
+                    {
+                      "c1": "guide.md"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "n_auto",
+                "kind": "timer",
+                "name": "Auto",
+                "props": {
+                  "timeout": 2,
+                  "interval": 500
+                }
+              }
+            ]
+          },
+          {
+            "id": "n_fhelp",
+            "kind": "help"
+          }
+        ]
+      }
+    },
+    {
+      "id": "s_detail",
+      "name": "Detail",
+      "keys": [
+        {
+          "id": "k_dback",
+          "name": "Back",
+          "keys": [
+            "esc"
+          ],
+          "help": "back",
+          "action": "back"
+        },
+        {
+          "id": "k_more",
+          "name": "More",
+          "event": {
+            "path": "n_more/n_mlist",
+            "name": "chosen"
+          },
+          "action": "back"
+        },
+        {
+          "id": "k_more2",
+          "name": "Next list",
+          "event": {
+            "path": "n_more2/n_mlist",
+            "name": "chosen"
+          },
+          "action": "focusNext"
+        }
+      ],
+      "root": {
+        "id": "n_droot",
+        "kind": "container",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          },
+          "padding": [
+            1,
+            2,
+            1,
+            2
+          ],
+          "gap": 1
+        },
+        "children": [
+          {
+            "id": "n_dtext",
+            "kind": "text",
+            "props": {
+              "text": "A recipe. Esc goes back."
+            }
+          },
+          {
+            "id": "n_more",
+            "kind": "instance",
+            "props": {
+              "component": "c_more"
+            }
+          },
+          {
+            "id": "n_more2",
+            "kind": "instance",
+            "props": {
+              "component": "c_more"
+            }
+          },
+          {
+            "id": "n_dhelp",
+            "kind": "help"
+          }
+        ]
+      }
+    }
+  ],
+  "components": [
+    {
+      "id": "c_more",
+      "name": "More recipes",
+      "root": {
+        "id": "n_mroot",
+        "kind": "container",
+        "props": {
+          "border": "rounded",
+          "padding": [
+            0,
+            1,
+            0,
+            1
+          ]
+        },
+        "children": [
+          {
+            "id": "n_mlist",
+            "kind": "itemlist",
+            "name": "Mini",
+            "props": {
+              "title": "Related",
+              "showStatusBar": false,
+              "showHelp": false,
+              "filtering": false,
+              "showDescription": false,
+              "width": {
+                "mode": "fixed",
+                "value": 30
+              },
+              "height": {
+                "mode": "fixed",
+                "value": 8
+              },
+              "items": [
+                {
+                  "title": "Crepes"
+                },
+                {
+                  "title": "Waffles"
+                },
+                {
+                  "title": "Blini"
+                },
+                {
+                  "title": "Dosa"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

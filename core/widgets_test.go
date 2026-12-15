@@ -1,0 +1,295 @@
+package core
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"charm.land/bubbles/v2/filepicker"
+	"charm.land/bubbles/v2/list"
+	"charm.land/bubbles/v2/stopwatch"
+	"charm.land/bubbles/v2/table"
+	"charm.land/bubbles/v2/timer"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/adzpm/easel/core/doc"
+)
+
+func ticks(screen, path string, n int) []Event {
+	out := make([]Event, n)
+	for i := range out {
+		out[i] = Event{Type: "tick", Screen: screen, Path: path}
+	}
+	return out
+}
+
+// widgetRuns drive the widgets sample: a list filtered and chosen, a
+// table, a paginator, a timer running out, a stopwatch, a file picker
+// moving through the sample files, and lists in components.
+var widgetRuns = []run{
+	{name: "filter and choose", start: "s_browse", events: seq(
+		resize(100, 30), keys("tab"), keys("/"), typed("rq"), keys("backspace"), typed("a"), keys("enter", "down", "enter"),
+		keys("esc", "tab", "tab", "/"), typed("zz"), keys("esc", "end", "enter"))},
+	{name: "table and pages", start: "s_browse", events: seq(
+		resize(100, 30), keys("down", "down", "enter", "j", "G", "g", "tab", "tab"), keys("right", "right", "l", "left", "pgdown"),
+		keys("tab", "shift+tab", "up", "enter"))},
+	{name: "timer and stopwatch", start: "s_browse", events: seq(
+		resize(100, 30), ticks("s_browse", "n_watch", 3), ticks("s_browse", "n_count", 2), keys("down"), ticks("s_browse", "n_count", 2),
+		keys("ctrl+o"), ticks("s_browse", "n_count", 1), ticks("s_browse", "n_watch", 2), []Event{{Type: "tick"}})},
+	{name: "files", start: "s_browse", events: seq(
+		resize(80, 24), keys("f2"), keys("down", "enter", "j", "enter", "h", "G", "enter", "k", "enter"),
+		keys("g", "enter", "l", "enter", "esc", "backspace"), ticks("s_files", "n_auto", 4), keys("ctrl+b"))},
+	{name: "lists in components", start: "s_detail", events: seq(
+		resize(70, 26), keys("down", "enter", "down", "enter", "/", "enter", "q"))},
+	{name: "small terminals", start: "s_browse", events: seq(
+		resize(1, 1), keys("tab", "/"), typed("p"), resize(30, 8), keys("enter", "enter"), resize(12, 5), keys("f2", "down", "enter"))},
+}
+
+// TestBehaviourWidgets holds the widgets sample to the invariant through
+// scripted sessions.
+func TestBehaviourWidgets(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds Go projects")
+	}
+	checkInvariant(t, loadSamples(t)["widgets"], widgetRuns...)
+}
+
+// TestWidgetSessionsMean checks what the widget sessions do, in the core:
+// the filter takes typed text, enter chooses an item and runs its binding,
+// the timer runs out and shows the overlay, the stopwatch counts.
+func TestWidgetSessionsMean(t *testing.T) {
+	d := loadSamples(t)["widgets"]
+	list := func(app *App, screen, id string) *list.Model {
+		return valueOf[list.Model](app.byID[screen].model.widgets[id])
+	}
+	// q types into the filter instead of quitting.
+	app := play(t, d, "s_browse", seq(resize(100, 30), keys("tab", "/"), typed("pq")))
+	if app.Quit || list(app, "s_browse", "n_recipes").FilterValue() != "pq" {
+		t.Fatalf("typing a filter: quit %t, filter %q", app.Quit, list(app, "s_browse", "n_recipes").FilterValue())
+	}
+	// Enter accepts the filter, then chooses the item: the Detail screen.
+	app = play(t, d, "s_browse", seq(resize(100, 30), keys("tab", "/"), typed("ram"), keys("enter")))
+	if app.Screen() != "s_browse" || list(app, "s_browse", "n_recipes").FilterState() != 2 {
+		t.Fatalf("enter while filtering: screen %s, state %v", app.Screen(), list(app, "s_browse", "n_recipes").FilterState())
+	}
+	app = play(t, d, "s_browse", seq(resize(100, 30), keys("tab", "/"), typed("ram"), keys("enter", "enter")))
+	if app.Screen() != "s_detail" {
+		t.Fatalf("choosing an item: screen %s", app.Screen())
+	}
+	// The table keeps its keys and chooses a row.
+	app = play(t, d, "s_browse", seq(resize(100, 30), keys("down", "down")))
+	if c := valueOf[table.Model](app.byID["s_browse"].model.widgets["n_scores"]).Cursor(); c != 2 {
+		t.Fatalf("table cursor %d", c)
+	}
+	// Three ticks run the timer out: the overlay shows.
+	app = play(t, d, "s_browse", seq(resize(100, 30), ticks("s_browse", "n_count", 3)))
+	if !valueOf[timer.Model](app.byID["s_browse"].model.widgets["n_count"]).Timedout() || app.byID["s_browse"].hidden["n_upbox"] {
+		t.Fatal("the timer did not run out and show the overlay")
+	}
+	// The file picker lists the sample files, enters a directory and
+	// selects a file.
+	app = play(t, d, "s_files", seq(resize(80, 24), keys("down", "enter")))
+	r, _ := app.Render(nil)
+	if v := ansi.Strip(r.View); !strings.Contains(v, "main.go") || !strings.Contains(v, "util.go") || strings.Contains(v, "README.md") {
+		t.Fatalf("after entering src:\n%s", v)
+	}
+	// An event of a list in a component runs the screen's binding.
+	app = play(t, d, "s_detail", seq(resize(70, 26), keys("tab", "enter")))
+	if app.Focus() != "n_more/n_mlist" {
+		t.Fatalf("the second list's event: focus %q", app.Focus())
+	}
+}
+
+// TestStopwatchOnAFakeClock: the tests run the core on a fake clock that a
+// stopwatch's tick moves by its interval, so it shows the time its ticks
+// stand for.
+func TestStopwatchOnAFakeClock(t *testing.T) {
+	d := loadSamples(t)["widgets"]
+	synctest.Test(t, func(t *testing.T) {
+		app, err := NewApp(Builtin, d, "s_browse")
+		if err != nil {
+			t.Fatal(err)
+		}
+		app.Start()
+		for _, ev := range ticks("s_browse", "n_watch", 5) {
+			time.Sleep(app.Wait(ev))
+			msgs, _ := app.Msgs(ev)
+			app.Run(msgs[0])
+		}
+		if got := valueOf[stopwatch.Model](app.byID["s_browse"].model.widgets["n_watch"]).View(); got != "2.5s" {
+			t.Fatalf("after 5 ticks of 500ms: %q", got)
+		}
+	})
+}
+
+// TestFilePickerReadsLikeBubbles: what the core gives a file picker for a
+// directory (sorted, hidden files left out, the rows it shows widened) is
+// what the picker's own readDir and Update make of the same files on disk.
+func TestFilePickerReadsLikeBubbles(t *testing.T) {
+	d := loadSamples(t)["props"]
+	root := t.TempDir()
+	if err := WriteSamples(Builtin, d, root); err != nil {
+		t.Fatal(err)
+	}
+	for _, hidden := range []bool{false, true} {
+		for _, dir := range []string{"work/files", "work/files/docs", "work/files/src", "work", "missing"} {
+			// The real picker, in the sample directory.
+			real := filepicker.New()
+			real.CurrentDirectory = filepath.Join(root, dir)
+			real.ShowHidden = hidden
+			real.AutoHeight = false
+			real.SetHeight(4)
+			real, _ = real.Update(real.Init()())
+			// The core's: the same files read by the core, set as Update
+			// would.
+			core := filepicker.New()
+			core.CurrentDirectory = filepath.Join(root, dir)
+			core.ShowHidden = hidden
+			core.AutoHeight = false
+			core.SetHeight(4)
+			if m := (diskFS{root: "/"}).answer(readRequest{model: &core, dir: core.CurrentDirectory, hidden: hidden}).(pickerDirMsg); m.err == nil {
+				setPickerFiles(&core, m.entries)
+			}
+			for _, k := range []string{"", "j", "j", "G", "k"} {
+				if k != "" {
+					msg, _ := ParseKey(k)
+					real, _ = real.Update(msg)
+					core, _ = core.Update(msg)
+				}
+				if real.View() != core.View() {
+					t.Fatalf("%s (hidden %t) after %q:\nreal %q\ncore %q", dir, hidden, k, real.View(), core.View())
+				}
+			}
+		}
+	}
+	// The sample files in the browser are the same files: names, kinds,
+	// modes and sizes (directories measure what the file system says,
+	// 4096 bytes on most Linux file systems).
+	v := analyze(Builtin, d).samples()
+	for dir, entries := range v {
+		disk, err := os.ReadDir(filepath.Join(root, dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(disk) != len(entries) {
+			t.Fatalf("%s: %d files on disk, %d samples", dir, len(disk), len(entries))
+		}
+		got := map[string]os.DirEntry{}
+		for _, e := range disk {
+			got[e.Name()] = e
+		}
+		for _, e := range entries {
+			de, ok := got[e.name]
+			if !ok {
+				t.Fatalf("%s: %s is not on disk", dir, e.name)
+			}
+			info, _ := de.Info()
+			want, _ := sampleDirEntry{e}.Info()
+			if info.Mode() != want.Mode() || (!e.dir && info.Size() != want.Size()) {
+				t.Errorf("%s/%s: disk %v %d, sample %v %d", dir, e.name, info.Mode(), info.Size(), want.Mode(), want.Size())
+			}
+		}
+	}
+}
+
+// TestSampleFilesAreChecked: the sample files and the directory of a file
+// picker are names any file system holds.
+func TestSampleFilesAreChecked(t *testing.T) {
+	for text, want := range map[string]string{
+		"a/b":                "slash",
+		"..":                 "cannot name",
+		"A.txt\na.txt":       "two sample files",
+		"x.txt\n  y.txt":     "holds files",
+		"big 99999999999999": "larger than",
+		"tab\tname":          "control character",
+		"ok/\n  fine.go 12":  "",
+	} {
+		_, err := parseSamples(text)
+		if (err == nil) != (want == "") || (err != nil && !strings.Contains(err.Error(), want)) {
+			t.Errorf("%q: %v", text, err)
+		}
+	}
+	for dir, ok := range map[string]bool{".": true, "docs": true, "a/b": true, "../x": false, "/etc": false, `a\b`: false} {
+		if (checkPickerDir(dir) == nil) != ok {
+			t.Errorf("directory %q: %v", dir, checkPickerDir(dir))
+		}
+	}
+}
+
+// TestCommandsAreKnown: every command the widgets of the samples and random
+// documents return is one the executor knows.
+func TestCommandsAreKnown(t *testing.T) {
+	docs := loadSamples(t)
+	for name, d := range docs {
+		for _, s := range d.Screens {
+			app := play(t, d, s.ID, seq(resize(60, 20), keys("tab", "/", "a", "enter", "down", "enter", "ctrl+v", "esc"), []Event{{Type: "tick"}}))
+			if len(app.Unknown) > 0 {
+				t.Errorf("%s, %s: unknown commands %v", name, s.Name, app.Unknown)
+			}
+		}
+	}
+	if classify(tea.Tick(time.Second, func(time.Time) tea.Msg { return nil })) != cmdTime {
+		t.Error("tea.Tick is not a command that waits for time")
+	}
+}
+
+// TestPlayAsksForExternalContent: Play draws content another module
+// renders (Glamour in a later stage) the way render does: a frame lists
+// what it misses, and the next frame with the content draws it.
+func TestPlayAsksForExternalContent(t *testing.T) {
+	reg := NewRegistry()
+	registerLipgloss(reg)
+	reg.Register(&Kind{Name: "markdown", Label: "Markdown", Category: "Test", Module: "glamour", Word: "md",
+		Props: []PropSpec{{Name: "source", Label: "Source", Type: TypeText, Group: "Content", Default: "# Hi"}},
+		Emit:  func(*Emitter, *Leaf) string { return `""` }})
+	registerInstance(reg)
+	d := mustDoc(t, `{"format":"easel","version":3,"name":"t","screens":[
+		{"id":"s","name":"S","root":{"id":"r","kind":"container","children":[{"id":"m","kind":"markdown"}]}}]}`)
+	app, err := NewApp(reg, d, "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Start()
+	app.Run(tea.WindowSizeMsg{Width: 20, Height: 4})
+	r, err := app.Render(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Missing) != 1 || r.Missing[0].Module != "glamour" {
+		t.Fatalf("missing %+v", r.Missing)
+	}
+	r, err = app.Render(map[string]string{r.Missing[0].Key: "HELLO"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Missing) != 0 || !strings.Contains(r.View, "HELLO") {
+		t.Fatalf("with the content: missing %+v, view %q", r.Missing, r.View)
+	}
+}
+
+// TestEventBindingsAreChecked: an event binding names a widget of its
+// screen and an event of its kind, once; app bindings have no events.
+func TestEventBindingsAreChecked(t *testing.T) {
+	base := `{"format":"easel","version":3,"name":"t","screens":[{"id":"s","name":"S","keys":[%s],
+		"root":{"id":"r","kind":"container","children":[{"id":"l","kind":"itemlist"},{"id":"x","kind":"text"}]}}]}`
+	for keys, want := range map[string]string{
+		`{"id":"b","event":{"path":"l","name":"chosen"},"action":"quit"}`:                                                                 "",
+		`{"id":"b","event":{"path":"nope","name":"chosen"},"action":"quit"}`:                                                              "not on the screen",
+		`{"id":"b","event":{"path":"l","name":"timeout"},"action":"quit"}`:                                                                "no event",
+		`{"id":"b","event":{"path":"x","name":"chosen"},"action":"quit"}`:                                                                 "not on the screen",
+		`{"id":"b","event":{"path":"l","name":"chosen"},"action":"quit"},{"id":"c","event":{"path":"l","name":"chosen"},"action":"back"}`: "already has a binding",
+		`{"id":"b","keys":["enter"],"event":{"path":"l","name":"chosen"},"action":"quit"}`:                                                "has keys",
+	} {
+		d, err := doc.Parse([]byte(strings.Replace(base, "%s", keys, 1)))
+		if err == nil {
+			err = Builtin.Validate(d)
+		}
+		if (err == nil) != (want == "") || (err != nil && !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: %v", keys, err)
+		}
+	}
+}

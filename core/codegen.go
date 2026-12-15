@@ -71,6 +71,13 @@ type generator struct {
 	// keeps while it has the keyboard, for the kinds in keyKinds.
 	keyHelpers map[string]string
 	keyKinds   []*Kind
+	// screenConsts are the screenID constants by screen ID.
+	screenConsts map[string]string
+	// declNames are the names of the package-level declarations widgets
+	// need, by their key (see decl), and shared holds the code of those
+	// shared by the project, for widgets.go.
+	declNames map[string]string
+	shared    []string
 }
 
 // Generate writes the Go project for a document: one file per screen,
@@ -123,7 +130,7 @@ var appGlobals = []string{"main", "app", "newApp", "screenID", "screenFlags", "a
 
 func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Export, map[string]bool, error) {
 	g := &generator{reg: reg, doc: d, global: map[string]bool{}, forbidden: forbidden, styleOf: map[string]string{},
-		compFunc: map[string]string{}, compBase: map[string]string{}, compModel: map[string]*modelInfo{}, a: analyze(reg, d), widgets: map[string]widgetRef{}, keyHelpers: map[string]string{}}
+		compFunc: map[string]string{}, compBase: map[string]string{}, compModel: map[string]*modelInfo{}, a: analyze(reg, d), widgets: map[string]widgetRef{}, keyHelpers: map[string]string{}, screenConsts: map[string]string{}, declNames: map[string]string{}}
 	for _, name := range appGlobals {
 		g.global[name] = true
 	}
@@ -155,6 +162,7 @@ func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Expor
 		info.Flag = uniquePrefix(kebab(s.Name, "screen"), flags)
 		info.File = uniquePrefix(strings.ReplaceAll(kebab(s.Name, "main"), "-", "_"), files) + "_screen.go"
 		sn = append(sn, screenNames{base, info})
+		g.screenConsts[s.ID] = info.Const
 	}
 
 	if len(d.Components) > 0 {
@@ -190,6 +198,13 @@ func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Expor
 	mainSrc, err := g.mainFile(d.Name, screens, keys)
 	if err != nil {
 		return nil, nil, err
+	}
+	if len(g.shared) > 0 {
+		src, err := goFile(d.Name, "// The types the widgets of the screens share.\n\n"+strings.Join(g.shared, "\n"))
+		if err != nil {
+			return nil, nil, err
+		}
+		ex.Files = append(ex.Files, File{Path: "widgets.go", Content: src})
 	}
 	ex.Files = append(ex.Files,
 		File{Path: "main.go", Content: mainSrc},
@@ -266,6 +281,7 @@ var reserved = func() map[string]bool {
 		int32 int64 iota len make max min new nil panic print println real recover rune string true uint uint8
 		uint16 uint32 uint64 uintptr
 		lipgloss tea list table tree strings fmt os flag key help progress spinner textarea textinput viewport
+		lglist lgtable time paginator timer stopwatch filepicker
 		m w h width height rest stretch base view layers`) {
 		m[w] = true
 	}
@@ -439,6 +455,9 @@ type Emitter struct {
 	sizes []string
 	// keys is the key map help widgets show here.
 	keys string
+	// declVars are the package-level variables of the nodes' widgets (the
+	// columns of a table), with their comments.
+	declVars []ordered
 }
 
 // ordered is a declaration with its place in the file.
@@ -1240,13 +1259,48 @@ func (e *Emitter) file(design, body string) (string, error) {
 	for _, v := range long {
 		c.WriteString("var " + v + "\n\n")
 	}
+	sort.SliceStable(e.declVars, func(i, j int) bool { return e.declVars[i].key < e.declVars[j].key })
+	for _, v := range e.declVars {
+		c.WriteString(v.code + "\n\n")
+	}
 	if body != "" {
 		c.WriteString(body + "\n")
 	}
 	for _, f := range e.funcs {
 		c.WriteString(f.code + "\n\n")
 	}
-	return goFile(design, c.String())
+	return goFile(design, e.gen.resolveDecls(c.String()))
+}
+
+// declare makes the package-level declarations a widget node needs.
+func (e *Emitter) declare(n *doc.Node, ds []decl) {
+	g := e.gen
+	for _, d := range ds {
+		if _, done := g.declNames[d.key]; done {
+			continue
+		}
+		if d.shared {
+			name := g.globalName(d.name)
+			g.declNames[d.key] = name
+			g.shared = append(g.shared, d.code(name))
+			continue
+		}
+		name := g.globalName(e.styleBase(n, false) + d.name)
+		g.declNames[d.key] = name
+		e.declVars = append(e.declVars, ordered{e.key(n, 3), fmt.Sprintf("// %s %s %s.\nvar %s = %s", name, d.doc, e.nameOfNode(n), name, d.code(name))})
+	}
+}
+
+// resolveDecls puts the names of the declarations into code (see declTok).
+func (g *generator) resolveDecls(code string) string {
+	if !strings.Contains(code, "\x03") {
+		return code
+	}
+	parts := strings.Split(code, "\x03")
+	for i := 1; i < len(parts); i += 2 {
+		parts[i] = g.declNames[parts[i]]
+	}
+	return strings.Join(parts, "")
 }
 
 func exportReadme(design, mod string, screens []ExportScreen) string {

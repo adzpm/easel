@@ -22,8 +22,9 @@ var packages = map[string]string{
 	"strings":   "strings",
 	"tea":       "charm.land/bubbletea/v2",
 	"lipgloss":  "charm.land/lipgloss/v2",
-	"list":      "charm.land/lipgloss/v2/list",
-	"table":     "charm.land/lipgloss/v2/table",
+	"time":      "time",
+	"lglist":    "charm.land/lipgloss/v2/list",
+	"lgtable":   "charm.land/lipgloss/v2/table",
 	"tree":      "charm.land/lipgloss/v2/tree",
 	"key":       "charm.land/bubbles/v2/key",
 	"help":      "charm.land/bubbles/v2/help",
@@ -32,6 +33,28 @@ var packages = map[string]string{
 	"textarea":  "charm.land/bubbles/v2/textarea",
 	"textinput": "charm.land/bubbles/v2/textinput",
 	"viewport":  "charm.land/bubbles/v2/viewport",
+	// Bubbles' list and table take the plain names: they are the widgets;
+	// Lip Gloss's static list and table are imported as lglist and
+	// lgtable.
+	"list":       "charm.land/bubbles/v2/list",
+	"table":      "charm.land/bubbles/v2/table",
+	"paginator":  "charm.land/bubbles/v2/paginator",
+	"timer":      "charm.land/bubbles/v2/timer",
+	"stopwatch":  "charm.land/bubbles/v2/stopwatch",
+	"filepicker": "charm.land/bubbles/v2/filepicker",
+}
+
+// ExportPackages lists the import paths generated code can use, outside the
+// standard library: cmd/exportdeps pins their modules for every export.
+func ExportPackages() []string {
+	var out []string
+	for _, p := range packages {
+		if strings.Contains(strings.Split(p, "/")[0], ".") {
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // usedPackages returns the names of the packages code refers to: the X of
