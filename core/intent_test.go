@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -59,6 +60,11 @@ func eachNode(d *doc.Document, fn func(n *doc.Node)) {
 // all its blocks draws them as a plain column of the same width does, at
 // several terminal sizes and after resizes.
 func TestViewportShowsItsBlocksLikeAColumn(t *testing.T) {
+	// On a fake clock: a stopwatch shows the same time in both renders.
+	synctest.Test(t, viewportsLikeColumns)
+}
+
+func viewportsLikeColumns(t *testing.T) {
 	vk := Builtin.Kind("viewport")
 	ck := Builtin.Kind("container")
 	sizes := [][2]int{{80, 24}, {44, 14}, {120, 40}, {30, 9}}
