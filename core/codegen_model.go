@@ -197,16 +197,33 @@ func initFunc(mi *modelInfo, what string) string {
 	return fmt.Sprintf("// Init starts what %s needs: spinner ticks, cursor blinks.\nfunc (m %s) Init() tea.Cmd {\n\treturn tea.Batch(%s)\n}\n", what, mi.typ, strings.Join(mi.inits, ", "))
 }
 
+// afterUpdate returns the statements that follow an Update of a widget,
+// whose Go expression is expr (none for an instance of a component).
+func (e *Emitter) afterUpdate(n *doc.Node, expr string) []string {
+	if n.Kind == "instance" {
+		return nil
+	}
+	k := e.gen.reg.Kind(n.Kind)
+	var out []string
+	for _, st := range k.Widget.impl.afterUpdate(props{node: n, kind: k}) {
+		out = append(out, fill(st, expr, ""))
+	}
+	return out
+}
+
 // updateAllBody writes the statements that pass msg to every field that
 // takes messages other than keys, ending with the return.
-func updateAllBody(mi *modelInfo) string {
+func (e *Emitter) updateAllBody(mi *modelInfo) string {
 	if len(mi.updates) == 1 {
-		f := mi.field[mi.updates[0]]
-		return fmt.Sprintf("var cmd tea.Cmd\n\tm.%[1]s, cmd = m.%[1]s.Update(msg)\n\treturn m, cmd", f)
+		n := mi.updates[0]
+		f := mi.field[n]
+		lines := append([]string{"var cmd tea.Cmd", fmt.Sprintf("m.%[1]s, cmd = m.%[1]s.Update(msg)", f)}, e.afterUpdate(n, "m."+f)...)
+		return strings.Join(append(lines, "return m, cmd"), "\n\t")
 	}
 	lines := []string{fmt.Sprintf("cmds := make([]tea.Cmd, %d)", len(mi.updates))}
 	for i, n := range mi.updates {
 		lines = append(lines, fmt.Sprintf("m.%[1]s, cmds[%[2]d] = m.%[1]s.Update(msg)", mi.field[n], i))
+		lines = append(lines, e.afterUpdate(n, "m."+mi.field[n])...)
 	}
 	lines = append(lines, "return m, tea.Batch(cmds...)")
 	return strings.Join(lines, "\n\t")
@@ -284,7 +301,7 @@ func (e *Emitter) component(c *doc.Component) {
 		b.WriteString(f + "\n")
 	}
 	if len(mi.updates) > 0 {
-		fmt.Fprintf(&b, "// Update passes a message to the component's widgets: each one keeps only\n// the messages meant for it. Keys reach the widget that has the keyboard\n// from the screen, which holds the focus.\nfunc (m %s) Update(msg tea.Msg) (%s, tea.Cmd) {\n\t%s\n}\n\n", mi.typ, mi.typ, updateAllBody(mi))
+		fmt.Fprintf(&b, "// Update passes a message to the component's widgets: each one keeps only\n// the messages meant for it. Keys reach the widget that has the keyboard\n// from the screen, which holds the focus.\nfunc (m %s) Update(msg tea.Msg) (%s, tea.Cmd) {\n\t%s\n}\n\n", mi.typ, mi.typ, e.updateAllBody(mi))
 	}
 	if view != "" {
 		b.WriteString(view + "\n\n")
@@ -777,7 +794,11 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 	if len(stops) > 0 {
 		var cs []string
 		for i, st := range stops {
-			cs = append(cs, fmt.Sprintf("case %d:\n\t\t%[2]s, cmd = %[2]s.Update(msg)", i, stopExpr(st)))
+			c := fmt.Sprintf("case %d:\n\t\t%[2]s, cmd = %[2]s.Update(msg)", i, stopExpr(st))
+			for _, a := range e.afterUpdate(st.node, stopExpr(st)) {
+				c += "\n\t\t" + a
+			}
+			cs = append(cs, c)
 		}
 		fmt.Fprintf(&b, "// updateFocused passes a message to the widget that has the keyboard.\nfunc (m %[1]s) updateFocused(msg tea.Msg) (%[1]s, tea.Cmd) {\n\tvar cmd tea.Cmd\n\tswitch m.focus {\n\t%s\n\t}\n\treturn m, cmd\n}\n\n", t, strings.Join(cs, "\n\t"))
 
@@ -799,7 +820,7 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		fmt.Fprintf(&b, "// takesKey reports whether the widget that has the keyboard keeps a key\n// itself: typed text in an input, or a key of its own key map (a new line\n// in a text area, a scroll in a viewport). The key bindings get the rest.\nfunc (m %s) takesKey(msg tea.KeyPressMsg) bool {\n\tswitch m.focus {\n\t%s\n\t}\n\treturn false\n}\n\n", t, strings.Join(tc, "\n\t"))
 	}
 	if len(mi.updates) > 0 {
-		fmt.Fprintf(&b, "// updateAll passes a message to every widget: each one keeps only the\n// messages meant for it, such as its spinner ticks and cursor blinks.\nfunc (m %[1]s) updateAll(msg tea.Msg) (%[1]s, tea.Cmd) {\n\t%s\n}\n\n", t, updateAllBody(mi))
+		fmt.Fprintf(&b, "// updateAll passes a message to every widget: each one keeps only the\n// messages meant for it, such as its spinner ticks and cursor blinks.\nfunc (m %[1]s) updateAll(msg tea.Msg) (%[1]s, tea.Cmd) {\n\t%s\n}\n\n", t, e.updateAllBody(mi))
 	}
 	if len(stops) > 0 {
 		var blur, cs []string

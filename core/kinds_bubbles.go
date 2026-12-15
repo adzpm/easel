@@ -135,6 +135,7 @@ func registerTextInput(r *Registry) {
 			return ""
 		},
 		update:    func(t *textinput.Model, msg tea.Msg) { *t, _ = t.Update(msg) },
+		after:     textInputAfter,
 		focusFn:   func(t *textinput.Model) { t.Focus() },
 		blurFn:    func(t *textinput.Model) { t.Blur() },
 		focusedFn: func(t *textinput.Model) bool { return t.Focused() },
@@ -184,6 +185,31 @@ func registerTextInput(r *Registry) {
 	})
 }
 
+// textInputAfter refreshes the matched suggestions of an input that has
+// suggestions after each of its updates: Bubbles v2.2.2 does not after a
+// paste, so Tab then panics or completes with a stale suggestion.
+func textInputAfter(p Props) []op[textinput.Model] {
+	if len(suggestionsOf(p)) == 0 {
+		return nil
+	}
+	return []op[textinput.Model]{{
+		code: "// Bubbles v2.2.2 keeps stale suggestions after a paste (Tab panics); drop this once fixed.\n" +
+			"\x00.SetSuggestions(\x00.AvailableSuggestions())",
+		apply: func(t *textinput.Model) { t.SetSuggestions(t.AvailableSuggestions()) },
+	}}
+}
+
+// suggestionsOf returns the non-empty suggestions of a text input.
+func suggestionsOf(p Props) []string {
+	var out []string
+	for _, it := range p.List("suggestions") {
+		if s, _ := it["text"].(string); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func textInputSetup(p Props) []op[textinput.Model] {
 	type T = textinput.Model
 	ops := []op[T]{{code: "textinput.New()", apply: func(t *T) { *t = textinput.New() }}}
@@ -200,13 +226,7 @@ func textInputSetup(p Props) []op[textinput.Model] {
 	if n := p.Int("charLimit"); n > 0 {
 		ops = append(ops, opf(func(t *T) { t.CharLimit = n }, "\x00.CharLimit = %d", n))
 	}
-	var sugg []string
-	for _, it := range p.List("suggestions") {
-		if s, _ := it["text"].(string); s != "" {
-			sugg = append(sugg, s)
-		}
-	}
-	if len(sugg) > 0 {
+	if sugg := suggestionsOf(p); len(sugg) > 0 {
 		ops = append(ops,
 			opf(func(t *T) { t.ShowSuggestions = true }, "\x00.ShowSuggestions = true"),
 			opf(func(t *T) { t.SetSuggestions(sugg) }, "\x00.SetSuggestions(%s)", stringsCode(sugg)))

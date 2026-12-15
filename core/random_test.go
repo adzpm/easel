@@ -357,6 +357,11 @@ func (g *randomDoc) events(d *doc.Document, s *doc.Screen, n int) []Event {
 			out = append(out, Event{Type: "key", Key: eventPool[r.IntN(len(eventPool))]})
 		case x < 15:
 			out = append(out, Event{Type: "paste", Text: g.text(2, 2)})
+			// Paste then Tab: a text input with suggestions must not
+			// complete a stale one (a Bubbles bug the export works around).
+			if r.IntN(2) == 0 {
+				out = append(out, Event{Type: "key", Key: "tab"})
+			}
 		case x < 17:
 			size := sizes[r.IntN(len(sizes))]
 			out = append(out, Event{Type: "resize", Width: size[0], Height: size[1]})

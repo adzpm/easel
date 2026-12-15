@@ -205,7 +205,13 @@ func checkInvariant(t *testing.T, d *doc.Document, extra ...run) {
 // checkRuns generates the project, checks gofmt, vet and build, and runs a
 // test inside it that replays every run against the frames the core drew.
 func checkRuns(t *testing.T, d *doc.Document, runs []run) {
-	ex, err := Generate(Builtin, d)
+	checkRunsWith(t, Builtin, d, runs)
+}
+
+// checkRunsWith is checkRuns with another registry, for tests of the
+// harness itself.
+func checkRunsWith(t *testing.T, reg *Registry, d *doc.Document, runs []run) {
+	ex, err := Generate(reg, d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +241,7 @@ func checkRuns(t *testing.T, d *doc.Document, runs []run) {
 		return ""
 	}
 	for _, r := range runs {
-		app, err := NewApp(Builtin, d, r.start)
+		app, err := NewApp(reg, d, r.start)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -245,7 +251,7 @@ func checkRuns(t *testing.T, d *doc.Document, runs []run) {
 			if err != nil {
 				t.Fatalf("%s: %v", r.name, err)
 			}
-			code, err := eventCode(Builtin, ev, ex)
+			code, err := eventCode(reg, ev, ex)
 			if err != nil {
 				t.Fatalf("%s: %v", r.name, err)
 			}
@@ -284,7 +290,7 @@ func checkRuns(t *testing.T, d *doc.Document, runs []run) {
 	}
 	imports := "\t\"reflect\"\n\t\"testing\"\n\t\"time\"\n\n\ttea \"charm.land/bubbletea/v2\"\n"
 	if ticks {
-		for _, k := range tickKinds(Builtin) {
+		for _, k := range tickKinds(reg) {
 			imports += "\t" + strconv.Quote(k.Widget.Package) + "\n"
 		}
 	}

@@ -62,6 +62,9 @@ type widgetImpl interface {
 	// ticker is non-nil for widgets that move on their own (spinners): Play
 	// mode and the tests send their ticks as messages.
 	ticker() *tickSpec
+	// afterUpdate returns the statements that follow every Update of the
+	// widget, with fieldTok for the field; the runtime applies the same ops.
+	afterUpdate(p Props) []string
 	// ownKeys describes the keys the widget handles itself while it has the
 	// keyboard, or nil.
 	ownKeys() *keyClaim
@@ -164,6 +167,9 @@ type widgetOf[T any] struct {
 	// view draws the widget.
 	view  func(l *Leaf) (code string, apply func(*T) string)
 	ticks *tickSpec
+	// after are the ops that follow every Update of the widget (a
+	// workaround of a Bubbles bug, for instance).
+	after func(p Props) []op[T]
 	// always is set on widgets the layout sizes whatever their box does (a
 	// viewport that hugs takes its content's size).
 	always bool
@@ -245,7 +251,21 @@ func (w *widgetOf[T]) newLive(p Props) live {
 	for _, o := range w.setupOps(p) {
 		o.apply(&l.v)
 	}
+	if w.after != nil {
+		l.after = w.after(p)
+	}
 	return l
+}
+
+func (w *widgetOf[T]) afterUpdate(p Props) []string {
+	if w.after == nil {
+		return nil
+	}
+	var out []string
+	for _, o := range w.after(p) {
+		out = append(out, o.code)
+	}
+	return out
 }
 
 func (w *widgetOf[T]) setup(p Props) []string {
@@ -307,6 +327,7 @@ type liveOf[T any] struct {
 	w       *widgetOf[T]
 	v       T
 	content laidOut
+	after   []op[T] // applied after every update, as the generated code does
 }
 
 func (l *liveOf[T]) laid() *laidOut { return &l.content }
@@ -314,6 +335,9 @@ func (l *liveOf[T]) laid() *laidOut { return &l.content }
 func (l *liveOf[T]) update(msg tea.Msg) {
 	if l.w.update != nil {
 		l.w.update(&l.v, msg)
+	}
+	for _, o := range l.after {
+		o.apply(&l.v)
 	}
 }
 

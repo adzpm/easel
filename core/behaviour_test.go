@@ -4,7 +4,10 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textarea"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/adzpm/easel/core/doc"
 )
@@ -253,19 +256,76 @@ func TestOverlayGivesTheKeyboardBack(t *testing.T) {
 	checkInvariant(t, d, run{name: "overlay focus returns", start: "s", events: seq(open, typed("note"), keys("ctrl+t"), typed("z"), keys("ctrl+t", "tab", "ctrl+t", "ctrl+t"))})
 }
 
-// TestCrashesAreFaithful: a Bubbles bug that panics (a text input with
-// suggestions accepts a stale one after a paste) stops the core at the
-// same step as the program, which panics too.
-func TestCrashesAreFaithful(t *testing.T) {
-	d := mustDoc(t, `{"format":"easel","version":2,"name":"t","screens":[
-		{"id":"s","name":"S","root":{"id":"i","kind":"textinput","props":{"suggestions":[{"text":"ab"}]}}}]}`)
-	events := seq(resize(30, 3), typed("a"), []Event{{Type: "paste", Text: "aaaaaaaa"}}, keys("tab"))
-	app := play(t, d, "s", events)
-	if app.Crash == "" {
-		t.Skip("the Bubbles text input no longer panics here: drop this test")
+// TestStaleSuggestionsAfterPaste: Bubbles v2.2.2 does not refresh a text
+// input's matched suggestions after a paste. The export refreshes them
+// after each update, and so does the core: Tab neither panics nor
+// completes with a stale suggestion.
+func TestStaleSuggestionsAfterPaste(t *testing.T) {
+	input := func(sugg string) *doc.Document {
+		return mustDoc(t, `{"format":"easel","version":2,"name":"t","screens":[
+			{"id":"s","name":"S","root":{"id":"i","kind":"textinput","props":{"suggestions":[{"text":"`+sugg+`"}]}}}]}`)
+	}
+	value := func(app *App) string {
+		return valueOf[textinput.Model](app.byID["s"].model.widgets["i"]).Value()
+	}
+	panics := seq(resize(30, 3), typed("a"), []Event{{Type: "paste", Text: "aaaaaaaa"}}, keys("tab"))
+	app := play(t, input("ab"), "s", panics)
+	if app.Crash != "" || value(app) != "aaaaaaaaa" {
+		t.Fatalf("paste then tab: crash %q, value %q", app.Crash, value(app))
+	}
+	stale := seq(resize(30, 3), typed("a"), []Event{{Type: "paste", Text: "zz"}}, keys("tab"))
+	app = play(t, input("abcd"), "s", stale)
+	if app.Crash != "" || value(app) != "azz" {
+		t.Fatalf("paste then tab: crash %q, value %q (a stale suggestion completes to azzd)", app.Crash, value(app))
 	}
 	if testing.Short() {
 		return
 	}
-	checkInvariant(t, d, run{name: "stale suggestion", start: "s", events: events})
+	checkInvariant(t, input("ab"), run{name: "paste then tab", start: "s", events: panics})
+	checkInvariant(t, input("abcd"), run{name: "stale completion", start: "s", events: seq(stale, typed("b"), keys("tab"))})
+}
+
+// TestCrashesAreFaithful: a widget that panics stops the core at the same
+// step as the program, which panics too. A test kind panics on its first
+// tick, in the core and in its generated code alike.
+func TestCrashesAreFaithful(t *testing.T) {
+	reg := NewRegistry()
+	registerLipgloss(reg)
+	type T = spinner.Model
+	bomb := &widgetOf[T]{
+		setupOps: func(Props) []op[T] { return []op[T]{{code: "spinner.New()", apply: func(t *T) { *t = spinner.New() }}} },
+		update:   func(t *T, msg tea.Msg) { *t, _ = t.Update(msg) },
+		after: func(Props) []op[T] {
+			return []op[T]{{
+				code:  "if \x00.ID() >= 0 {\npanic(\"easel test: this widget panics\")\n}",
+				apply: func(*T) { panic("easel test: this widget panics") },
+			}}
+		},
+		view: func(*Leaf) (string, func(*T) string) { return "\x00.View()", func(t *T) string { return t.View() } },
+	}
+	reg.Register(&Kind{Name: "bomb", Label: "Bomb", Category: "Test", Word: "bomb", Props: sizeProps(Hug, Hug),
+		Widget: &Widget{Package: "charm.land/bubbles/v2/spinner", Type: "spinner.Model", impl: bomb}})
+	registerInstance(reg)
+	d := mustDoc(t, `{"format":"easel","version":2,"name":"t","screens":[
+		{"id":"s","name":"S","root":{"id":"r","kind":"container","children":[{"id":"b","kind":"text"}]}}]}`)
+	d.Screens[0].Root.Children = append(d.Screens[0].Root.Children, &doc.Node{ID: "x", Kind: "bomb"})
+	events := seq(resize(20, 3), keys("a"), []Event{{Type: "paste", Text: "p"}}, []Event{{Type: "tick"}}, resize(30, 4))
+	app, err := NewApp(reg, d, "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range events {
+		msg, err := app.Msg(ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		app.Run(msg)
+	}
+	if app.Crash != "easel test: this widget panics" {
+		t.Fatalf("crash %q", app.Crash)
+	}
+	if testing.Short() {
+		return
+	}
+	checkRunsWith(t, reg, d, []run{{name: "a widget panics", start: "s", events: events}})
 }
