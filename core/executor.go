@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"unsafe"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -83,6 +84,10 @@ func funcName(cmd tea.Cmd) string {
 }
 
 func classify(cmd tea.Cmd) int {
+	if r, ok := routedOf(cmd); ok {
+		// A routed command answers at once when the command it wraps does.
+		return classify(r.cmd)
+	}
 	name := funcName(cmd)
 	for _, table := range [][]struct {
 		name string
@@ -152,3 +157,68 @@ func expand(cmd tea.Cmd, out []tea.Msg, unknown func(string)) []tea.Msg {
 // maxFollowUps bounds the messages one event leads to, against commands that
 // would answer each other forever.
 const maxFollowUps = 1000
+
+// Replies. Some messages a widget's command answers with carry no address
+// (a list's filter matches): Bubble Tea delivers them whenever the command
+// ends, by which time the keyboard, or the screen shown, may have moved on.
+// The runtime and the exported program wrap the commands of such a widget
+// (routed) so that those messages come back addressed to it (replyMsg),
+// whatever has the keyboard when they arrive. The generated code declares
+// the same three things (replyTo, routed, reply), and the executor of the
+// tests sees through a routed command to the one it wraps.
+
+// replyMsg is a reply addressed to the widget whose command gave it: the
+// screen, then the focus path of the widget.
+type replyMsg struct {
+	screen, path string
+	msg          tea.Msg
+}
+
+// routed is a command whose replies go back to one widget.
+type routed struct {
+	screen, path string
+	cmd          tea.Cmd
+	isReply      func(tea.Msg) bool
+}
+
+// routeTo wraps a widget's command so that its replies come back to it.
+func routeTo(screen, path string, isReply func(tea.Msg) bool, cmd tea.Cmd) tea.Cmd {
+	if cmd == nil || isReply == nil {
+		return cmd
+	}
+	return (&routed{screen: screen, path: path, cmd: cmd, isReply: isReply}).run
+}
+
+// run is what the generated routed.run does: it runs the command, addresses
+// a reply, and wraps the commands of a batch or a sequence the same way.
+func (r *routed) run() tea.Msg {
+	msg := r.cmd()
+	if r.isReply(msg) {
+		return replyMsg{screen: r.screen, path: r.path, msg: msg}
+	}
+	if cmds, ok := cmdSlice(msg); ok {
+		v := reflect.ValueOf(msg)
+		out := reflect.MakeSlice(v.Type(), len(cmds), len(cmds))
+		for i, c := range cmds {
+			out.Index(i).Set(reflect.ValueOf(routeTo(r.screen, r.path, r.isReply, c)))
+		}
+		return out.Interface()
+	}
+	return msg
+}
+
+// routedOf returns the routed command a command is, if it is one. A
+// method value is a closure that holds its receiver after its code pointer;
+// the core reads its own type only.
+func routedOf(cmd tea.Cmd) (*routed, bool) {
+	if reflect.ValueOf(cmd).Pointer() != routedRun {
+		return nil, false
+	}
+	type methodValue struct {
+		fn uintptr
+		r  *routed
+	}
+	return (*(**methodValue)(unsafe.Pointer(&cmd))).r, true
+}
+
+var routedRun = reflect.ValueOf((&routed{}).run).Pointer()

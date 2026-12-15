@@ -19,6 +19,7 @@ var packages = map[string]string{
 	"flag":      "flag",
 	"fmt":       "fmt",
 	"math":      "math",
+	"reflect":   "reflect",
 	"os":        "os",
 	"strings":   "strings",
 	"tea":       "charm.land/bubbletea/v2",

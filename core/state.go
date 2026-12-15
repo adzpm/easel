@@ -332,18 +332,25 @@ func (m *modelState) copy() *modelState {
 // updateAll passes a message to every widget that takes messages, as the
 // generated updateAll does (and, in components, Update), and batches their
 // commands in the same order.
-func (m *modelState) updateAll(a *analysis, msg tea.Msg) tea.Cmd {
+func (m *modelState) updateAll(a *analysis, msg tea.Msg, screen string, insts []string) tea.Cmd {
 	var cmds []tea.Cmd
 	for _, n := range m.order {
 		if p, ok := m.parts[n.ID]; ok {
-			cmds = append(cmds, p.updateAll(a, msg))
+			cmds = append(cmds, p.updateAll(a, msg, screen, append(append([]string(nil), insts...), n.ID)))
 			continue
 		}
-		if a.reg.Kind(n.Kind).Widget.impl.updates() {
-			cmds = append(cmds, m.widgets[n.ID].update(msg))
+		if k := a.reg.Kind(n.Kind); k.Widget.impl.updates() {
+			cmds = append(cmds, route(k, screen, doc.FocusPath(insts, n.ID), m.widgets[n.ID].update(msg)))
 		}
 	}
 	return tea.Batch(cmds...)
+}
+
+// route wraps a widget's command so that its replies come back to it (see
+// routed), for kinds that have replies.
+func route(k *Kind, screen, path string, cmd tea.Cmd) tea.Cmd {
+	_, is := k.Widget.impl.replies()
+	return routeTo(screen, path, is, cmd)
 }
 
 // widget finds the running widget of a focus stop.
@@ -427,6 +434,8 @@ type screenState struct {
 	sized bool
 	// clock is set when a widget of the screen reads the clock when drawn.
 	clock bool
+	// replies is set when a widget of the screen has replies (routed).
+	replies bool
 	// handlesKeys is set when the screen has bindings or widgets that take
 	// the keyboard: the app then passes it key presses and pastes.
 	handlesKeys bool
@@ -458,6 +467,7 @@ func (a *analysis) newScreen(s *doc.Screen) *screenState {
 		}
 	}
 	st.sized = a.screenSized(s)
+	st.replies = st.hasReplies()
 	st.clock = a.readsClock(append([]*doc.Node{s.Root}, s.Overlays...)...)
 	for _, o := range s.Overlays {
 		if (props{node: o, kind: a.reg.Kind(o.Kind)}).Bool("hidden") {
@@ -515,19 +525,25 @@ func (s *screenState) copy() *screenState {
 	return &c
 }
 
-// isReply reports whether a message answers the key handling of a widget
-// of the screen's focus order (a list's filter matches): it goes to the
-// widget that has the keyboard.
-func (s *screenState) isReply(msg tea.Msg) bool {
-	if len(s.stops) == 0 {
-		return false
-	}
-	for _, st := range s.stops {
-		if _, is := st.kind.Widget.impl.replies(); is != nil && is(msg) {
-			return true
+// takesReplies reports whether a widget of the screen has replies (see
+// routed): the screen then takes the replies addressed to it.
+func (s *screenState) takesReplies() bool { return s.replies }
+
+// hasReplies computes takesReplies.
+func (s *screenState) hasReplies() bool {
+	takes := false
+	var walk func(m *modelState)
+	walk = func(m *modelState) {
+		for _, n := range m.order {
+			if p, ok := m.parts[n.ID]; ok {
+				walk(p)
+			} else if _, is := s.a.reg.Kind(n.Kind).Widget.impl.replies(); is != nil {
+				takes = true
+			}
 		}
 	}
-	return false
+	walk(s.model)
+	return takes
 }
 
 // send mirrors the generated screen Update, and returns its command.
@@ -545,8 +561,17 @@ func (s *screenState) send(msg tea.Msg) tea.Cmd {
 			return s.updateFocused(msg)
 		}
 	}
-	if s.isReply(msg) {
-		return s.updateFocused(msg)
+	if r, ok := msg.(replyMsg); ok && s.takesReplies() {
+		// A reply goes back to the widget whose command gave it, wherever
+		// the keyboard is.
+		if r.screen != s.screen.ID {
+			return nil
+		}
+		n, w := s.model.widgetAt(r.path)
+		if w == nil {
+			return nil
+		}
+		return route(s.a.reg.Kind(n.Kind), r.screen, r.path, w.update(r.msg))
 	}
 	if evs := s.eventsOf(msg); evs != nil {
 		// The message of an event (a timer's timeout) runs its binding; the
@@ -558,7 +583,7 @@ func (s *screenState) send(msg tea.Msg) tea.Cmd {
 		}
 		return nil
 	}
-	return s.model.updateAll(s.a, msg)
+	return s.model.updateAll(s.a, msg, s.screen.ID, nil)
 }
 
 // takesWheel reports whether a widget of the focus order takes the mouse
@@ -695,8 +720,9 @@ func (s *screenState) updateFocused(msg tea.Msg) tea.Cmd {
 	if s.focus < 0 {
 		return nil
 	}
-	w := s.model.widget(s.stops[s.focus])
-	cmd := w.update(msg)
+	st := s.stops[s.focus]
+	w := s.model.widget(st)
+	cmd := route(st.kind, s.screen.ID, st.path, w.update(msg))
 	for _, e := range s.events {
 		if e.ev.trigger == onAfter && e.stop == s.focus && e.ev.fires(w, msg) {
 			return tea.Batch(cmd, s.run(e.b.b))
@@ -896,11 +922,7 @@ func (app *App) Send(msg tea.Msg) (cmd tea.Cmd) {
 		// answers with its entries, which every screen gets.
 		cmd = app.broadcast(app.files.answer(msg))
 	default:
-		if app.isReply(msg) {
-			cmd = app.updateScreen(msg)
-		} else {
-			cmd = app.broadcast(msg)
-		}
+		cmd = app.broadcast(msg)
 	}
 	// Every message reaches the screen shown, which the app then sizes, as
 	// the generated one does. Other screens are never laid out or drawn.
@@ -932,16 +954,6 @@ func (app *App) broadcast(msg tea.Msg) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// isReply reports whether a message answers the key handling of a widget
-// on any screen (see screenState.isReply).
-func (app *App) isReply(msg tea.Msg) bool {
-	for _, s := range app.screens {
-		if s.isReply(msg) {
-			return true
-		}
-	}
-	return false
-}
 
 // Run sends a message, then the messages its commands lead to (see
 // executor.go), until there are none, the program quits or crashes.

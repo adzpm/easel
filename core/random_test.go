@@ -491,7 +491,7 @@ func (g *randomDoc) events(d *doc.Document, s *doc.Screen, n int) []Event {
 func (g *randomDoc) randomRuns(d *doc.Document, n int) []run {
 	var out []run
 	for _, s := range d.Screens {
-		out = append(out, run{name: s.Name + " random", start: s.ID, events: g.events(d, s, n)})
+		out = append(out, run{name: s.Name + " random", start: s.ID, events: g.events(d, s, n), hold: holdSome(uint64(g.next))})
 	}
 	return out
 }

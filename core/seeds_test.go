@@ -57,7 +57,9 @@ func TestInvariantSeeds(t *testing.T) {
 						evs[j] = Event{Type: "resize", Width: 1 + r.IntN(12), Height: 1 + r.IntN(6)}
 					}
 				}
-				runs = append(runs, run{name: s.Name + " sweep", start: s.ID, events: evs})
+				// Replies arrive up to three inputs late, as they can in Bubble
+				// Tea, where commands run in goroutines.
+				runs = append(runs, run{name: s.Name + " sweep", start: s.ID, events: evs, hold: holdSome(seed*131 + uint64(len(runs)))})
 			}
 			checkRuns(t, d, runs)
 		})

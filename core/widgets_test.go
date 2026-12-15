@@ -308,3 +308,38 @@ func TestEventBindingsAreChecked(t *testing.T) {
 		}
 	}
 }
+
+// TestRepliesGoBackToTheirWidget: a list's filter matches arrive after the
+// keys that follow them (Bubble Tea runs the filter in a goroutine), and
+// still go to the list that asked, not to the one that has the keyboard
+// now, nor to a list on the screen shown since. Two lists of the second
+// screen and of the first hold applied filters, so a reply that went to
+// them would show.
+func TestRepliesGoBackToTheirWidget(t *testing.T) {
+	d := loadDocs(t, "testdata/twolists.json")["twolists"]
+	// Filter B and C (k, z) and apply; filter A (c); the replies come two
+	// inputs late.
+	filterBC := seq(resize(64, 18), keys("tab", "/", "k", "enter"), keys("f2", "/", "z", "enter", "f3"), keys("tab"))
+	runs := []run{
+		{name: "a reply after the keyboard moved", start: "s_main", hold: holdAll(2),
+			events: seq(filterBC, keys("/", "c", "enter", "tab", "enter", "down", "tab", "enter", "esc"))},
+		{name: "a reply after the screen changed", start: "s_main", hold: holdAll(2),
+			events: seq(filterBC, keys("/", "c", "enter", "f2", "down", "enter", "f3", "enter", "tab", "enter"))},
+		{name: "replies one input late, typing on", start: "s_main", hold: holdAll(1),
+			events: seq(resize(64, 18), keys("/"), typed("bwo"), keys("backspace", "tab", "/"), typed("a"), keys("enter", "tab", "enter"))},
+	}
+	if !testing.Short() {
+		checkRuns(t, d, runs)
+	}
+	// What it means, in the core: A filters (only the "c" items), B keeps
+	// its own filter.
+	app := play(t, d, "s_main", seq(filterBC, keys("/", "c", "enter", "tab")))
+	list := func(id string) *list.Model {
+		return valueOf[list.Model](app.byID["s_main"].model.widgets[id])
+	}
+	for _, it := range list("n_b").VisibleItems() {
+		if !strings.HasPrefix(it.FilterValue(), "BANANA") {
+			t.Fatalf("B shows %q", it.FilterValue())
+		}
+	}
+}

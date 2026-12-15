@@ -1,0 +1,314 @@
+{
+ "format": "easel",
+ "version": 3,
+ "name": "Two lists",
+ "module": "example.com/twolists",
+ "keys": [
+  {
+   "id": "k_quit",
+   "name": "Quit",
+   "keys": [
+    "ctrl+c"
+   ],
+   "help": "quit",
+   "action": "quit"
+  },
+  {
+   "id": "k_next",
+   "name": "Next",
+   "keys": [
+    "tab"
+   ],
+   "action": "focusNext"
+  }
+ ],
+ "screens": [
+  {
+   "id": "s_main",
+   "name": "Main",
+   "keys": [
+    {
+     "id": "k_pa",
+     "name": "Pick A",
+     "event": {
+      "path": "n_a",
+      "name": "chosen"
+     },
+     "action": "none"
+    },
+    {
+     "id": "k_pb",
+     "name": "Pick B",
+     "event": {
+      "path": "n_b",
+      "name": "chosen"
+     },
+     "action": "none"
+    },
+    {
+     "id": "k_other",
+     "name": "Other",
+     "keys": [
+      "f2"
+     ],
+     "action": "screen",
+     "target": "s_other"
+    }
+   ],
+   "root": {
+    "id": "n_root",
+    "kind": "container",
+    "props": {
+     "direction": "row",
+     "gap": 2,
+     "width": {
+      "mode": "fill"
+     },
+     "height": {
+      "mode": "fill"
+     }
+    },
+    "children": [
+     {
+      "id": "n_a",
+      "kind": "itemlist",
+      "name": "Apples",
+      "props": {
+       "title": "Apples",
+       "width": {
+        "mode": "fixed",
+        "value": 28
+       },
+       "height": {
+        "mode": "fixed",
+        "value": 14
+       },
+       "showDescription": false,
+       "items": [
+        {
+         "title": "APPLE000 aword",
+         "description": "APPLE item 0"
+        },
+        {
+         "title": "APPLE001 bword",
+         "description": "APPLE item 1"
+        },
+        {
+         "title": "APPLE002 cword",
+         "description": "APPLE item 2"
+        },
+        {
+         "title": "APPLE003 dword",
+         "description": "APPLE item 3"
+        },
+        {
+         "title": "APPLE004 eword",
+         "description": "APPLE item 4"
+        },
+        {
+         "title": "APPLE005 fword",
+         "description": "APPLE item 5"
+        },
+        {
+         "title": "APPLE006 gword",
+         "description": "APPLE item 6"
+        },
+        {
+         "title": "APPLE007 hword",
+         "description": "APPLE item 7"
+        },
+        {
+         "title": "APPLE008 iword",
+         "description": "APPLE item 8"
+        },
+        {
+         "title": "APPLE009 jword",
+         "description": "APPLE item 9"
+        },
+        {
+         "title": "APPLE010 kword",
+         "description": "APPLE item 10"
+        },
+        {
+         "title": "APPLE011 lword",
+         "description": "APPLE item 11"
+        }
+       ]
+      }
+     },
+     {
+      "id": "n_b",
+      "kind": "itemlist",
+      "name": "Bananas",
+      "props": {
+       "title": "Bananas",
+       "width": {
+        "mode": "fixed",
+        "value": 28
+       },
+       "height": {
+        "mode": "fixed",
+        "value": 14
+       },
+       "showDescription": false,
+       "items": [
+        {
+         "title": "BANANA000 aword",
+         "description": "BANANA item 0"
+        },
+        {
+         "title": "BANANA001 bword",
+         "description": "BANANA item 1"
+        },
+        {
+         "title": "BANANA002 cword",
+         "description": "BANANA item 2"
+        },
+        {
+         "title": "BANANA003 dword",
+         "description": "BANANA item 3"
+        },
+        {
+         "title": "BANANA004 eword",
+         "description": "BANANA item 4"
+        },
+        {
+         "title": "BANANA005 fword",
+         "description": "BANANA item 5"
+        },
+        {
+         "title": "BANANA006 gword",
+         "description": "BANANA item 6"
+        },
+        {
+         "title": "BANANA007 hword",
+         "description": "BANANA item 7"
+        },
+        {
+         "title": "BANANA008 iword",
+         "description": "BANANA item 8"
+        },
+        {
+         "title": "BANANA009 jword",
+         "description": "BANANA item 9"
+        },
+        {
+         "title": "BANANA010 kword",
+         "description": "BANANA item 10"
+        },
+        {
+         "title": "BANANA011 lword",
+         "description": "BANANA item 11"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "s_other",
+   "name": "Other",
+   "keys": [
+    {
+     "id": "k_back",
+     "name": "Back",
+     "keys": [
+      "f3"
+     ],
+     "action": "back"
+    },
+    {
+     "id": "k_pc",
+     "name": "Pick C",
+     "event": {
+      "path": "n_c",
+      "name": "chosen"
+     },
+     "action": "none"
+    }
+   ],
+   "root": {
+    "id": "n_oroot",
+    "kind": "container",
+    "props": {
+     "width": {
+      "mode": "fill"
+     },
+     "height": {
+      "mode": "fill"
+     }
+    },
+    "children": [
+     {
+      "id": "n_c",
+      "kind": "itemlist",
+      "name": "Cherries",
+      "props": {
+       "title": "Cherries",
+       "width": {
+        "mode": "fixed",
+        "value": 28
+       },
+       "height": {
+        "mode": "fixed",
+        "value": 14
+       },
+       "showDescription": false,
+       "items": [
+        {
+         "title": "CHERRIE000 aword",
+         "description": "CHERRIE item 0"
+        },
+        {
+         "title": "CHERRIE001 bword",
+         "description": "CHERRIE item 1"
+        },
+        {
+         "title": "CHERRIE002 cword",
+         "description": "CHERRIE item 2"
+        },
+        {
+         "title": "CHERRIE003 dword",
+         "description": "CHERRIE item 3"
+        },
+        {
+         "title": "CHERRIE004 eword",
+         "description": "CHERRIE item 4"
+        },
+        {
+         "title": "CHERRIE005 fword",
+         "description": "CHERRIE item 5"
+        },
+        {
+         "title": "CHERRIE006 gword",
+         "description": "CHERRIE item 6"
+        },
+        {
+         "title": "CHERRIE007 hword",
+         "description": "CHERRIE item 7"
+        },
+        {
+         "title": "CHERRIE008 iword",
+         "description": "CHERRIE item 8"
+        },
+        {
+         "title": "CHERRIE009 jword",
+         "description": "CHERRIE item 9"
+        },
+        {
+         "title": "CHERRIE010 kword",
+         "description": "CHERRIE item 10"
+        },
+        {
+         "title": "CHERRIE011 lword",
+         "description": "CHERRIE item 11"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

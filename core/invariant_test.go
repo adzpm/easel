@@ -195,6 +195,20 @@ type run struct {
 	name   string
 	start  string
 	events []Event
+	// hold, when set, tells for each reply a widget's command gives (see
+	// routed) how many inputs pass before it arrives: Bubble Tea runs
+	// commands in goroutines, so a reply can come after the keys that
+	// follow it. Other messages that answer at once arrive in order.
+	hold func() int
+}
+
+// holdAll holds every reply past n inputs.
+func holdAll(n int) func() int { return func() int { return n } }
+
+// holdSome holds replies past up to three inputs, at random.
+func holdSome(seed uint64) func() int {
+	r := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+	return func() int { return r.IntN(4) }
 }
 
 // sizeRuns resizes each screen through every invariant size: the stage 1
@@ -253,6 +267,19 @@ func checkRunsWith(t *testing.T, reg *Registry, d *doc.Document, runs []run) {
 	for _, f := range files.sampleList() {
 		fmt.Fprintf(&fileList, "\t{%q, %d},\n", f.path, f.size)
 	}
+	// A routed command (replyTo) answers at once when the command it wraps
+	// does: a method value holds its receiver after its code pointer.
+	routedKind := ""
+	if routed := ex.decls["routed"]; routed != "" {
+		routedKind = `
+	if ptr == reflect.ValueOf(` + routed + `{}.run).Pointer() {
+		r := (*struct {
+			fn uintptr
+			r  ` + routed + `
+		})(*(*unsafe.Pointer)(unsafe.Pointer(&cmd))).r
+		return easel_kind(r.cmd)
+	}`
+	}
 	var kinds strings.Builder
 	for _, c := range commandKinds {
 		fmt.Fprintf(&kinds, "\t{%q, %d},\n", c.name, c.kind)
@@ -261,6 +288,7 @@ func checkRunsWith(t *testing.T, reg *Registry, d *doc.Document, runs []run) {
 	msg   func(a app) tea.Msg // the message of an event; nil for one a command gave
 	sleep time.Duration       // the time that passes before the event
 	typ   string              // the type of the message a command gave
+	at    int                 // its place among those the program still has
 	want  string              // the view once the message is handled
 	quit  bool                // the core quit on this message
 	crash bool                // a widget panics on this message, in the core too
@@ -305,7 +333,7 @@ func easel_kind(cmd tea.Cmd) (string, int) {
 	ptr := reflect.ValueOf(cmd).Pointer()
 	if ptr == reflect.ValueOf(showScreen(0)).Pointer() || ptr == reflect.ValueOf(goBack).Pointer() {
 		return "", 1
-	}
+	}` + routedKind + `
 	name := runtime.FuncForPC(ptr).Name()
 	for _, c := range easel_commands {
 		if name == c.name || (c.name[len(c.name)-1] == '.' || c.name[len(c.name)-1] == '[') && len(name) > len(c.name) && name[:len(c.name)] == c.name {
@@ -390,18 +418,17 @@ func TestEaselBehaviour(t *testing.T) {
 			for i, s := range r.steps {
 				var msg tea.Msg
 				if s.msg != nil {
-					if len(queue) > 0 {
-						t.Errorf("%s: before step %d the program still has a %T to handle; the core had none", r.name, i+1, queue[0])
-						break
-					}
+					// Messages the commands gave may still be on their way: the
+					// core holds some replies past later inputs.
 					time.Sleep(s.sleep)
 					msg = s.msg(m.(app))
 				} else {
-					if len(queue) == 0 {
+					if s.at >= len(queue) {
 						t.Errorf("%s: step %d: the core handled a %s that the program's commands did not give", r.name, i+1, s.typ)
 						break
 					}
-					msg, queue = queue[0], queue[1:]
+					msg = queue[s.at]
+					queue = append(queue[:s.at:s.at], queue[s.at+1:]...)
 					if got := fmt.Sprintf("%T", msg); got != s.typ {
 						t.Errorf("%s: step %d: the program's commands gave a %s, the core's a %s", r.name, i+1, got, s.typ)
 						break
@@ -471,7 +498,7 @@ func TestEaselBehaviour(t *testing.T) {
 // harnessPackages are the packages the generated test can use, by name.
 var harnessPackages = map[string]string{
 	"fmt": "fmt", "os": "os", "path": "path", "reflect": "reflect", "runtime": "runtime", "testing": "testing",
-	"synctest": "testing/synctest", "time": "time", "tea": "charm.land/bubbletea/v2",
+	"synctest": "testing/synctest", "time": "time", "unsafe": "unsafe", "tea": "charm.land/bubbletea/v2",
 	"spinner": "charm.land/bubbles/v2/spinner", "timer": "charm.land/bubbles/v2/timer", "stopwatch": "charm.land/bubbles/v2/stopwatch",
 }
 
@@ -509,8 +536,10 @@ func harnessFile(t *testing.T, code string) string {
 
 // typeName is the type of a message as the generated program writes it
 // (fmt's %T): the core's own messages stand for the program's.
-func typeName(app *App, msg tea.Msg) string {
+func typeName(app *App, ex *Export, msg tea.Msg) string {
 	switch m := msg.(type) {
+	case replyMsg:
+		return "main." + ex.decls["reply"]
 	case readRequest:
 		if app.files.answer(m).(pickerDirMsg).err != nil {
 			return "filepicker.errorMsg"
@@ -542,11 +571,27 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 			}
 			fmt.Fprintf(&cases, "\t{%q, %s, []easel_step{\n", r.name, consts[r.start])
 			stopped := false
+			// The messages the commands gave, in the order they were given:
+			// wait is how many more inputs pass before a held reply arrives.
+			type pending struct {
+				msg  tea.Msg
+				wait int
+			}
+			var queue []pending
+			add := func(cmd tea.Cmd) {
+				for _, m := range app.expand(cmd, nil) {
+					p := pending{msg: m}
+					if _, reply := m.(replyMsg); reply && r.hold != nil {
+						p.wait = r.hold()
+					}
+					queue = append(queue, p)
+				}
+			}
 			// deliver handles one message and writes its step: code is the Go
-			// of an event's message, "" for one a command gave.
-			var queue []tea.Msg
-			deliver := func(msg tea.Msg, code string, sleep time.Duration) {
-				head := "typ: " + strconv.Quote(typeName(app, msg))
+			// of an event's message, "" for one a command gave, which is the
+			// one at place at among those the program still has.
+			deliver := func(msg tea.Msg, code string, sleep time.Duration, at int) {
+				head := fmt.Sprintf("typ: %q, at: %d", typeName(app, ex, msg), at)
 				if code != "" {
 					head = "msg: func(a app) tea.Msg { return " + code + " }"
 					if sleep > 0 {
@@ -573,19 +618,30 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 					t.Fatal(err)
 				}
 				fmt.Fprintf(&cases, "\t\t{%s, want: %s},\n", head, strconv.Quote(res.View))
-				queue = app.expand(cmd, queue)
+				add(cmd)
 			}
+			// drain delivers the messages that are due, in order.
 			drain := func() {
-				for n := 0; len(queue) > 0 && !stopped; n++ {
+				for n := 0; !stopped; n++ {
 					if n > maxFollowUps {
 						t.Fatalf("%s: the commands never stop answering", r.name)
 					}
-					msg := queue[0]
-					queue = queue[1:]
-					deliver(msg, "", 0)
+					at := -1
+					for i, p := range queue {
+						if p.wait == 0 {
+							at = i
+							break
+						}
+					}
+					if at < 0 {
+						return
+					}
+					msg := queue[at].msg
+					queue = append(queue[:at:at], queue[at+1:]...)
+					deliver(msg, "", 0, at)
 				}
 			}
-			queue = app.expand(app.Init(), nil)
+			add(app.Init())
 			drain()
 			for _, ev := range r.events {
 				if stopped {
@@ -604,15 +660,26 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 					if stopped {
 						break
 					}
+					// An input passes: held replies come nearer.
+					for j := range queue {
+						if queue[j].wait > 0 {
+							queue[j].wait--
+						}
+					}
 					if i == 0 && sleep > 0 {
 						time.Sleep(sleep)
 					} else {
 						sleep = 0
 					}
-					deliver(msg, codes[i], sleep)
+					deliver(msg, codes[i], sleep, 0)
 					drain()
 				}
 			}
+			// At the end, what is still held arrives.
+			for j := range queue {
+				queue[j].wait = 0
+			}
+			drain()
 			cases.WriteString("\t}},\n")
 		}
 	})

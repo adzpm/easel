@@ -34,7 +34,7 @@ type modelInfo struct {
 // models, which the names made from blocks must not take.
 var (
 	screenMembers = []string{"width", "height", "focus", "Init", "Update", "View", "keyPress", "updateFocused", "updateAll",
-		"setFocus", "focusNext", "focusPrev", "takesKey", "onScreen", "resize", "wheel"}
+		"setFocus", "focusNext", "focusPrev", "takesKey", "onScreen", "resize", "wheel", "takeReply"}
 	compMembers = []string{"Init", "Update", "View", "Resize"}
 )
 
@@ -221,20 +221,67 @@ func (e *Emitter) afterUpdate(n *doc.Node, expr string) []string {
 
 // updateAllBody writes the statements that pass msg to every field that
 // takes messages other than keys, ending with the return.
-func (e *Emitter) updateAllBody(mi *modelInfo) string {
+func (e *Emitter) updateAllBody(mi *modelInfo, prefix string) string {
 	if len(mi.updates) == 1 {
 		n := mi.updates[0]
 		f := mi.field[n]
 		lines := append([]string{"var cmd tea.Cmd", fmt.Sprintf("m.%[1]s, cmd = m.%[1]s.Update(msg)", f)}, e.afterUpdate(n, "m."+f)...)
+		if e.gen.hasReplies(n) {
+			lines = append(lines, "cmd = "+e.gen.useReplies()+"("+strconv.Quote(prefix+f)+", cmd)")
+		}
 		return strings.Join(append(lines, "return m, cmd"), "\n\t")
 	}
 	lines := []string{fmt.Sprintf("cmds := make([]tea.Cmd, %d)", len(mi.updates))}
 	for i, n := range mi.updates {
 		lines = append(lines, fmt.Sprintf("m.%[1]s, cmds[%[2]d] = m.%[1]s.Update(msg)", mi.field[n], i))
 		lines = append(lines, e.afterUpdate(n, "m."+mi.field[n])...)
+		if e.gen.hasReplies(n) {
+			lines = append(lines, fmt.Sprintf("cmds[%d] = %s(%s, cmds[%[1]d])", i, e.gen.useReplies(), strconv.Quote(prefix+mi.field[n])))
+		}
 	}
 	lines = append(lines, "return m, tea.Batch(cmds...)")
 	return strings.Join(lines, "\n\t")
+}
+
+// hasReplies reports whether a widget, or a component placed by an
+// instance, has replies (see replyTo).
+func (g *generator) hasReplies(n *doc.Node) bool {
+	if n.Kind == "instance" {
+		c := g.doc.Component(instanceRef(n))
+		for _, w := range g.a.widgetNodes(c.Root) {
+			if g.hasReplies(w) {
+				return true
+			}
+		}
+		return false
+	}
+	types, _ := g.reg.Kind(n.Kind).Widget.impl.replies()
+	return len(types) > 0
+}
+
+// replyCases are the cases of a screen's takeReply: the widgets with
+// replies of a model, by address, through its stateful components.
+func (e *Emitter) replyCases(mi *modelInfo, prefix string, path []string) []string {
+	var out []string
+	for _, n := range mi.nodes {
+		f := mi.field[n]
+		expr := "m." + strings.Join(append(append([]string(nil), path...), f), ".")
+		addr := prefix + "." + f
+		if n.Kind == "instance" {
+			out = append(out, e.replyCases(e.gen.compModel[instanceRef(n)], addr, append(append([]string(nil), path...), f))...)
+			continue
+		}
+		if !e.gen.hasReplies(n) {
+			continue
+		}
+		c := fmt.Sprintf("case %s:\n%s, cmd = %[2]s.Update(msg.msg)", strconv.Quote(addr), expr)
+		for _, a := range e.afterUpdate(n, expr) {
+			c += "\n" + a
+		}
+		c += "\ncmd = " + e.gen.useReplies() + "(" + strconv.Quote(addr) + ", cmd)"
+		out = append(out, c)
+	}
+	return out
 }
 
 // component writes a user component: a function when it holds no widgets,
@@ -309,7 +356,7 @@ func (e *Emitter) component(c *doc.Component) {
 		b.WriteString(f + "\n")
 	}
 	if len(mi.updates) > 0 {
-		fmt.Fprintf(&b, "// Update passes a message to the component's widgets: each one keeps only\n// the messages meant for it. Keys reach the widget that has the keyboard\n// from the screen, which holds the focus.\nfunc (m %s) Update(msg tea.Msg) (%s, tea.Cmd) {\n\t%s\n}\n\n", mi.typ, mi.typ, e.updateAllBody(mi))
+		fmt.Fprintf(&b, "// Update passes a message to the component's widgets: each one keeps only\n// the messages meant for it. Keys reach the widget that has the keyboard\n// from the screen, which holds the focus.\nfunc (m %s) Update(msg tea.Msg) (%s, tea.Cmd) {\n\t%s\n}\n\n", mi.typ, mi.typ, e.updateAllBody(mi, ""))
 	}
 	if view != "" {
 		b.WriteString(view + "\n\n")
@@ -480,9 +527,9 @@ type screenGen struct {
 	sized  bool // it has resize
 	ctrlC  bool // one of its bindings uses ctrl+c
 	stopsN int
-	// replies are the types of the messages that answer the key handling
-	// of its widgets (a list's filter matches): they go to the screen shown.
-	replies []string
+	// takeReply is the screen's takeReply method, if a widget of it has
+	// replies (see replyTo).
+	takeReply string
 	// wheel is set when a widget of its focus order takes the mouse wheel.
 	wheel bool
 }
@@ -714,18 +761,18 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 	sg.takes = len(stops) > 0
 	sg.focus = len(stops) > 0
 	sg.stopsN = len(stops)
-	sg.replies = replyTypes(stops)
 	var cases []string
 	cases = append(cases, "case tea.WindowSizeMsg:\n\t\tm.width, m.height = msg.Width, msg.Height")
 	if sg.keys {
 		cases = append(cases, "case tea.KeyPressMsg:\n\t\tm, cmd = m.keyPress(msg)")
 	}
 	if len(stops) > 0 {
-		c := "case " + strings.Join(append([]string{"tea.PasteMsg"}, sg.replies...), ", ") + ":"
-		if len(sg.replies) > 0 {
-			c = "// A list's filter matches answer the keys it was given: they go to\n\t// the widget that has the keyboard.\n\t" + c
-		}
-		cases = append(cases, c+"\n\t\tm, cmd = m.updateFocused(msg)")
+		cases = append(cases, "case tea.PasteMsg:\n\t\tm, cmd = m.updateFocused(msg)")
+	}
+	if replyCases := e.replyCases(mi, e.base, nil); len(replyCases) > 0 {
+		cases = append(cases, "case "+declTok("reply")+":\n\t\tm, cmd = m.takeReply(msg)")
+		sg.takeReply = fmt.Sprintf("// takeReply passes a widget the reply its command answered with, by the\n// address "+declTok("replyTo")+" gave it, wherever the keyboard is.\nfunc (m %[1]s) takeReply(msg %[2]s) (%[1]s, tea.Cmd) {\n\tvar cmd tea.Cmd\n\tswitch msg.to {\n\t%[3]s\n\t}\n\treturn m, cmd\n}\n\n",
+			t, declTok("reply"), strings.Join(replyCases, "\n\t"))
 	}
 	// The mouse wheel scrolls the widget that has the keyboard.
 	var wheelCases []string
@@ -877,6 +924,9 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 			for _, a := range e.afterUpdate(st.node, stopExpr(st)) {
 				c += "\n\t\t" + a
 			}
+			if e.gen.hasReplies(st.node) {
+				c += "\n\t\tcmd = " + e.gen.useReplies() + "(" + strconv.Quote(e.base+"."+strings.TrimPrefix(stopExpr(st), "m.")) + ", cmd)"
+			}
 			// The events that follow an update (a file picker's selection).
 			for _, ev := range evs {
 				if ev.ev.trigger != onAfter || ev.stop != i {
@@ -920,7 +970,7 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		fmt.Fprintf(&b, "// takesKey reports whether the widget that has the keyboard keeps a key\n// itself: typed text in an input, a key of its own key map (a new line\n// in a text area, a scroll in a viewport) or the key of one of its events.\n// The key bindings get the rest.\nfunc (m %s) takesKey(msg tea.KeyPressMsg) bool {\n\tswitch m.focus {\n\t%s\n\t}\n\treturn false\n}\n\n", t, strings.Join(tc, "\n\t"))
 	}
 	if len(mi.updates) > 0 {
-		fmt.Fprintf(&b, "// updateAll passes a message to every widget: each one keeps only the\n// messages meant for it, such as its spinner ticks and cursor blinks.\nfunc (m %[1]s) updateAll(msg tea.Msg) (%[1]s, tea.Cmd) {\n\t%s\n}\n\n", t, e.updateAllBody(mi))
+		fmt.Fprintf(&b, "// updateAll passes a message to every widget: each one keeps only the\n// messages meant for it, such as its spinner ticks and cursor blinks.\nfunc (m %[1]s) updateAll(msg tea.Msg) (%[1]s, tea.Cmd) {\n\t%s\n}\n\n", t, e.updateAllBody(mi, e.base+"."))
 	}
 	if len(stops) > 0 {
 		var blur, cs []string
@@ -972,6 +1022,7 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		fmt.Fprintf(&b, "// %s shows or hides the overlay %s. Shown, it takes the keyboard;\n// hidden, it gives the keyboard back to the widget that had it before, or\n// to the next one on screen.\nfunc (m *%s) %s() tea.Cmd {\n\tm.%[5]s = !m.%[5]s\n\tif m.%[5]s {\n\t\tm.%[8]s = m.focus\n\t\treturn m.setFocus(%[6]d, 1)\n\t}\n\tswitch m.focus {\n\tcase %[7]s:\n\t\tif m.%[8]s < 0 {\n\t\t\treturn m.setFocus(m.focus+1, 1)\n\t\t}\n\t\treturn m.setFocus(m.%[8]s, 1)\n\t}\n\treturn nil\n}\n\n",
 			f, e.overlayName(o), t, f, mi.show[o], idx[0], strings.Join(cases, ", "), ret[o])
 	}
+	b.WriteString(sg.takeReply)
 	if sg.wheel {
 		fmt.Fprintf(&b, "// wheel scrolls the widget that has the keyboard with the mouse wheel.\nfunc (m %[1]s) wheel(msg tea.MouseWheelMsg) (%[1]s, tea.Cmd) {\n\tvar cmd tea.Cmd\n\tswitch m.focus {\n\t%s\n\t}\n\treturn m, cmd\n}\n\n", t, strings.Join(wheelCases, "\n\t"))
 	}
@@ -1126,16 +1177,6 @@ func goBack() tea.Msg {
 	if anyWheel {
 		wheelCase = "\n\tcase tea.MouseWheelMsg:\n\t\ta, cmd = a.wheel(msg)"
 	}
-	var appReplies []string
-	seenReply := map[string]bool{}
-	for _, s := range screens {
-		for _, r := range s.replies {
-			if !seenReply[r] {
-				seenReply[r] = true
-				appReplies = append(appReplies, r)
-			}
-		}
-	}
 	resizeCall := ""
 	if anySized {
 		resizeCall = "\ta.resize()\n"
@@ -1160,7 +1201,7 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 %s	return a, cmd
 }
 
-`, strings.Join(append([]string{"tea.PasteMsg"}, appReplies...), ", "), wheelCase, all, resizeCall)
+`, "tea.PasteMsg", wheelCase, all, resizeCall)
 
 	// keyPress
 	var body []string
@@ -1331,22 +1372,6 @@ func screenFieldOf(screens []*screenGen, id string) string {
 	return ""
 }
 
-// replyTypes are the Go types of the messages that answer the key handling
-// of the widgets of a focus order (see widgetImpl.replies), each once.
-func replyTypes(stops []focusStop) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, st := range stops {
-		types, _ := st.kind.Widget.impl.replies()
-		for _, t := range types {
-			if !seen[t] {
-				seen[t] = true
-				out = append(out, t)
-			}
-		}
-	}
-	return out
-}
 
 // stopExprOf is the Go expression of a widget of a screen model, through
 // the stateful components that lead to it.

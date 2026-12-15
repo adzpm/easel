@@ -44,6 +44,9 @@ type Export struct {
 	// widgets maps a screen ID and a widget's path (as FocusPath writes it)
 	// to the widget's Go expression from the app value a, for tests.
 	widgets map[string]widgetRef
+	// decls are the names of the package-level declarations by key, for
+	// tests (the reply type, the routed command).
+	decls map[string]string
 }
 
 // widgetRef is a widget of an export: its kind and its Go expression.
@@ -139,7 +142,7 @@ func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Expor
 		g.global[name] = true
 	}
 	mod := moduleName(d)
-	ex := &Export{Module: mod, styleOf: g.styleOf, widgets: g.widgets}
+	ex := &Export{Module: mod, styleOf: g.styleOf, widgets: g.widgets, decls: g.declNames}
 
 	// Component and screen prefixes first, so every file knows them. The
 	// prefixes are unique among themselves; the names made from them are
@@ -204,7 +207,7 @@ func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Expor
 		return nil, nil, err
 	}
 	if len(g.shared) > 0 {
-		src, err := goFile(d.Name, "// The types the widgets of the screens share.\n\n"+strings.Join(g.shared, "\n"))
+		src, err := goFile(d.Name, g.resolveDecls("// The types the widgets of the screens share.\n\n"+strings.Join(g.shared, "\n")))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -292,7 +295,7 @@ var reserved = func() map[string]bool {
 		int32 int64 iota len make max min new nil panic print println real recover rune string true uint uint8
 		uint16 uint32 uint64 uintptr
 		lipgloss tea list table tree strings fmt os flag key help progress spinner textarea textinput viewport
-		lglist lgtable time math paginator timer stopwatch filepicker
+		lglist lgtable time math reflect paginator timer stopwatch filepicker
 		m w h width height rest stretch base view layers`) {
 		m[w] = true
 	}
@@ -1346,6 +1349,92 @@ func fillSource(fn, name string) string {
 		}
 	}
 	panic("easel: core/fill has no " + fn)
+}
+
+// useReplies declares, once, what routes the replies of widgets back to
+// them (see routed in executor.go): the reply type, the routed command and
+// replyTo, which it returns the token of.
+func (g *generator) useReplies() string {
+	if _, done := g.declNames["replyTo"]; done {
+		return declTok("replyTo")
+	}
+	// The reply types of every kind the document uses.
+	var types []string
+	seen := map[string]bool{}
+	visit := func(n *doc.Node) bool {
+		if k := g.reg.Kind(n.Kind); k != nil && k.Widget != nil {
+			ts, _ := k.Widget.impl.replies()
+			for _, t := range ts {
+				if !seen[t] {
+					seen[t] = true
+					types = append(types, t)
+				}
+			}
+		}
+		return true
+	}
+	for _, s := range g.doc.Screens {
+		doc.Walk(s.Root, visit)
+		for _, o := range s.Overlays {
+			doc.Walk(o, visit)
+		}
+	}
+	for _, c := range g.doc.Components {
+		doc.Walk(c.Root, visit)
+	}
+	reply, routed, replyTo := g.globalName("reply"), g.globalName("routed"), g.globalName("replyTo")
+	g.declNames["reply"], g.declNames["routed"], g.declNames["replyTo"] = reply, routed, replyTo
+	g.shared = append(g.shared, fmt.Sprintf(`// %[1]s is a message a widget's command answered with that carries no
+// address of its own (a list's filter matches), sent back to that widget:
+// to is its screen and its field, through the components that hold it.
+type %[1]s struct {
+	to  string
+	msg tea.Msg
+}
+
+// %[2]s is a command whose replies go back to one widget.
+type %[2]s struct {
+	to  string
+	cmd tea.Cmd
+}
+
+// %[3]s wraps a widget's command so that its replies come back to it, however
+// late they arrive: by then the keyboard, or the screen shown, may have moved
+// on. Wrap the commands of the widget's own methods (SetItems, InsertItem)
+// the same way.
+func %[3]s(to string, cmd tea.Cmd) tea.Cmd {
+	if cmd == nil {
+		return nil
+	}
+	return %[2]s{to: to, cmd: cmd}.run
+}
+
+// run runs the command, addresses a reply, and wraps the commands of a batch
+// or a sequence the same way.
+func (r %[2]s) run() tea.Msg {
+	msg := r.cmd()
+	switch msg := msg.(type) {
+	case %[4]s:
+		return %[1]s{to: r.to, msg: msg}
+	case %[1]s:
+		// A reply of a widget in a component: its address goes on from here.
+		msg.to = r.to + "." + msg.to
+		return msg
+	}
+	// A batch or a sequence (whose type Bubble Tea does not export): the
+	// replies of its commands come back too.
+	if v := reflect.ValueOf(msg); v.Kind() == reflect.Slice && v.Type().Elem() == reflect.TypeFor[tea.Cmd]() {
+		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+		for i := range v.Len() {
+			cmd, _ := v.Index(i).Interface().(tea.Cmd)
+			out.Index(i).Set(reflect.ValueOf(%[3]s(r.to, cmd)))
+		}
+		return out.Interface()
+	}
+	return msg
+}
+`, reply, routed, replyTo, strings.Join(types, ", ")))
+	return declTok("replyTo")
 }
 
 // resolveDecls puts the names of the declarations into code (see declTok).
