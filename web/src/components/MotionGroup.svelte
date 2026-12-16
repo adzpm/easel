@@ -42,10 +42,10 @@
   function setDesigned(v: number) {
     if (!motion) return;
     if (motion.prop === 'width' || motion.prop === 'height') {
-      editor.setProp(node.id, motion.prop, { mode: 'fixed', value: v } as Size, 'motion-size');
+      editor.setProp(node.id, motion.prop, { mode: 'fixed', value: v } as Size);
       return;
     }
-    set({ value: v }, 'value');
+    set({ value: v });
   }
 </script>
 
@@ -84,7 +84,7 @@
           onchange={(e) => set({ from: e.currentTarget.checked ? designed() + (motion.prop === 'x' ? -10 : motion.prop === 'y' ? 3 : -designed()) : undefined })}
         />
         {#if motion.from !== undefined}
-          <NumberInput id="motion-from" class="mono" value={motion.from} rule={{ what: 'Appears from', min: -1000, max: 1000, whole: true }} onvalue={(v) => set({ from: v }, 'from')} />
+          <NumberInput id="motion-from" class="mono" value={motion.from} rule={{ what: 'Appears from', min: -1000, max: 1000, whole: true }} onvalue={(v) => set({ from: v })} />
         {/if}
       </div>
     </div>
@@ -115,7 +115,7 @@
         step={0.5}
         value={motion.frequency}
         rule={{ what: 'The frequency', min: springs.minFrequency, max: springs.maxFrequency }}
-        onvalue={(v) => set({ frequency: v }, 'frequency')}
+        onvalue={(v) => set({ frequency: v })}
       />
     </div>
     <div class="row" title="The spring's damping ratio: 1 comes to rest without passing its target, below 1 it overshoots ({springs.minDamping} to {springs.maxDamping}).">
@@ -126,7 +126,7 @@
         step={0.05}
         value={motion.damping}
         rule={{ what: 'The damping', min: springs.minDamping, max: springs.maxDamping }}
-        onvalue={(v) => set({ damping: v }, 'damping')}
+        onvalue={(v) => set({ damping: v })}
       />
     </div>
     <div class="actions">

@@ -1,11 +1,14 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { readNumber, refusals, type NumberRule } from '../lib/numbers';
 
   /**
-   * A number field: what is typed is stored as soon as it is a number the
-   * rule takes; left with anything else, the field goes back to the value
-   * it had when typing began and says why. Up and down step it. A comma is
-   * a decimal point.
+   * A number field. Typing stores nothing: what is typed is stored once, as
+   * the field is left (Enter, Tab, a click elsewhere, or the field going
+   * away with its inspector), when it is a number the rule takes; anything
+   * else goes back to the stored value and the status line says why. One
+   * stored value is one undo step. Up and down step it. A comma is a
+   * decimal point.
    */
   let {
     value,
@@ -32,9 +35,10 @@
   let text = $state('');
   let editing = $state(false);
   let invalid = $state(false);
-  // The value when typing began: what a refused number goes back to (the
-  // numbers typed on the way were stored as they came).
-  let original = 0;
+  // What typing began with, and where it is stored: taken as the field is
+  // focused, so that a field left as its inspector shows another block (or
+  // goes away) stores into the block it was typed for.
+  let started: { value: number; rule: NumberRule; store: (v: number) => void } | null = null;
 
   $effect(() => {
     // The stored value, shown while the field is not being typed into.
@@ -45,28 +49,45 @@
     }
   });
 
+  function begin() {
+    editing = true;
+    started = { value, rule, store: onvalue };
+  }
+
   function typed(t: string) {
+    if (!started) begin();
     text = t;
-    const r = readNumber(t, rule);
-    invalid = !('value' in r);
-    if ('value' in r && r.value !== value) onvalue(r.value);
+    invalid = !('value' in readNumber(t, started?.rule ?? rule));
+  }
+
+  /** Stores what was typed, or says why not; the field shows the stored value. */
+  function commit(): number | undefined {
+    const s = started;
+    if (!s) return undefined;
+    started = null;
+    editing = false;
+    invalid = false;
+    const r = readNumber(text, s.rule);
+    if (!('value' in r)) {
+      refusals.say(`That change was not made: ${r.why}.`);
+      return undefined;
+    }
+    if (r.value !== s.value) s.store(r.value);
+    return r.value;
   }
 
   function leave() {
-    if (!editing) return;
-    editing = false;
-    const r = readNumber(text, rule);
-    if (!('value' in r)) {
-      refusals.say(`That change was not made: ${r.why}.`);
-      if (value !== original) onvalue(original);
-      text = String(original);
-    } else {
-      text = String(value);
-    }
-    invalid = false;
+    const v = commit();
+    text = String(v ?? value);
   }
 
+  onDestroy(() => {
+    // Its inspector went away while it was typed into.
+    if (started) commit();
+  });
+
   function stepBy(dir: number) {
+    if (!started) begin();
     const r = readNumber(text, rule);
     let n = ('value' in r ? r.value : value) + dir * step;
     n = Math.round(n * 1e6) / 1e6;
@@ -95,19 +116,21 @@
   aria-invalid={invalid}
   value={text}
   use:focus
-  onfocus={() => {
-    editing = true;
-    original = value;
-  }}
+  onfocus={begin}
   oninput={(e) => typed(e.currentTarget.value)}
-  onchange={leave}
-  onblur={leave}
+  onblur={() => started && leave()}
   onkeydown={(e) => {
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
       stepBy(e.key === 'ArrowUp' ? 1 : -1);
     } else if (e.key === 'Enter') {
-      e.currentTarget.blur();
+      leave();
+    } else if (e.key === 'Escape') {
+      // Back to the stored value, nothing stored.
+      started = null;
+      editing = false;
+      invalid = false;
+      text = String(value);
     }
   }}
 />

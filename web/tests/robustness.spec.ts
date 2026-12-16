@@ -215,11 +215,15 @@ test('overlay anchor and offset', async ({ page }) => {
   await page.getByRole('button', { name: '+ Overlay' }).click();
   await page.locator('#prop-anchor').selectOption('topLeft');
   await page.locator('#prop-offsetX').fill('3');
+  await page.locator('#prop-offsetX').press('Enter');
   await page.locator('#prop-offsetY').fill('2');
+  await page.locator('#prop-offsetY').press('Enter');
   await expect.poll(async () => (await screenText(page)).split('\n')[2].indexOf('╭')).toBe(3);
   await page.locator('#prop-anchor').selectOption('bottomRight');
   await page.locator('#prop-offsetX').fill('0');
+  await page.locator('#prop-offsetX').press('Enter');
   await page.locator('#prop-offsetY').fill('0');
+  await page.locator('#prop-offsetY').press('Enter');
   await expect.poll(async () => (await screenText(page)).split('\n')[23]).toMatch(/╰─+╯$/);
   // Wrapping the overlay keeps it where it is.
   await page.keyboard.press('Escape');

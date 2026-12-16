@@ -104,6 +104,17 @@ export function migrationNote(version: number, backgrounds: boolean, progress = 
   return `It was made with an earlier easel: ${changes.join(', and ')}.`;
 }
 
+/**
+ * Leaves the number field being typed into, so that it stores what was
+ * typed (or says why not) into the block it was typed for, before the
+ * inspector shows another one (see NumberInput).
+ */
+function leaveNumberField() {
+  if (typeof document === 'undefined') return;
+  const a = document.activeElement;
+  if (a instanceof HTMLInputElement && a.classList.contains('number')) a.blur();
+}
+
 export class Editor {
   readonly core: Core;
   /**
@@ -884,11 +895,13 @@ export class Editor {
   select(id: string | null) {
     // An edit that was refused leaves no node behind to select.
     if (id && !D.findNode(this.doc, id)) return;
+    leaveNumberField();
     this.selection = id;
     this.renaming = null;
   }
 
   show(target: Target) {
+    leaveNumberField();
     // Play runs one screen: moving to another one ends it.
     if (this.play) this.stopPlay();
     this.target = target;

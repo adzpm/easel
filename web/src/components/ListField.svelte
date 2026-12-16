@@ -86,7 +86,7 @@
             label="{f.label} {i + 1}"
             value={item[f.name] as number}
             rule={{ what: f.label, min: f.min, max: f.max, whole: true }}
-            onvalue={(v) => set(i, f.name, v, true)}
+            onvalue={(v) => set(i, f.name, v)}
           />
         {:else if f.type === 'enum'}
           <select aria-label="{f.label} {i + 1}" value={item[f.name]} onchange={(e) => set(i, f.name, e.currentTarget.value)}>

@@ -313,3 +313,93 @@ test('the bindings panel at 1440x900: each row ends inside the panel, cut with a
   }
   expect(cut, 'rows cut with an ellipsis').toBeGreaterThan(0);
 });
+
+test('a number field stores once, as it is left, into the block it was typed for: never a value on the way', async ({ page }) => {
+  const warnings: string[] = [];
+  page.on('console', (m) => {
+    if (m.type() === 'warning' || m.type() === 'error') warnings.push(m.text());
+  });
+  await openFirstVisit(page);
+  await expect.poll(() => screenText(page)).toContain('▲ Launch');
+  const doc = () => stored(page);
+  const nodeOf = async (id: string) => {
+    let out: Node | undefined;
+    const walk = (n: Node) => {
+      if (n.id === id) out = n;
+      for (const c of (n.children as Node[] | undefined) ?? []) walk(c);
+    };
+    for (const s of (await doc())?.screens ?? []) {
+      walk(s.root);
+      for (const o of s.overlays ?? []) walk(o);
+    }
+    return out;
+  };
+  const freq = async () => ((await nodeOf('n_title'))?.motion as Node | undefined)?.frequency;
+  const status = page.getByRole('status');
+  const field = page.locator('#motion-frequency');
+  const typeOnly = async (text: string) => {
+    await field.click();
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.type(text);
+  };
+  await layer(page, 'Title').click();
+  await typeOnly('11');
+  await page.keyboard.press('Enter');
+  await expect.poll(freq).toBe(11);
+  // Typing stores nothing.
+  await typeOnly('20');
+  await page.waitForTimeout(300);
+  expect(await freq()).toBe(11);
+  await page.keyboard.press('Enter');
+  await expect.poll(freq).toBe(20);
+  // A refused number, the field left by a click on another layer: nothing
+  // stored (not 10, on the way to 100), and why.
+  await typeOnly('100');
+  await layer(page, 'Status').click();
+  await expect(status).toContainText('The frequency takes 2 to 50');
+  await page.waitForTimeout(300);
+  expect(await freq()).toBe(20);
+  // ... or on the empty canvas.
+  await layer(page, 'Title').click();
+  await typeOnly('100');
+  await page.locator('.viewport').click({ position: { x: 12, y: 12 } });
+  await page.waitForTimeout(300);
+  expect(await freq()).toBe(20);
+  // A valid number typed on one block, then another layer clicked: stored on
+  // the block it was typed for, not the other.
+  await layer(page, 'Title').click();
+  await typeOnly('15');
+  await layer(page, 'Sidebar').click();
+  await expect.poll(freq).toBe(15);
+  expect(((await nodeOf('n_side'))?.motion as Node | undefined)?.frequency).toBe(12);
+  // Padding top 5000 on the sidebar, then another layer: nothing stored.
+  await layer(page, 'Sidebar').click();
+  const top = page.getByLabel(/^Padding top$/).first();
+  await top.click();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.type('5000');
+  await layer(page, 'Main').click();
+  await expect(status).toContainText('takes 0 to');
+  await page.waitForTimeout(300);
+  expect(((await nodeOf('n_side'))?.props as Node).padding).toEqual([1, 1, 0, 1]);
+  expect(((await nodeOf('n_main'))?.props as Node).padding).toBeUndefined();
+  // Undo steps through the values stored, one at a time: 15, 20, 11.
+  await page.locator('.viewport').click({ position: { x: 12, y: 12 } });
+  await page.keyboard.press('ControlOrMeta+Z');
+  await expect.poll(freq).toBe(20);
+  await page.keyboard.press('ControlOrMeta+Z');
+  await expect.poll(freq).toBe(11);
+  await page.keyboard.press('ControlOrMeta+Z');
+  await expect.poll(freq).toBe(9);
+  // The columns: the canvas keeps its width while the field is typed into.
+  const cols = page.getByLabel('Columns');
+  const before = await screenText(page);
+  await cols.click();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.type('120');
+  await page.waitForTimeout(300);
+  expect(await screenText(page)).toBe(before);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => screenText(page)).not.toBe(before);
+  expect(warnings.filter((w) => /derived_inert|warn/i.test(w))).toEqual([]);
+});

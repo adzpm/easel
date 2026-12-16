@@ -60,7 +60,7 @@
     oninput={(e) => onchange(e.currentTarget.value, 'text')}
   ></textarea>
 {:else if spec.type === 'int'}
-  <NumberInput {id} class="field" value={value as number} rule={{ what: spec.label, min: spec.min, max: spec.max, whole: true }} {autofocus} onvalue={(v) => onchange(v, 'text')} />
+  <NumberInput {id} class="field" value={value as number} rule={{ what: spec.label, min: spec.min, max: spec.max, whole: true }} {autofocus} onvalue={(v) => onchange(v)} />
 {:else if spec.type === 'bool'}
   <button
     {id}
@@ -149,7 +149,7 @@
           onvalue={(v) => {
             const next = [...sides];
             next[i] = v;
-            onchange(next, 'side' + i);
+            onchange(next);
           }}
         />
       </label>
@@ -188,7 +188,7 @@
         label="{spec.label} in cells"
         value={size.value ?? 0}
         rule={{ what: spec.label, min: spec.min, max: spec.max, whole: true }}
-        onvalue={(v) => onchange({ mode: 'fixed', value: v }, 'text')}
+        onvalue={(v) => onchange({ mode: 'fixed', value: v })}
       />
     {/if}
   </div>
