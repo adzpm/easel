@@ -69,8 +69,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    # Measured: 3.3 to 9.8 minutes a part (cold caches).
-    timeout-minutes: 20
+    # Measured: 2.1 to 5.9 minutes a part.
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -121,7 +121,7 @@ jobs:
           EASEL_LINT: "1"
           EASEL_SHARD: ${{ matrix.part }}/6
         run: |
-          go test -race -count=1 -timeout 18m -json -skip '^TestInvariantSeeds$' ./core \
+          go test -race -count=1 -timeout 10m -json -skip '^TestInvariantSeeds$' ./core \
             | tee "$RUNNER_TEMP/part.json" \
             | jq -j --unbuffered 'select(.Action == "output" or .Action == "build-output") | .Output'
       - name: Keep what the part ran
@@ -142,8 +142,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    # Measured: 3.2 minutes.
-    timeout-minutes: 8
+    # Measured: 1.7 minutes.
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -185,7 +185,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    # Measured: 5.2 to 10.3 minutes a part (cold caches).
+    # Measured: 5.2 to 10.2 minutes a part.
     timeout-minutes: 20
     strategy:
       fail-fast: false
