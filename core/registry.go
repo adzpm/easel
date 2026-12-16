@@ -729,15 +729,30 @@ func eventRace(before []*doc.Binding, b *doc.Binding) string {
 		return ""
 	}
 	for _, o := range before {
-		if o.Event == nil || *o.Event != *b.Event {
+		if o.Event == nil || !fireTogether(*o.Event, *b.Event) {
 			continue
 		}
+		same := "on the same event"
+		if *o.Event != *b.Event {
+			same = "on a came-to-rest of the same block, which fires with it,"
+		}
 		if leaves(b) != "" && leaves(o) != "" {
-			return fmt.Sprintf("the event binding %s %s, and %s on the same event %s: an event may leave its screen by one binding only, since Bubble Tea runs their commands in any order", strconvQuote(b.Name), leaves(b), strconvQuote(o.Name), leaves(o))
+			return fmt.Sprintf("the event binding %s %s, and %s %s %s: an event may leave its screen by one binding only, since Bubble Tea runs their commands in any order", strconvQuote(b.Name), leaves(b), strconvQuote(o.Name), same, leaves(o))
 		}
 		if startsOrStops(b) && startsOrStops(o) && b.Target == o.Target {
-			return fmt.Sprintf("the event binding %s and %s on the same event both start or stop one widget: an event may do that by one binding only, since Bubble Tea runs their commands in any order", strconvQuote(b.Name), strconvQuote(o.Name))
+			return fmt.Sprintf("the event binding %s and %s %s both start or stop one widget: an event may do that by one binding only, since Bubble Tea runs their commands in any order", strconvQuote(b.Name), strconvQuote(o.Name), same)
 		}
 	}
 	return ""
+}
+
+// fireTogether reports whether two events can fire in one message, their
+// bindings' commands then going out in one batch: the same event, or a
+// block's came-to-rest anywhere and its came-to-rest at home or away (at
+// home and away never fire together).
+func fireTogether(a, b doc.Event) bool {
+	if a.Path != b.Path || a.Name != b.Name {
+		return false
+	}
+	return a.At == b.At || a.Name == doc.EventRest && (a.At == "" || b.At == "")
 }

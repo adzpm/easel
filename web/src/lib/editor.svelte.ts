@@ -1532,15 +1532,21 @@ export class Editor {
     if (!old) return '';
     const b = { ...old, ...patch };
     if (!b.event) return '';
-    const same = (o: Binding) => o.event && o.event.path === b.event!.path && o.event.name === b.event!.name && (o.event.at ?? '') === (b.event!.at ?? '');
+    // Events that can fire in one message, their commands going out
+    // together: the same event, or a block's came-to-rest anywhere and its
+    // came-to-rest at home or away (fireTogether in core/registry.go).
+    const at = (o: Binding) => o.event?.at ?? '';
+    const same = (o: Binding) =>
+      o.event && o.event.path === b.event!.path && o.event.name === b.event!.name && (at(o) === at(b) || (b.event!.name === 'rest' && (at(o) === '' || at(b) === '')));
+    const where = (o: Binding) => (at(o) === at(b) ? 'on this event' : 'on a came-to-rest of this block, which fires with it,');
     const runs = (x: Binding) => x.action === 'widget' && ['start', 'stop', 'toggle'].includes(x.verb ?? '');
     for (const o of list) {
       if (o.id === id || !same(o)) continue;
       if (LEAVES[b.action] && LEAVES[o.action]) {
-        return `“${o.name || 'Event'}” on this event already ${LEAVES[o.action]}: an event leaves its screen by one binding only, since the program runs their commands in any order`;
+        return `“${o.name || 'Event'}” ${where(o)} already ${LEAVES[o.action]}: an event leaves its screen by one binding only, since the program runs their commands in any order`;
       }
       if (runs(b) && runs(o) && b.target === o.target) {
-        return `“${o.name || 'Event'}” on this event already starts or stops that widget: an event does that by one binding only, since the program runs their commands in any order`;
+        return `“${o.name || 'Event'}” ${where(o)} already starts or stops that widget: an event does that by one binding only, since the program runs their commands in any order`;
       }
     }
     return '';

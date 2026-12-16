@@ -566,3 +566,33 @@ test('an event leaves its screen by one binding only: the panel says why on the 
   await expect(status).toContainText('“Done” on this event already quits: an event leaves its screen by one binding only');
   await expect.poll(async () => ((await stored(page)).screens[0].keys as Node[]).find((k) => k.id === 'e2')?.event).toEqual({ path: 't', name: 'timeout' });
 });
+
+test("a block's came-to-rest anywhere fires with its came-to-rest at home or away: the panel takes them as one event for leaving the screen", async ({ page }) => {
+  const mover: Node = { id: 'mv', kind: 'text', name: 'Mover', props: { text: 'moving' }, motion: { prop: 'x', from: -5, frequency: 20, damping: 1 } };
+  const keys = [
+    { id: 'e1', name: 'Home', event: { path: 'mv', name: 'rest', at: 'home' }, action: 'quit' },
+    { id: 'e2', name: 'Away', event: { path: 'mv', name: 'rest', at: 'away' }, action: 'none' },
+  ];
+  await openEditor(page, docOf([mover], keys));
+  await page.locator('.viewport').click({ position: { x: 12, y: 12 } });
+  const status = page.getByRole('status');
+  const list = page.getByRole('list', { name: 'Screen keys' });
+  const storedKey = async (id: string) => ((await stored(page)).screens[0].keys as Node[]).find((k) => k.id === id);
+  // At home and away never fire together: "Away" may go back.
+  await page.getByRole('button', { name: 'Edit the binding Away' }).click();
+  const away = list.locator('.binding').nth(1);
+  await expect(away.locator('.hint.race')).toHaveCount(0);
+  await away.getByLabel('Action of Away').selectOption('back');
+  await expect.poll(async () => (await storedKey('e2'))?.action).toBe('back');
+  // Anywhere fires with at home, which quits: "Away" moved there is refused.
+  await away.getByLabel('Where Away fires').selectOption('');
+  await expect(status).toContainText('“Home” on a came-to-rest of this block, which fires with it, already quits');
+  await expect.poll(async () => (await storedKey('e2'))?.event).toEqual({ path: 'mv', name: 'rest', at: 'away' });
+  // A new binding on came-to-rest anywhere: it says why it cannot leave
+  // the screen, and offers no way to.
+  await page.getByRole('button', { name: '+ Event' }).click();
+  const added = list.locator('.binding').nth(2);
+  await expect(added.locator('.hint.race')).toContainText('on a came-to-rest of this block, which fires with it, already');
+  const action = added.getByRole('combobox', { name: /^Action of / });
+  for (const leaving of ['screen', 'back', 'quit']) await expect(action.locator(`option[value="${leaving}"]`)).toBeDisabled();
+});

@@ -1,0 +1,109 @@
+{
+ "format": "easel",
+ "version": 5,
+ "name": "Came to rest anywhere and at home",
+ "keys": [
+  {
+   "id": "k_quit",
+   "name": "Quit",
+   "keys": [
+    "ctrl+c"
+   ],
+   "action": "quit"
+  }
+ ],
+ "screens": [
+  {
+   "id": "sa",
+   "name": "A",
+   "root": {
+    "id": "r_sa",
+    "kind": "container",
+    "props": {},
+    "children": [
+     {
+      "id": "t_sa",
+      "kind": "text",
+      "props": {
+       "text": "screen A"
+      }
+     },
+     {
+      "id": "mv",
+      "kind": "text",
+      "props": {
+       "text": "moving"
+      },
+      "motion": {
+       "prop": "x",
+       "from": -5,
+       "frequency": 20,
+       "damping": 1
+      }
+     }
+    ]
+   },
+   "keys": [
+    {
+     "id": "e1",
+     "name": "Anywhere to B",
+     "event": {
+      "path": "mv",
+      "name": "rest"
+     },
+     "action": "screen",
+     "target": "sb"
+    },
+    {
+     "id": "e2",
+     "name": "Home to C",
+     "event": {
+      "path": "mv",
+      "name": "rest",
+      "at": "home"
+     },
+     "action": "screen",
+     "target": "sc"
+    }
+   ]
+  },
+  {
+   "id": "sb",
+   "name": "B",
+   "root": {
+    "id": "r_sb",
+    "kind": "container",
+    "props": {},
+    "children": [
+     {
+      "id": "t_sb",
+      "kind": "text",
+      "props": {
+       "text": "screen B"
+      }
+     }
+    ]
+   },
+   "keys": []
+  },
+  {
+   "id": "sc",
+   "name": "C",
+   "root": {
+    "id": "r_sc",
+    "kind": "container",
+    "props": {},
+    "children": [
+     {
+      "id": "t_sc",
+      "kind": "text",
+      "props": {
+       "text": "screen C"
+      }
+     }
+    ]
+   },
+   "keys": []
+  }
+ ]
+}

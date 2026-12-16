@@ -236,3 +236,89 @@ func TestOneLeavingBindingAmongThree(t *testing.T) {
 	}
 	checkInvariant(t, d, inBothOrders(r)...)
 }
+
+// TestCameToRestFiresTogether: a block's came-to-rest anywhere fires on the
+// same frame as its came-to-rest at home, or away, and their bindings'
+// commands go out in one batch, so for the race check they are one event
+// (fireTogether). Anywhere showing screen B next to at home showing C is
+// refused (testdata/invalid/events_restanywhere.json), as are anywhere and
+// away both starting or stopping one timer; at home and away never fire
+// together, and may each leave the screen.
+func TestCameToRestFiresTogether(t *testing.T) {
+	data, err := os.ReadFile("testdata/invalid/events_restanywhere.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := doc.Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = Builtin.Validate(d)
+	if err == nil || !strings.Contains(err.Error(), `the event binding "Home to C" shows another screen, and "Anywhere to B" on a came-to-rest of the same block, which fires with it, shows another screen: an event may leave its screen by one binding only`) {
+		t.Fatalf("not refused for leaving twice on one frame: %v", err)
+	}
+	type binding struct{ at, action string }
+	cases := []struct {
+		a, b binding
+		want string // "" for accepted
+	}{
+		{binding{"home", `"action":"screen","target":"sb"`}, binding{"away", `"action":"back"`}, ""},
+		{binding{"away", `"action":"quit"`}, binding{"", `"action":"back"`}, "may leave its screen by one binding only"},
+		{binding{"away", `"action":"widget","target":"tm","verb":"start"`}, binding{"", `"action":"widget","target":"tm","verb":"stop"`}, "both start or stop one widget"},
+		{binding{"home", `"action":"widget","target":"tm","verb":"start"`}, binding{"away", `"action":"widget","target":"tm","verb":"stop"`}, ""},
+		{binding{"", `"action":"widget","target":"tm","verb":"start"`}, binding{"home", `"action":"screen","target":"sb"`}, ""},
+	}
+	bind := func(id string, b binding) string {
+		at := ""
+		if b.at != "" {
+			at = `,"at":"` + b.at + `"`
+		}
+		return `{"id":"` + id + `","name":"` + id + `","event":{"path":"mv","name":"rest"` + at + `},` + b.action + `}`
+	}
+	for _, c := range cases {
+		js := `{"format":"easel","version":5,"name":"t","screens":[{"id":"sa","name":"A","root":{"id":"r","kind":"container","children":[
+			{"id":"mv","kind":"text","props":{"text":"moving"},"motion":{"prop":"x","from":-5,"frequency":20,"damping":1}},
+			{"id":"tm","kind":"timer","props":{"timeout":5}}]},"keys":[` + bind("e1", c.a) + `,` + bind("e2", c.b) + `]},
+			{"id":"sb","name":"B","root":{"id":"rb","kind":"text","props":{"text":"B"}}}]}`
+		d, err := doc.Parse([]byte(js))
+		if err == nil {
+			err = Builtin.Validate(d)
+		}
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%v / %v: refused: %v", c.a, c.b, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%v / %v: want %q, got %v", c.a, c.b, c.want, err)
+		}
+	}
+}
+
+// TestCameToRestNeighbours: the accepted neighbour of the refused design,
+// came-to-rest anywhere starting a stopwatch and at home showing screen C,
+// ends on C in order and with the bindings' messages last binding first,
+// in the core and in the export.
+func TestCameToRestNeighbours(t *testing.T) {
+	d := mustDoc(t, restNeighbours)
+	r := run{name: "rest", start: "sa", events: seq(resize(40, 12), wait(1500))}
+	for _, reverse := range []bool{false, true} {
+		frames, several := settle(t, Builtin, d, r, reverse)
+		if several != 0 || !strings.Contains(frames[1], "screen C") {
+			t.Errorf("reverse %t: %d events ran several bindings; after the rest:\n%s", reverse, several, frames[1])
+		}
+	}
+	if testing.Short() {
+		return
+	}
+	checkInvariant(t, d, inBothOrders(r)...)
+}
+
+// restNeighbours: a block's came-to-rest anywhere starts a stopwatch, its
+// came-to-rest at home shows screen C, on one frame.
+const restNeighbours = `{"format":"easel","version":5,"name":"Rest neighbours","keys":[{"id":"k_quit","name":"Quit","keys":["ctrl+c"],"action":"quit"}],"screens":[
+	{"id":"sa","name":"A","root":{"id":"r_sa","kind":"container","children":[
+		{"id":"t_sa","kind":"text","props":{"text":"screen A"}},
+		{"id":"mv","kind":"text","props":{"text":"moving"},"motion":{"prop":"x","from":-5,"frequency":20,"damping":1}},
+		{"id":"sw","kind":"stopwatch","props":{"running":false}}]},
+	 "keys":[{"id":"e1","name":"Start","event":{"path":"mv","name":"rest"},"action":"widget","target":"sw","verb":"start"},
+	         {"id":"e2","name":"To C","event":{"path":"mv","name":"rest","at":"home"},"action":"screen","target":"sc"}]},
+	{"id":"sc","name":"C","root":{"id":"r_sc","kind":"text","props":{"text":"screen C"}}}]}`
