@@ -2,12 +2,15 @@ package core
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 )
 
@@ -27,7 +30,8 @@ var exportCaches struct {
 // process's build cache, then extra.
 func exportEnv(t *testing.T, extra ...string) []string {
 	exportCaches.once.Do(func() {
-		dir, err := os.MkdirTemp("", "easel-export-caches-")
+		removeStaleExportCaches()
+		dir, err := os.MkdirTemp("", fmt.Sprintf("%s%d-", exportCachePrefix, os.Getpid()))
 		if err != nil {
 			t.Fatalf("export caches: %v", err)
 		}
@@ -68,9 +72,60 @@ func linkTree(src, dst string) {
 	})
 }
 
+// exportCachePrefix starts the name of a process's export caches, which
+// then carries the process's ID.
+const exportCachePrefix = "easel-export-caches-"
+
+// removeStaleExportCaches removes the export caches a run left when it was
+// interrupted (a timeout, a Ctrl-C), whose process is gone: the run that
+// starts next. One of a process still running is kept.
+func removeStaleExportCaches() {
+	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), exportCachePrefix+"*"))
+	for _, dir := range dirs {
+		pid, _, _ := strings.Cut(strings.TrimPrefix(filepath.Base(dir), exportCachePrefix), "-")
+		if n, err := strconv.Atoi(pid); err == nil && n > 0 && processAlive(n) {
+			continue
+		}
+		_ = os.RemoveAll(dir)
+	}
+}
+
+// processAlive reports whether a process runs: a signal 0 reaches it, or
+// it belongs to another user.
+func processAlive(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
 // removeExportCaches removes the process's export caches.
 func removeExportCaches() {
 	if exportCaches.dir != "" {
 		_ = os.RemoveAll(exportCaches.dir)
+	}
+}
+
+// TestStaleExportCachesGo: the export caches of a process that is gone (a
+// run timed out or interrupted) are removed by the next run; those of a
+// process still running, and of this one, are kept.
+func TestStaleExportCachesGo(t *testing.T) {
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Skip("no true command")
+	}
+	gone := cmd.Process.Pid
+	stale := filepath.Join(os.TempDir(), fmt.Sprintf("%s%d-test", exportCachePrefix, gone))
+	alive := filepath.Join(os.TempDir(), fmt.Sprintf("%s%d-test", exportCachePrefix, os.Getpid()))
+	for _, dir := range []string{stale, alive} {
+		if err := os.MkdirAll(filepath.Join(dir, "go-build"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer os.RemoveAll(alive)
+	removeStaleExportCaches()
+	if _, err := os.Stat(stale); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the caches of process %d, gone, are still there: %v", gone, err)
+	}
+	if _, err := os.Stat(alive); err != nil {
+		t.Errorf("the caches of this process were removed: %v", err)
 	}
 }
