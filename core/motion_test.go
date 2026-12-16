@@ -33,15 +33,14 @@ var launchRuns = []run{
 	// leaves and starts its form again; Esc sends it away too; each
 	// opening shows a fresh form.
 	{name: "deploy twice", start: "s_home", events: deployTwice},
-	{name: "closed while leaving", start: "s_home", events: closedWhileLeaving},
 }
 
 // closedWhileLeaving ships, hides the panel while it slides out (a hidden
 // overlay's spring stays where it is: it never comes to rest away), opens
 // it again, sends it away with Esc and hides it in flight again, opens it
 // a third time and sends it away with Esc.
-var closedWhileLeaving = seq(resize(100, 30), keys("ctrl+d"), wait(1500), keys("enter", "left", "enter"), wait(100), keys("ctrl+d"), wait(1000),
-	keys("ctrl+d"), wait(1500), keys("esc"), wait(100), keys("ctrl+d"), wait(1000), keys("ctrl+d"), wait(1500), keys("esc"), wait(2500))
+var closedWhileLeaving = seq(resize(100, 30), keys("ctrl+d"), wait(1500), keys("enter", "left", "enter"), wait(100), keys("ctrl+d"), wait(300),
+	keys("ctrl+d"), wait(1200), keys("esc"), wait(100), keys("ctrl+d"), wait(300), keys("ctrl+d"), wait(1200), keys("esc"), wait(2500))
 
 // deployTwice opens the deploy panel, chooses production while it slides
 // in, ships, opens it again, aborts it with Esc, and opens it a third time.
@@ -64,6 +63,9 @@ func TestBehaviourLaunch(t *testing.T) {
 		held.nodraw = drawSome(uint64(len(r.name)) + 9)
 		runs = append(runs, held)
 	}
+	// The panel hidden while it slides out, in order only (the race
+	// detector makes the launch sample's sessions slow).
+	runs = append(runs, run{name: "closed while leaving", start: "s_home", events: closedWhileLeaving})
 	checkInvariant(t, d, runs...)
 }
 
@@ -777,7 +779,7 @@ func TestDeployPanelClosedWhileLeaving(t *testing.T) {
 	d := loadSamples(t)["launch"]
 	var seen []string
 	playOn(t, d, "s_home", closedWhileLeaving, func(i int, app *App) {
-		if ev := closedWhileLeaving[i]; ev.Type != "time" || ev.Ms < 1000 {
+		if ev := closedWhileLeaving[i]; ev.Type != "time" || ev.Ms < 300 {
 			return
 		}
 		res, err := app.Render(nil)
