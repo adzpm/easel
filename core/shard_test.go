@@ -35,6 +35,7 @@ const shardSkip = "runs in another shard"
 var splitTests = map[string]bool{
 	"TestBehaviourProps":                    true,
 	"TestInvariant":                         true,
+	"TestSizeSpringBorderExport":            true,
 	"TestSizesFoldedToNothing":              true,
 	"TestViewportShowsItsBlocksLikeAColumn": true,
 }

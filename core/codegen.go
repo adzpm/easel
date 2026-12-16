@@ -1003,6 +1003,10 @@ func (e *Emitter) place(n *doc.Node, aw, ah string, inh inherit, root bool) stri
 		// and the renderer skips it too.
 		return content
 	}
+	if (b.moveW || b.moveH) && l.W != "" {
+		// In flight, what it holds is cut inside its border and padding.
+		content = e.gen.useMotion("FitWidth") + "(" + content + ", " + e.limitOf(n, l.W) + ", " + strconv.FormatBool(k.Widget == nil) + ")"
+	}
 	if b.moveH {
 		// In flight, what it holds is cut inside its border and padding.
 		content = e.gen.useMotion("FitHeight") + "(" + content + ", " + or(l.W, "0") + ", " + e.limitOf(n, l.H) + ")"
@@ -1313,6 +1317,10 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 			if m := maxSize(e.limitOrNone(n, e.outerSize(n, b, true, "width", fillW)), e.limitOrNone(n, e.outerSize(n, b, false, "height", fillH))); m != "" {
 				ret += ".\n\t\t" + strings.TrimPrefix(strings.ReplaceAll(m, ".Max", ".\n\t\tMax"), ".\n\t\t")
 			}
+		}
+		if (b.moveW || b.moveH) && innerW != "" {
+			// In flight, what it holds is cut inside its border and padding.
+			join = e.gen.useMotion("FitWidth") + "(" + join + ", " + e.limitOf(n, innerW) + ", true)"
 		}
 		if b.moveH {
 			// In flight, what it holds is cut inside its border and padding.

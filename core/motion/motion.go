@@ -59,11 +59,12 @@ func (m Motion) Cells() int {
 }
 
 // Hidden reports whether a block whose size the spring moves draws nothing:
-// away from its designed value, at 0 cells or fewer than frame, its border
-// and padding. At its designed value it draws as designed.
+// away from its designed value, no wider (or taller) than frame, its border
+// and padding (Lip Gloss cannot draw a box with no line inside, and would
+// cut its border). At its designed value it draws as designed.
 func (m Motion) Hidden(frame int) bool {
 	c := m.Cells()
-	return c != int(m.home) && (c <= 0 || c < frame)
+	return c != int(m.home) && c <= frame
 }
 
 // Limit is what a block whose size the spring moves is cut to: size, or
@@ -172,6 +173,34 @@ func Shift(block string, dx, dy int, fill lipgloss.Style) string {
 		out[y] = space(gap) + kept + space(width-gap-ansi.StringWidth(kept))
 	}
 	return strings.Join(out, "\n")
+}
+
+// FitWidth cuts what a block whose width a spring moves holds to the cells
+// inside its border and padding, width (-1: no cut): text is wrapped first,
+// as Lip Gloss wraps the text of a block that wide (wrap), and every line
+// is cut to width, so that what draws wider than its block (a list, a
+// table, which Lip Gloss would wrap into more lines) does not push its
+// border out. The block keeps its border and padding.
+func FitWidth(content string, width int, wrap bool) string {
+	if width < 0 {
+		return content
+	}
+	fitted := content
+	if wrap {
+		fitted = lipgloss.Wrap(strings.ReplaceAll(content, "\t", "    "), max(1, width), "")
+	}
+	lines := strings.Split(fitted, "\n")
+	cut := false
+	for i, l := range lines {
+		if ansi.StringWidth(l) > width {
+			lines[i] = ansi.Truncate(l, width, "")
+			cut = true
+		}
+	}
+	if !cut {
+		return content
+	}
+	return strings.Join(lines, "\n")
 }
 
 // FitHeight cuts what a block whose height a spring moves holds to the

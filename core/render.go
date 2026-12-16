@@ -680,13 +680,12 @@ func (c *RenderContext) place(n *doc.Node, aw, ah int, hasW, hasH bool, inh inhe
 	// the spring stands at its designed value, it draws as designed.
 	cut := false
 	if b.moveW || b.moveH {
-		// A spring moves its fixed size: away from its designed value,
-		// narrower (or shorter) than its border and padding, or 0 cells, it
-		// draws nothing (Lip Gloss joins an empty block as one empty line of
+		// A spring moves its fixed size: away from its designed value, no
+		// wider (or taller) than its border and padding, it draws nothing (Lip Gloss joins an empty block as one empty line of
 		// no width). See motion.Hidden.
 		cells := c.cells(n)
 		cut = cells != motionHome(c.reg, n)
-		if frame := moveFrame(b); cut && (cells <= 0 || cells < frame) {
+		if frame := moveFrame(b); cut && cells <= frame {
 			return rendered{s: "", w: 0, h: 1, boxes: []Box{{ID: n.ID, Parent: parent, Kind: n.Kind, Depth: depth}}}
 		}
 		if b.moveW {
@@ -837,6 +836,13 @@ func (c *RenderContext) place(n *doc.Node, aw, ah int, hasW, hasH bool, inh inhe
 		case knownH:
 			st = st.MaxHeight(boxH + b.margin.V())
 		}
+	}
+	if cut && knownW {
+		// In flight, what a block whose size a spring moves holds is cut
+		// inside its border and padding across (see motion.FitWidth): a
+		// widget wider than its block would push the border out, or wrap
+		// into more lines.
+		content = motion.FitWidth(content, innerW, k.Widget == nil)
 	}
 	if b.moveH && knownH {
 		// In flight, what a block whose height a spring moves holds is cut
