@@ -389,6 +389,7 @@ Of motion and time:
 - **Came to rest fires late on the slowest springs**: a spring comes to rest within a quarter of a cell of its target and slow enough not to draw another cell, so its event fires after its last visible change: 0.07 s for *Snappy*, 0.17 s for *Gentle*, up to about 2.2 s at frequency 2 and damping 0.2 over 1000 cells (1.3 s at damping 2).
 - **"Move to" where a block already is** fires no came-to-rest event: nothing moved. A design that sends a block away and closes it once it rests does nothing on a second press while it is still there.
 - **A block taller than its designed height** (Lip Gloss's fixed height is a least height) is drawn whole at rest and cut to its height, inside its border, while a spring moves its height; the block says so in the editor.
+- **A form whose fields are all notes** completes as it starts (Huh moves past a group of notes): a binding that starts it again on its "completed" event loops for ever. Play stops such a chain after 1000 messages; a program spins.
 - **Large screens** draw fewer frames a second in Play (5000 blocks: about five); the springs keep their time.
 - **The first visit downloads about 10 MiB**: the core (3.4 MiB) and, for the six-module sample's Markdown, the Markdown renderer (6.7 MiB). The canvas draws once the core arrives, with the Markdown shown as its source until the renderer does: measured, 0.4 s and 0.8 s on a fast connection, 9 s and 23 s at 4 Mbit/s, 23 s and 60 s at 1.5 Mbit/s. The editor works meanwhile.
 
