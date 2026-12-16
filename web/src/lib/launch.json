@@ -461,6 +461,17 @@
           "value": 44
         },
         {
+          "id": "e_fresh_completed",
+          "name": "Fresh once shipped",
+          "event": {
+            "path": "n_form",
+            "name": "completed"
+          },
+          "action": "widget",
+          "target": "n_form",
+          "verb": "reset"
+        },
+        {
           "id": "e_gone",
           "name": "Deploy gone",
           "event": {
@@ -494,6 +505,17 @@
           "target": "n_deploy",
           "verb": "to",
           "value": 44
+        },
+        {
+          "id": "e_fresh_aborted",
+          "name": "Fresh after not now",
+          "event": {
+            "path": "n_form",
+            "name": "aborted"
+          },
+          "action": "widget",
+          "target": "n_form",
+          "verb": "reset"
         },
         {
           "id": "e_pick",

@@ -488,7 +488,7 @@ const (
 // can send, and no key does two things on a screen, counting the app-wide
 // bindings, which work on every screen. It checks the event bindings too:
 // each names a widget of its screen and an event of that widget's kind,
-// and no event has two bindings.
+// and the bindings of one event do not race (see eventRace).
 func (r *Registry) checkKeys(d *doc.Document) []string {
 	var errs []string
 	scope := func(where string, used map[string]string, bs []*doc.Binding, s *doc.Screen) {
@@ -496,7 +496,10 @@ func (r *Registry) checkKeys(d *doc.Document) []string {
 			errs = append(errs, fmt.Sprintf("%s has more than %d key bindings", where, MaxBindings))
 			return
 		}
-		for _, b := range bs {
+		for i, b := range bs {
+			if err := eventRace(bs[:i], b); err != "" {
+				errs = append(errs, fmt.Sprintf("%s: %s", where, err))
+			}
 			if b.Action == doc.ActionWidget && s != nil {
 				what := "the binding " + strconvQuote(b.Name)
 				n, _ := resolveWidget(r, d, s, b.Target)
@@ -690,3 +693,51 @@ var Builtin = func() *Registry {
 	registerInstance(r)
 	return r
 }()
+
+// leaves says how a binding leaves its screen ("" when it does not): show
+// another screen, go back or quit.
+func leaves(b *doc.Binding) string {
+	switch b.Action {
+	case doc.ActionScreen:
+		return "shows another screen"
+	case doc.ActionBack:
+		return "goes back"
+	case doc.ActionQuit:
+		return "quits"
+	}
+	return ""
+}
+
+// startsOrStops reports whether a binding starts, stops or toggles a timer
+// or a stopwatch: its command tells the widget whether it runs.
+func startsOrStops(b *doc.Binding) bool {
+	return b.Action == doc.ActionWidget && (b.Verb == "start" || b.Verb == "stop" || b.Verb == "toggle")
+}
+
+// eventRace tells why b cannot join the bindings before it on its event,
+// "" when it can. The bindings of an event return their commands in one
+// tea.Batch, whose commands Bubble Tea runs each in a goroutine of its
+// own: their messages come in any order. So an event leaves its screen by
+// one binding at most (two would show one screen or the other by chance,
+// or draw another screen before quitting), and starts, stops or toggles a
+// timer or a stopwatch by one binding at most (it would run or not by
+// chance). Every other command that answers at once gives the same end in
+// any order (see TestEventWithSeveralBindings). The editor asks the same
+// before it adds a binding.
+func eventRace(before []*doc.Binding, b *doc.Binding) string {
+	if b.Event == nil {
+		return ""
+	}
+	for _, o := range before {
+		if o.Event == nil || *o.Event != *b.Event {
+			continue
+		}
+		if leaves(b) != "" && leaves(o) != "" {
+			return fmt.Sprintf("the event binding %s %s, and %s on the same event %s: an event may leave its screen by one binding only, since Bubble Tea runs their commands in any order", strconvQuote(b.Name), leaves(b), strconvQuote(o.Name), leaves(o))
+		}
+		if startsOrStops(b) && startsOrStops(o) && b.Target == o.Target {
+			return fmt.Sprintf("the event binding %s and %s on the same event both start or stop one widget: an event may do that by one binding only, since Bubble Tea runs their commands in any order", strconvQuote(b.Name), strconvQuote(o.Name))
+		}
+	}
+	return ""
+}

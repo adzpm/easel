@@ -111,6 +111,9 @@ var coreCommands = []struct {
 	// A command held until it is due, with the time it waits (see heldMsg).
 	{"github.com/adzpm/easel/core.(*holding).run-fm", cmdRun},
 	{"github.com/adzpm/easel/core.(*holding).runMsg-fm", cmdRun},
+	// The command of one of an event's bindings, in a test that delivers
+	// their messages last binding first (see markBinding).
+	{"github.com/adzpm/easel/core.markBinding.", cmdRun},
 }
 
 // funcName is the name of a command's function.
@@ -189,6 +192,18 @@ func expand(cmd tea.Cmd, out []tea.Msg, unknown func(string)) []tea.Msg {
 	}
 	msg := cmd()
 	if msg == nil {
+		return out
+	}
+	if b, ok := msg.(boundMsg); ok {
+		// The messages of one of an event's bindings, tagged with the
+		// event and the binding (but those held for their time).
+		n := len(out)
+		out = expand(b.cmd, out, unknown)
+		for j := n; j < len(out); j++ {
+			if _, held := out[j].(heldMsg); !held {
+				out[j] = taggedMsg{b.group, b.i, out[j]}
+			}
+		}
 		return out
 	}
 	if cmds, ok := cmdSlice(msg); ok {
@@ -319,3 +334,51 @@ func isReply(msg tea.Msg) bool {
 
 // teaPkg is Bubble Tea's package path.
 const teaPkg = "charm.land/bubbletea/v2"
+
+// boundMsg is what markBinding's command gives: the command of the i-th
+// binding of an event that ran several (group numbers the event).
+type boundMsg struct {
+	group, i int
+	cmd      tea.Cmd
+}
+
+// markBinding marks the command of the i-th binding of an event, in a test
+// that delivers the messages of an event's bindings last binding first (see
+// screenState.bindings).
+func markBinding(group, i int, cmd tea.Cmd) tea.Cmd {
+	return func() tea.Msg { return boundMsg{group, i, cmd} }
+}
+
+// taggedMsg is a message of the i-th binding of an event (see boundMsg),
+// waiting in the executor's queue.
+type taggedMsg struct {
+	group, i int
+	msg      tea.Msg
+}
+
+// untag returns the message a queue holds.
+func untag(m tea.Msg) tea.Msg {
+	if t, ok := m.(taggedMsg); ok {
+		return t.msg
+	}
+	return m
+}
+
+// pick returns where in queue the message to deliver next is, at being the
+// one next in order (ready, when set, tells which may go now). A message of
+// one of an event's bindings gives way to the first ready one of the last
+// of its bindings that still has one: the bindings' messages go last
+// binding first, as Bubble Tea may deliver them, each binding's in order.
+func pick(queue []tea.Msg, at int, ready func(j int) bool) int {
+	first, ok := queue[at].(taggedMsg)
+	if !ok {
+		return at
+	}
+	best := at
+	for j, m := range queue {
+		if t, ok := m.(taggedMsg); ok && t.group == first.group && t.i > queue[best].(taggedMsg).i && (ready == nil || ready(j)) {
+			best = j
+		}
+	}
+	return best
+}

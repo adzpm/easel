@@ -31,7 +31,12 @@ import (
 type analysis struct {
 	// several counts the events that ran more than one binding, for the
 	// tests (see motionStats).
-	several   int
+	several int
+	// reverse, set by the tests, delivers the messages of the bindings of
+	// an event that runs several last binding first (see bindings); groups
+	// numbers those events.
+	reverse   bool
+	groups    int
 	reg       *Registry
 	doc       *doc.Document
 	stateful  map[string]bool    // component ID -> it has widgets
@@ -912,11 +917,10 @@ func (s *screenState) run(b *doc.Binding) tea.Cmd {
 }
 
 // runEvent runs the bindings of the event e fired, in document order: one
-// event may have several. Their commands go together, in that order, after
-// all of their actions ran (a binding that quits or shows another screen
-// does so through its command: the bindings after it still run their
-// actions on this screen, and the program quits, or shows the other
-// screen, as their commands run). The generated code does the same.
+// event may have several. Their commands go together, in one batch, after
+// all of their actions ran; Bubble Tea delivers their messages in any
+// order, so at most one of them leaves the screen (see eventRace). The
+// generated code does the same.
 func (s *screenState) runEvent(e eventBinding) tea.Cmd {
 	var cmds []tea.Cmd
 	n := 0
@@ -929,7 +933,25 @@ func (s *screenState) runEvent(e eventBinding) tea.Cmd {
 	if n > 1 {
 		s.a.several++
 	}
-	return tea.Batch(cmds...)
+	return tea.Batch(s.bindings(cmds)...)
+}
+
+// bindings returns the commands of the bindings of one event. Bubble Tea
+// runs them, in one batch, each in a goroutine of its own: their messages
+// come in any order. The executor delivers them in order; in a test that
+// reverses them (analysis.reverse), each binding's command is marked
+// (markBinding) and its messages tagged, and the executor delivers the
+// messages of the last binding first (see pick).
+func (s *screenState) bindings(cmds []tea.Cmd) []tea.Cmd {
+	if !s.a.reverse || len(cmds) < 2 {
+		return cmds
+	}
+	s.a.groups++
+	out := make([]tea.Cmd, len(cmds))
+	for i, c := range cmds {
+		out[i] = markBinding(s.a.groups, i, c)
+	}
+	return out
 }
 
 // keyPress mirrors the generated keyPress: the key that closes the overlay
@@ -1334,8 +1356,9 @@ func (app *App) follow(cmd tea.Cmd) {
 			app.Truncated = true
 			return
 		}
-		msg := queue[0]
-		queue = app.expand(app.Send(msg), queue[1:])
+		at := pick(queue, 0, nil)
+		msg := untag(queue[at])
+		queue = app.expand(app.Send(msg), append(queue[:at:at], queue[at+1:]...))
 	}
 }
 

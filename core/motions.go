@@ -210,16 +210,16 @@ func (s *screenState) frame(msg frameMsg) tea.Cmd {
 		if ev.At == doc.RestHome && !home || ev.At == doc.RestAway && home {
 			continue
 		}
-		n := 0
+		var own []tea.Cmd
 		for _, e := range s.events {
 			if e.ev.trigger == onRest && *e.b.b.Event == ev {
-				cmds = append(cmds, s.run(e.b.b))
-				n++
+				own = append(own, s.run(e.b.b))
 			}
 		}
-		if n > 1 {
+		if len(own) > 1 {
 			s.a.several++
 		}
+		cmds = append(cmds, s.bindings(own)...)
 	}
 	return tea.Batch(cmds...)
 }

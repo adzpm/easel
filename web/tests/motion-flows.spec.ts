@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { layer, openEditor, openFirstVisit, screenText } from './helpers';
 
@@ -111,6 +112,74 @@ test('number fields: a refused value goes back to the stored one and says why; a
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('Tab');
   await expect.poll(async () => (await stored(page)).screens[0].root.children[0].motion.frequency).toBe(8);
+});
+
+test('a value typed into a number field is what Save, Export and Play see, from a shortcut or a button; a refused one stores nothing, says why, and the command runs on what is stored', async ({ page }) => {
+  await openEditor(page, docOf([sidebar, main]));
+  await layer(page, 'Sidebar').click();
+  const freq = page.getByRole('region', { name: 'Motion' }).locator('#motion-frequency');
+  const status = page.getByRole('status');
+  const frequency = async () => (await stored(page)).screens[0].root.children[0].motion.frequency;
+  // Typed, the focus left in the field.
+  const typed = async (text: string) => {
+    await freq.click();
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.type(text);
+  };
+  const saved = async (press: () => Promise<void>) => {
+    const [file] = await Promise.all([page.waitForEvent('download'), press()]);
+    return JSON.parse(readFileSync(await file.path(), 'utf8')).screens[0].root.children[0].motion.frequency;
+  };
+  const refusal = 'That change was not made: The frequency takes 2 to 50.';
+
+  // Cmd+S: the file holds what was typed; refused, what is stored.
+  await typed('30');
+  expect(await saved(() => page.keyboard.press('ControlOrMeta+S'))).toBe(30);
+  await typed('100');
+  expect(await saved(() => page.keyboard.press('ControlOrMeta+S'))).toBe(30);
+  await expect(status).toContainText(refusal);
+  await expect(status).toContainText('Saved');
+  await expect(freq).toHaveValue('30');
+
+  // The Save button: the same.
+  await typed('33');
+  expect(await saved(() => page.getByRole('button', { name: 'Save', exact: true }).click())).toBe(33);
+  await typed('-1');
+  expect(await saved(() => page.getByRole('button', { name: 'Save', exact: true }).click())).toBe(33);
+  await expect(status).toContainText(refusal);
+
+  // Cmd+E: the code shows what was typed; refused, what is stored.
+  const code = page.getByTestId('code');
+  const exported = async () => {
+    await page.getByRole('button', { name: 'main_screen.go' }).click();
+    return (await code.textContent()) ?? '';
+  };
+  await typed('31');
+  await page.keyboard.press('ControlOrMeta+E');
+  await expect(page.getByRole('dialog', { name: 'Exported Go code' })).toBeVisible();
+  expect(await exported()).toMatch(/newMotion\(\d+, 31, 1\)/);
+  await expect.poll(frequency).toBe(31);
+  await page.keyboard.press('Escape');
+  await typed('0');
+  await page.keyboard.press('ControlOrMeta+E');
+  await expect(page.getByRole('dialog', { name: 'Exported Go code' })).toBeVisible();
+  await expect(status).toContainText(refusal);
+  expect(await exported()).toMatch(/newMotion\(\d+, 31, 1\)/);
+  await page.keyboard.press('Escape');
+
+  // Cmd+.: Play starts, on what was typed; refused, on what is stored.
+  await typed('32');
+  await page.keyboard.press('ControlOrMeta+Period');
+  await expect(page.getByRole('button', { name: '■ Stop' })).toBeVisible();
+  await expect.poll(frequency).toBe(32);
+  await stop(page);
+  await layer(page, 'Sidebar').click();
+  await typed('60');
+  await page.keyboard.press('ControlOrMeta+Period');
+  await expect(page.getByRole('button', { name: '■ Stop' })).toBeVisible();
+  await expect(status).toContainText(refusal);
+  await expect.poll(frequency).toBe(32);
+  await stop(page);
 });
 
 test('undo and redo walk back and forth across motion edits', async ({ page }) => {
@@ -300,6 +369,45 @@ test("the six-module sample's deploy panel: a choice made while it slides in is 
   await expect.poll(() => screenText(page)).toContain('← staging →');
 });
 
+test("the six-module sample's deploy panel hidden while it slides out, after Ship or after Esc: opened again, it has its form, and Esc sends it away", async ({ page }) => {
+  await openFirstVisit(page);
+  await expect.poll(() => screenText(page)).toContain('▲ Launch');
+  await play(page);
+  await page.keyboard.press('Control+d');
+  await page.waitForTimeout(1500);
+  expect(await screenText(page)).toContain('Ship it?');
+  // Shipped, then hidden within 0.15 s, while it slides out: it never
+  // comes to rest away.
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(100);
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(80);
+  await page.keyboard.press('Control+d');
+  await expect.poll(() => screenText(page)).not.toContain('Deploy web v2.4');
+  await page.waitForTimeout(800);
+  // Opened again: the form is there, fresh.
+  await page.keyboard.press('Control+d');
+  await expect.poll(() => screenText(page)).toContain('← staging →');
+  expect(await screenText(page)).toContain('Ship it?');
+  await page.waitForTimeout(1200);
+  // Esc, then hidden in flight again; opened, the form is there.
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(80);
+  await page.keyboard.press('Control+d');
+  await expect.poll(() => screenText(page)).not.toContain('Deploy web v2.4');
+  await page.waitForTimeout(800);
+  await page.keyboard.press('Control+d');
+  await expect.poll(() => screenText(page)).toContain('← staging →');
+  expect(await screenText(page)).toContain('Ship it?');
+  await page.waitForTimeout(1200);
+  // Esc sends it away and closes it.
+  await page.keyboard.press('Escape');
+  await expect.poll(() => screenText(page), { timeout: 6000 }).not.toContain('Deploy web v2.4');
+  await page.waitForTimeout(1500);
+  expect(await screenText(page)).not.toContain('Deploy web v2.4');
+});
+
 test('the bindings panel at 1440x900: each row ends inside the panel, cut with an ellipsis, its whole text as its title', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openFirstVisit(page);
@@ -428,4 +536,30 @@ test('+ Event on an event that already has a binding adds another, listed after 
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toContainText('First');
   await expect(page.getByRole('status')).toHaveCount(0);
+});
+
+test('an event leaves its screen by one binding only: the panel says why on the binding, and refuses a second one', async ({ page }) => {
+  const list: Node = { id: 'l', kind: 'itemlist', name: 'Fruit', props: { items: [{ title: 'apple' }] } };
+  const timer: Node = { id: 't', kind: 'timer', name: 'Clock', props: { timeout: 5 } };
+  const keys = [
+    { id: 'e1', name: 'Done', event: { path: 'l', name: 'chosen' }, action: 'quit' },
+    { id: 'e2', name: 'Time', event: { path: 't', name: 'timeout' }, action: 'back' },
+  ];
+  await openEditor(page, docOf([list, timer], keys));
+  await page.locator('.viewport').click({ position: { x: 12, y: 12 } });
+  const status = page.getByRole('status');
+  // Added on the item chosen, which quits already: the new binding says
+  // why it cannot leave the screen, and its action offers no way to.
+  await page.getByRole('button', { name: '+ Event' }).click();
+  const added = page.getByRole('list', { name: 'Screen keys' }).locator('.binding').nth(2);
+  await expect(added.locator('.hint.race')).toHaveText(/“Done” on this event already quits: an event leaves its screen by one binding only/);
+  const action = added.getByRole('combobox', { name: /^Action of / });
+  for (const leaving of ['screen', 'back', 'quit']) await expect(action.locator(`option[value="${leaving}"]`)).toBeDisabled();
+  await expect(action.locator('option[value="focusNext"]')).toBeEnabled();
+  // Moving "Time", which goes back, onto the item chosen is refused, and
+  // says why; it stays on the timer.
+  await page.getByRole('button', { name: 'Edit the binding Time' }).click();
+  await page.getByLabel('Event of Time').selectOption('l chosen');
+  await expect(status).toContainText('“Done” on this event already quits: an event leaves its screen by one binding only');
+  await expect.poll(async () => ((await stored(page)).screens[0].keys as Node[]).find((k) => k.id === 'e2')?.event).toEqual({ path: 't', name: 'timeout' });
 });

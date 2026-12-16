@@ -24,6 +24,9 @@ import type {
   VerbSpec,
 } from './types';
 
+/** How a binding's action leaves its screen, for the editor's messages ('' when it does not). */
+export const LEAVES: Partial<Record<Action, string>> = { screen: 'shows another screen', back: 'goes back', quit: 'quits' };
+
 export const STORAGE_KEY = 'easel.document.v1';
 /** Where a stored project that could not be opened is kept, untouched. */
 export const BACKUP_PREFIX = 'easel.document.v1.unreadable.';
@@ -102,17 +105,6 @@ export function migrationNote(version: number, backgrounds: boolean, progress = 
   if (version <= 4 && lists) changes.push('a list too short for its title, help and "No items." now draws only its height (its last lines go)');
   if (!changes.length) return 'It was made with an earlier easel and opens as it was.';
   return `It was made with an earlier easel: ${changes.join(', and ')}.`;
-}
-
-/**
- * Leaves the number field being typed into, so that it stores what was
- * typed (or says why not) into the block it was typed for, before the
- * inspector shows another one (see NumberInput).
- */
-function leaveNumberField() {
-  if (typeof document === 'undefined') return;
-  const a = document.activeElement;
-  if (a instanceof HTMLInputElement && a.classList.contains('number')) a.blur();
 }
 
 export class Editor {
@@ -484,6 +476,7 @@ export class Editor {
 
   /** Runs the screen on the canvas: keys go to it, spinners turn, springs move, screens switch. */
   startPlay() {
+    this.settleTyping();
     const t = this.target;
     if (t.type !== 'screen') return this.say('Play runs a screen: open one first', 'error');
     this.stopPlay();
@@ -718,6 +711,7 @@ export class Editor {
    * replay starts to its designed value, at 60 frames a second.
    */
   replay(id: string) {
+    this.settleTyping();
     this.stopReplay();
     const p = D.findNode(this.doc, id);
     const from = this.replayFrom(id);
@@ -826,6 +820,7 @@ export class Editor {
   }
 
   undo() {
+    this.settleTyping();
     const prev = this.past.pop();
     if (!prev) return this.say('Nothing to undo');
     this.future.push(this.snapshot());
@@ -835,6 +830,7 @@ export class Editor {
   }
 
   redo() {
+    this.settleTyping();
     const next = this.future.pop();
     if (!next) return this.say('Nothing to redo');
     this.past.push(this.snapshot());
@@ -879,7 +875,60 @@ export class Editor {
   }
 
   say(text: string, tone: 'info' | 'error' = 'info') {
+    // A value typed and refused as the command began stays in view.
+    if (this.refused && text !== this.refused) {
+      text = `${text}. ${this.refused}`;
+      tone = 'error';
+    }
     this.status = { text, tone, at: performance.now() };
+  }
+
+  /** Why a typed value was refused in the action under way ('' for none). */
+  private refused = '';
+
+  /**
+   * Says why a value typed into a number field was not stored (see
+   * NumberInput); what the same action goes on to say keeps it in view.
+   */
+  refuse(text: string) {
+    this.say(text, 'error');
+    this.refused = text;
+  }
+
+  /** A new action (a key pressed, a click) begins: the last one's message goes. */
+  newAction() {
+    this.status = null;
+    this.refused = '';
+  }
+
+  /**
+   * The one place that stores what is typed into a number field before a
+   * command reads or replaces the document: save, open, new, export, Play,
+   * Replay, undo, redo, another block or screen shown. A number field
+   * stores as it is left (see NumberInput), and a shortcut leaves the focus
+   * in it: the field is left here, so it stores what was typed into the
+   * block it was typed for, or stores nothing and says why, and the command
+   * then runs on what is stored, its own message keeping the refusal (see
+   * refuse).
+   */
+  settleTyping() {
+    if (typeof document === 'undefined') return;
+    const a = document.activeElement;
+    if (!(a instanceof HTMLInputElement) || !a.classList.contains('number')) return;
+    a.blur();
+  }
+
+  /** Saves the design to a file. */
+  save() {
+    this.settleTyping();
+    download(this.fileName(), this.serialize(), 'application/json');
+    this.say('Saved ' + this.fileName());
+  }
+
+  /** Shows or hides the Go code. */
+  toggleExport() {
+    this.settleTyping();
+    this.exportOpen = !this.exportOpen;
   }
 
   // ----- navigation -----
@@ -895,13 +944,13 @@ export class Editor {
   select(id: string | null) {
     // An edit that was refused leaves no node behind to select.
     if (id && !D.findNode(this.doc, id)) return;
-    leaveNumberField();
+    this.settleTyping();
     this.selection = id;
     this.renaming = null;
   }
 
   show(target: Target) {
-    leaveNumberField();
+    this.settleTyping();
     // Play runs one screen: moving to another one ends it.
     if (this.play) this.stopPlay();
     this.target = target;
@@ -1469,6 +1518,34 @@ export class Editor {
     if (id) this.openBinding = id;
   }
 
+  /**
+   * Why binding id of a screen, changed by patch, cannot sit on its event
+   * next to the event's other bindings ('' when it can). The program runs
+   * an event's commands together, in any order: so an event leaves its
+   * screen (shows another, goes back, quits) by one binding at most, and
+   * starts, stops or toggles a timer or a stopwatch by one at most. The
+   * core refuses the same (eventRace in core/registry.go).
+   */
+  eventRace(scope: string, id: string, patch: Partial<Binding> = {}): string {
+    const list = this.bindingsOf(this.doc, scope) ?? [];
+    const old = list.find((x) => x.id === id);
+    if (!old) return '';
+    const b = { ...old, ...patch };
+    if (!b.event) return '';
+    const same = (o: Binding) => o.event && o.event.path === b.event!.path && o.event.name === b.event!.name && (o.event.at ?? '') === (b.event!.at ?? '');
+    const runs = (x: Binding) => x.action === 'widget' && ['start', 'stop', 'toggle'].includes(x.verb ?? '');
+    for (const o of list) {
+      if (o.id === id || !same(o)) continue;
+      if (LEAVES[b.action] && LEAVES[o.action]) {
+        return `“${o.name || 'Event'}” on this event already ${LEAVES[o.action]}: an event leaves its screen by one binding only, since the program runs their commands in any order`;
+      }
+      if (runs(b) && runs(o) && b.target === o.target) {
+        return `“${o.name || 'Event'}” on this event already starts or stops that widget: an event does that by one binding only, since the program runs their commands in any order`;
+      }
+    }
+    return '';
+  }
+
   updateBinding(scope: string, id: string, patch: Partial<Binding>, coalesce = true) {
     this.edit(
       (doc) => {
@@ -1516,6 +1593,8 @@ export class Editor {
       const label = labelOf(event);
       if (label) patch.name = D.uniqueName(all.map((x) => x.name ?? ''), label);
     }
+    const race = this.eventRace(scope, id, patch);
+    if (race) return this.say(race, 'error');
     this.updateBinding(scope, id, patch, false);
   }
 
@@ -1540,6 +1619,8 @@ export class Editor {
     const w = this.verbSources(scope).find((x) => x.path === target && x.verb.name === verb);
     const b = this.bindingsOf(this.doc, scope)?.find((x) => x.id === id);
     const value = w?.verb.value ? (b?.value ?? w.verb.value.default) : undefined;
+    const race = this.eventRace(scope, id, { action: 'widget', target, verb });
+    if (race) return this.say(race, 'error');
     this.updateBinding(scope, id, { target, verb, value }, false);
   }
 
@@ -1552,9 +1633,16 @@ export class Editor {
 
   /** Sets the action of a binding, with a target it can take. */
   setBindingAction(scope: string, id: string, action: Action) {
+    if (LEAVES[action]) {
+      const race = this.eventRace(scope, id, { action });
+      if (race) return this.say(race, 'error');
+    }
     if (action === 'widget') {
-      const w = this.verbSources(scope)[0];
-      if (!w) return this.say('No widget on the screen takes an action (a timer, a stopwatch)', 'error');
+      // The first thing a widget does that does not race the event's other bindings.
+      const all = this.verbSources(scope);
+      const races = all.map((x) => this.eventRace(scope, id, { action, target: x.path, verb: x.verb.name }));
+      const w = all.find((_, i) => !races[i]);
+      if (!w) return this.say(races[0] ?? 'No widget on the screen takes an action (a timer, a stopwatch)', 'error');
       return this.updateBinding(scope, id, { action, target: w.path, verb: w.verb.name, value: w.verb.value?.default }, false);
     }
     if (action === 'animate') {
@@ -1620,6 +1708,7 @@ export class Editor {
   // ----- files -----
 
   newProject() {
+    this.settleTyping();
     if (!this.edit((doc) => D.replaceDocument(doc, D.starterDocument()), undefined, 'The new project')) return;
     this.show({ type: 'screen', id: this.doc.screens[0].id });
     this.say('New project. Undo brings the previous one back');
@@ -1630,6 +1719,7 @@ export class Editor {
    * in browser storage ({doc, target, size}).
    */
   open(text: string, fileName = 'the file') {
+    this.settleTyping();
     let doc: EaselDocument;
     let version: number;
     try {

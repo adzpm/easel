@@ -1,0 +1,136 @@
+{
+ "format": "easel",
+ "version": 5,
+ "name": "One leaving binding among three",
+ "keys": [
+  {
+   "id": "k_quit",
+   "name": "Quit",
+   "keys": [
+    "ctrl+c"
+   ],
+   "action": "quit"
+  }
+ ],
+ "screens": [
+  {
+   "id": "sa",
+   "name": "A",
+   "root": {
+    "id": "r_sa",
+    "kind": "container",
+    "props": {},
+    "children": [
+     {
+      "id": "t_sa",
+      "kind": "text",
+      "props": {
+       "text": "screen A"
+      }
+     },
+     {
+      "id": "mv",
+      "kind": "text",
+      "props": {
+       "text": "moving"
+      },
+      "motion": {
+       "prop": "x",
+       "from": -5,
+       "frequency": 20,
+       "damping": 1
+      }
+     },
+     {
+      "id": "sw",
+      "kind": "stopwatch",
+      "props": {
+       "running": false
+      }
+     },
+     {
+      "id": "f",
+      "kind": "form",
+      "children": [
+       {
+        "id": "g",
+        "kind": "formgroup",
+        "children": [
+         {
+          "id": "fi",
+          "kind": "forminput",
+          "props": {
+           "title": "Name"
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "keys": [
+    {
+     "id": "e1",
+     "name": "Start",
+     "event": {
+      "path": "mv",
+      "name": "rest"
+     },
+     "action": "widget",
+     "target": "sw",
+     "verb": "start"
+    },
+    {
+     "id": "e2",
+     "name": "To C",
+     "event": {
+      "path": "mv",
+      "name": "rest"
+     },
+     "action": "screen",
+     "target": "sc"
+    },
+    {
+     "id": "e3",
+     "name": "Again",
+     "event": {
+      "path": "mv",
+      "name": "rest"
+     },
+     "action": "widget",
+     "target": "f",
+     "verb": "reset"
+    }
+   ]
+  },
+  {
+   "id": "sc",
+   "name": "C",
+   "root": {
+    "id": "r_sc",
+    "kind": "container",
+    "props": {},
+    "children": [
+     {
+      "id": "t_sc",
+      "kind": "text",
+      "props": {
+       "text": "screen C"
+      }
+     }
+    ]
+   },
+   "keys": [
+    {
+     "id": "kb",
+     "name": "Back",
+     "keys": [
+      "b"
+     ],
+     "action": "back"
+    }
+   ]
+  }
+ ]
+}

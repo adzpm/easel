@@ -369,12 +369,13 @@ func TestEventBindingsAreChecked(t *testing.T) {
 	base := `{"format":"easel","version":3,"name":"t","screens":[{"id":"s","name":"S","keys":[%s],
 		"root":{"id":"r","kind":"container","children":[{"id":"l","kind":"itemlist"},{"id":"x","kind":"text"}]}}]}`
 	for keys, want := range map[string]string{
-		`{"id":"b","event":{"path":"l","name":"chosen"},"action":"quit"}`:                                                                 "",
-		`{"id":"b","event":{"path":"nope","name":"chosen"},"action":"quit"}`:                                                              "not on the screen",
-		`{"id":"b","event":{"path":"l","name":"timeout"},"action":"quit"}`:                                                                "no event",
-		`{"id":"b","event":{"path":"x","name":"chosen"},"action":"quit"}`:                                                                 "not on the screen",
-		`{"id":"b","event":{"path":"l","name":"chosen"},"action":"quit"},{"id":"c","event":{"path":"l","name":"chosen"},"action":"back"}`: "", // an event may have several bindings
-		`{"id":"b","keys":["enter"],"event":{"path":"l","name":"chosen"},"action":"quit"}`:                                                "has keys",
+		`{"id":"b","event":{"path":"l","name":"chosen"},"action":"quit"}`:                                                                      "",
+		`{"id":"b","event":{"path":"nope","name":"chosen"},"action":"quit"}`:                                                                   "not on the screen",
+		`{"id":"b","event":{"path":"l","name":"timeout"},"action":"quit"}`:                                                                     "no event",
+		`{"id":"b","event":{"path":"x","name":"chosen"},"action":"quit"}`:                                                                      "not on the screen",
+		`{"id":"b","event":{"path":"l","name":"chosen"},"action":"quit"},{"id":"c","event":{"path":"l","name":"chosen"},"action":"focusNext"}`: "", // an event may have several bindings
+		`{"id":"b","event":{"path":"l","name":"chosen"},"action":"quit"},{"id":"c","event":{"path":"l","name":"chosen"},"action":"back"}`:      "may leave its screen by one binding only",
+		`{"id":"b","keys":["enter"],"event":{"path":"l","name":"chosen"},"action":"quit"}`:                                                     "has keys",
 	} {
 		d, err := doc.Parse([]byte(strings.Replace(base, "%s", keys, 1)))
 		if err == nil {

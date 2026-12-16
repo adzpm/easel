@@ -98,7 +98,7 @@
       onclick={() => (editor.play ? editor.stopPlay() : editor.startPlay())}>{editor.play ? '■ Stop' : '▶ Play'}</button
     >
 
-    <button class="export" class:on={editor.exportOpen} onclick={() => (editor.exportOpen = !editor.exportOpen)} title="Show the Go code ({MOD}E)">
+    <button class="export" class:on={editor.exportOpen} onclick={() => editor.toggleExport()} title="Show the Go code ({MOD}E)">
       Export Go
     </button>
   </header>

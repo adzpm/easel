@@ -264,6 +264,12 @@ type run struct {
 	// longWaits are the places of the events that are the sweep's rare
 	// long waits (see TestInvariantSeeds).
 	longWaits map[int]bool
+	// reverse delivers the messages of the bindings of an event that runs
+	// several last binding first, on both sides (see reversedRun), and
+	// reordered, when set, counts the messages it delivered before one that
+	// came earlier in order.
+	reverse   bool
+	reordered *atomic.Int64
 }
 
 // drawSome skips a frame in four, at random.
@@ -401,6 +407,11 @@ func checkRunsLint(t *testing.T, reg *Registry, d *doc.Document, runs []run, lin
 		t.Fatal(err)
 	}
 	done = stepTimer(t, "sessions in the core")
+	for _, r := range runs {
+		if r.reverse {
+			checkOrder(t, reg, d, r)
+		}
+	}
 	sessions, msgs, made := simulate(t, reg, d, ex, runs, samples)
 	sessionsJSON, err := json.Marshal(sessions)
 	if err != nil {
@@ -1027,6 +1038,7 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 			if err != nil {
 				t.Fatal(err)
 			}
+			app.a.reverse = r.reverse
 			began := time.Now()
 			// Bubble Tea draws a first frame before the program handles
 			// any message, its Init's included.
@@ -1052,10 +1064,10 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 			add := func(cmd tea.Cmd) {
 				for _, m := range app.expand(cmd, nil) {
 					p := pending{msg: m}
-					if _, reply := m.(replyMsg); reply && r.hold != nil && !ending {
+					if _, reply := untag(m).(replyMsg); reply && r.hold != nil && !ending {
 						p.wait = r.hold()
 					}
-					if _, reply := m.(replyMsg); reply && r.stats != nil {
+					if _, reply := untag(m).(replyMsg); reply && r.stats != nil {
 						r.stats.replies.Add(1)
 						if p.wait > 0 {
 							r.stats.held.Add(1)
@@ -1147,7 +1159,19 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 					if at < 0 {
 						return
 					}
-					msg := queue[at].msg
+					// In a run that reverses them, the messages of an
+					// event's bindings go last binding first (see pick).
+					msgs := make([]tea.Msg, len(queue))
+					for j, p := range queue {
+						msgs[j] = p.msg
+					}
+					if next := pick(msgs, at, func(j int) bool { return queue[j].wait == 0 }); next != at {
+						if r.reordered != nil {
+							r.reordered.Add(1)
+						}
+						at = next
+					}
+					msg := untag(queue[at].msg)
 					queue = append(queue[:at:at], queue[at+1:]...)
 					deliver(msg, "", at, -1, nil)
 				}
@@ -1555,8 +1579,11 @@ type motionStats struct {
 	// What happens inside the sweep's rare long waits: timers that time
 	// out, springs that come to rest.
 	waitTimeouts, waitRests atomic.Int64
-	// several counts the events that ran more than one binding.
-	several atomic.Int64
+	// several counts the events that ran more than one binding, reversed
+	// those of them in runs played again last binding first (see
+	// reversedRun), and reordered the messages such a run delivered before
+	// one that came earlier in order.
+	several, reversed, reordered atomic.Int64
 }
 
 // springSeen is what a watch last saw of a spring.

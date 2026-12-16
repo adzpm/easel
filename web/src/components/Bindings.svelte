@@ -1,6 +1,6 @@
 <script lang="ts">
   import NumberInput from './NumberInput.svelte';
-  import type { Editor } from '../lib/editor.svelte';
+  import { LEAVES, type Editor } from '../lib/editor.svelte';
   import type { Action, Binding } from '../lib/types';
   import { keyLabel, keystroke } from '../lib/keys';
   import { nodeLabel } from '../lib/doc';
@@ -164,6 +164,8 @@
   {#each bindings as b (b.id)}
     {@const open = editor.openBinding === b.id}
     {@const why = hint(b)}
+    <!-- Why this binding cannot leave the screen: another of its event does. -->
+    {@const leaving = b.event ? editor.eventRace(scope, b.id, { action: 'quit' }) : ''}
     <li class="binding" class:open data-binding={b.id}>
       <button
         class="row"
@@ -254,10 +256,15 @@
             >
           </div>
           {/if}
+          {#if leaving && !LEAVES[b.action]}
+            <p class="hint race">{leaving}</p>
+          {/if}
           <div class="line">
             <select aria-label="Action of {name(b)}" value={b.action} onchange={(e) => editor.setBindingAction(scope, b.id, e.currentTarget.value as Action)}>
               {#each actions as a (a.value)}
-                <option value={a.value}>{a.label}</option>
+                <option value={a.value} disabled={!!leaving && !!LEAVES[a.value] && a.value !== b.action} title={LEAVES[a.value] ? leaving : undefined}
+                  >{a.label}</option
+                >
               {/each}
             </select>
             {#if b.action === 'screen'}
