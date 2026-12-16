@@ -207,7 +207,7 @@ func (s *screenState) frame(msg frameMsg) tea.Cmd {
 			continue
 		}
 		home := s.springAt(ev.Path).AtHome()
-		if !(ev.At == "" || ev.At == doc.RestHome && home || ev.At == doc.RestAway && !home) {
+		if ev.At == doc.RestHome && !home || ev.At == doc.RestAway && home {
 			continue
 		}
 		n := 0

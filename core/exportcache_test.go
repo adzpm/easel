@@ -120,7 +120,7 @@ func TestStaleExportCachesGo(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	defer os.RemoveAll(alive)
+	defer func() { _ = os.RemoveAll(alive) }()
 	removeStaleExportCaches()
 	if _, err := os.Stat(stale); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the caches of process %d, gone, are still there: %v", gone, err)

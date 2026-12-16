@@ -60,21 +60,22 @@ jobs:
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
-  # The core's tests with the race detector, in six parts side by side: one
+  # The core's tests with the race detector, in four parts side by side: one
   # job took 33 minutes. Each test belongs to one part by a hash of its name
   # (EASEL_SHARD, see core/shard_test.go), the heavy tests' cases each to
   # one part; "Every test, case and seed ran once" below proves it.
   core:
-    name: Go core tests with the race detector (part ${{ matrix.part }} of 6)
+    name: Go core tests with the race detector (part ${{ matrix.part }} of 4)
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    # Measured: 2.1 to 5.9 minutes a part.
-    timeout-minutes: 12
+    # Measured: 2.1 to 5.9 minutes a part of six; four parts take about a
+    # half more.
+    timeout-minutes: 16
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6]
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -119,9 +120,9 @@ jobs:
         shell: bash
         env:
           EASEL_LINT: "1"
-          EASEL_SHARD: ${{ matrix.part }}/6
+          EASEL_SHARD: ${{ matrix.part }}/4
         run: |
-          go test -race -count=1 -timeout 10m -json -skip '^TestInvariantSeeds$' ./core \
+          go test -race -count=1 -timeout 14m -json -skip '^TestInvariantSeeds$' ./core \
             | tee "$RUNNER_TEMP/part.json" \
             | jq -j --unbuffered 'select(.Action == "output" or .Action == "build-output") | .Output'
       - name: Keep what the part ran
@@ -179,18 +180,19 @@ jobs:
       - name: Fuzz the fast measure (60 s)
         run: go test -run '^$' -fuzz FuzzSize -fuzztime 60s ./core
 
-  # 240 new seeds on every run, in twelve parts of 20 side by side.
+  # 240 new seeds on every run, in sixteen parts of 15 side by side.
   sweep:
-    name: Go seed sweep of the invariant (part ${{ matrix.part }} of 12)
+    name: Go seed sweep of the invariant (part ${{ matrix.part }} of 16)
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    # Measured: 5.2 to 10.2 minutes a part.
+    # Measured: up to 13.3 minutes a part of 20 seeds; parts of 15 take
+    # about three quarters of that.
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -227,13 +229,13 @@ jobs:
       # and EASEL_SEEDS=1 EASEL_SEED_BASE=<seed> replays it.
       - name: Random documents and sessions held to the invariant
         env:
-          EASEL_SEEDS: "20"
+          EASEL_SEEDS: "15"
           EASEL_LINT: "1"
           PART: ${{ matrix.part }}
         run: |
           # The run's number only: a part run again replays its seeds, and
           # the parts of a run still follow each other.
-          export EASEL_SEED_BASE=$(( GITHUB_RUN_NUMBER * 1000 + (PART - 1) * 20 ))
+          export EASEL_SEED_BASE=$(( GITHUB_RUN_NUMBER * 1000 + (PART - 1) * 15 ))
           export EASEL_SWEEP_STATS="$RUNNER_TEMP/sweep.json"
           echo "seed base $EASEL_SEED_BASE"
           go test -count=1 -timeout 18m -run '^TestInvariantSeeds$' ./core

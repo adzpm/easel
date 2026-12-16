@@ -69,36 +69,35 @@ func TestInvariantSeeds(t *testing.T) {
 		c, a, e, v := forms.completed.Load(), forms.aborted.Load(), forms.errors.Load(), forms.visits.Load()
 		t.Logf("forms: %d completed, %d aborted, %d checks failed, %d fields focused", c, a, e, v)
 		// What each seed reaches on average, at least: about half of the
-		// lowest rate among the parts of 20 seeds of a CI run (run
-		// 49673416405; the lowest and the mean rate a seed in comments),
-		// so that a sweep reaching much less fails.
+		// lowest rate among the parts of a CI run (run 49708984592, twelve
+		// parts of 20; in comments, the lowest and the mean a seed), so
+		// that a sweep reaching much less fails.
 		reached := []struct {
 			what    string
 			count   int64
 			perSeed float64 // in a part, and over all parts unless total
 			total   float64 // a seed over all parts, for the rarest
 		}{
-			{"events that ran several bindings", sv, 0.5, 0},
-			{"held commands delivered", f, 1200, 0},     // 2396, 3096
-			{"springs started", st, 95, 0},              // 190, 206
-			{"springs retargeted in flight", re, 16, 0}, // 33, 42
-			{"springs came to rest", rs, 22, 0},         // 44, 59
-			{"came-to-rest events fired", ev, 14, 0},    // 27, 33
-			{"replies", r, 16, 0},                       // 32, 48
-			{"replies held past an input", h, 12, 0},    // 24, 36
-			{"forms completed", c, 0.8, 0},              // 1.65, 4.7
-			{"forms aborted", a, 1.1, 0},                // 2.2, 3.0
-			{"form checks failed", e, 1, 0},             // 1.95, 3.1
-			{"form fields focused", v, 7, 0},            // 13.7, 19.9
-			// What the long waits are for (see motionStats). The rarest two: every part reaches them at least once (the
-			// lowest part of two runs reached 5 and 3), and all parts
-			// together about half of what they reach (121 to 164).
+			{"held commands delivered", f, 1200, 0},         // 2436, 3125
+			{"springs started", st, 95, 0},                  // 191, 209
+			{"springs retargeted in flight", re, 16, 0},     // 36, 42
+			{"springs came to rest", rs, 22, 0},             // 50, 59
+			{"came-to-rest events fired", ev, 20, 0},        // 42, 52
+			{"events that ran several bindings", sv, 11, 0}, // 22, 30
+			{"replies", r, 16, 0},                           // 37, 48
+			{"replies held past an input", h, 12, 0},        // 27, 36
+			{"forms completed", c, 0.6, 0},                  // 1.25, 4.9
+			{"forms aborted", a, 1.1, 0},                    // 2.5, 3.1
+			{"form checks failed", e, 1, 0},                 // 2.0, 2.7
+			{"form fields focused", v, 7, 0},                // 15, 20
+			{"timers timed out", to, 33, 0},                 // 70, 79
+			// The rarest: every part reaches it at least once, all parts
+			// together about half of what they reach (139 over 240).
 			{"slowest springs came to rest", sl, 0.05, 0.25},
-			{"timers timed out", to, 33, 0}, // 66, 81 (most between the long waits)
-			// What happens inside the long waits only: a part without them
-			// fails.
-			{"timers timed out inside a long wait", wt, 12, 0},     // 40 a seed in a local part
-			{"springs came to rest inside a long wait", wr, 10, 0}, // 33
+			// What happens inside the rare long waits only: a part without
+			// them reaches none.
+			{"timers timed out inside a long wait", wt, 16, 0},     // 33, 40
+			{"springs came to rest inside a long wait", wr, 10, 0}, // 20, 25
 		}
 
 		part := struct {
@@ -114,8 +113,8 @@ func TestInvariantSeeds(t *testing.T) {
 				part.PerSeed[x.what] = x.total
 			}
 			// The rarest (less than one a seed) mean something over a
-			// part of the sweep (20 seeds), not over a handful.
-			if x.perSeed < 1 && seeds < 20 {
+			// part of the sweep (15 seeds), not over a handful.
+			if x.perSeed < 1 && seeds < 15 {
 				continue
 			}
 			if least := int64(math.Ceil(x.perSeed * float64(seeds))); x.count < least {
