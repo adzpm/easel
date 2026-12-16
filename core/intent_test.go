@@ -3,7 +3,9 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -27,7 +29,28 @@ func intentDocs(t *testing.T) map[string]*doc.Document {
 		g := &randomDoc{r: rand.New(rand.NewPCG(23+i, 24+i)), reg: Builtin}
 		docs[fmt.Sprintf("random-%d", i+2)] = g.doc(40)
 	}
+	// These check the layout at rest: springs have tests of their own
+	// (motion_test.go).
+	for _, d := range docs {
+		stripMotion(d)
+	}
 	return docs
+}
+
+// stripMotion takes the motion out of a document: the springs, the
+// bindings that move them and their events.
+func stripMotion(d *doc.Document) {
+	eachNode(d, func(n *doc.Node) { n.Motion = nil })
+	for _, s := range d.Screens {
+		var keep []*doc.Binding
+		for _, b := range s.Keys {
+			if b.Action == doc.ActionAnimate || b.Event != nil && b.Event.Name == doc.EventRest {
+				continue
+			}
+			keep = append(keep, b)
+		}
+		s.Keys = keep
+	}
 }
 
 func copyDoc(t *testing.T, d *doc.Document) *doc.Document {
@@ -60,104 +83,115 @@ func eachNode(d *doc.Document, fn func(n *doc.Node)) {
 // all its blocks draws them as a plain column of the same width does, at
 // several terminal sizes and after resizes.
 func TestViewportShowsItsBlocksLikeAColumn(t *testing.T) {
-	// On a fake clock: a stopwatch shows the same time in both renders.
-	synctest.Test(t, viewportsLikeColumns)
+	docs := intentDocs(t)
+	for _, name := range slices.Sorted(maps.Keys(docs)) {
+		shardRun(t, name, func(t *testing.T) {
+			t.Parallel()
+			// On a fake clock: a stopwatch shows the same time in both renders.
+			synctest.Test(t, func(t *testing.T) {
+				// The random documents are made to hold viewports: each
+				// compares well over a hundred renders.
+				if n := viewportsLikeColumns(t, name, docs[name]); strings.HasPrefix(name, "random") && n < 100 {
+					t.Fatalf("only %d renders with viewports checked", n)
+				}
+			})
+		})
+	}
 }
 
-func viewportsLikeColumns(t *testing.T) {
+// viewportsLikeColumns compares the screens of a document with its
+// viewports and with columns in their place, and returns how many renders
+// it compared.
+func viewportsLikeColumns(t *testing.T, name string, d *doc.Document) int {
 	vk := Builtin.Kind("viewport")
 	ck := Builtin.Kind("container")
 	sizes := [][2]int{{80, 24}, {44, 14}, {120, 40}, {30, 9}}
 	checked := 0
-	for name, d := range intentDocs(t) {
-		withViewports := copyDoc(t, d)
-		withColumns := copyDoc(t, d)
-		found := false
-		hug := map[string]any{"mode": Hug}
-		eachNode(withViewports, func(n *doc.Node) {
-			if n.Kind == "viewport" {
-				found = true
-				if n.Props == nil {
-					n.Props = map[string]any{}
-				}
-				n.Props["height"] = hug
+	withViewports := copyDoc(t, d)
+	withColumns := copyDoc(t, d)
+	found := false
+	hug := map[string]any{"mode": Hug}
+	eachNode(withViewports, func(n *doc.Node) {
+		if n.Kind == "viewport" {
+			found = true
+			if n.Props == nil {
+				n.Props = map[string]any{}
 			}
-		})
-		if !found {
-			continue
+			n.Props["height"] = hug
 		}
-		eachNode(withColumns, func(n *doc.Node) {
-			if n.Kind != "viewport" {
-				return
+	})
+	if !found {
+		return 0
+	}
+	eachNode(withColumns, func(n *doc.Node) {
+		if n.Kind != "viewport" {
+			return
+		}
+		// The same width (the kinds' defaults differ), the other props
+		// the two kinds share.
+		w := (props{node: n, kind: vk}).Size("width")
+		p := map[string]any{"height": hug, "width": map[string]any{"mode": w.Mode, "value": float64(w.Value)}}
+		for k, v := range n.Props {
+			if ck.Prop(k) != nil && k != "height" && k != "width" {
+				p[k] = v
 			}
-			// The same width (the kinds' defaults differ), the other props
-			// the two kinds share.
-			w := (props{node: n, kind: vk}).Size("width")
-			p := map[string]any{"height": hug, "width": map[string]any{"mode": w.Mode, "value": float64(w.Value)}}
-			for k, v := range n.Props {
-				if ck.Prop(k) != nil && k != "height" && k != "width" {
-					p[k] = v
-				}
-			}
-			n.Kind = "container"
-			n.Props = p
-		})
-		// A viewport cuts blocks wider than itself (it scrolls sideways),
-		// where a column grows, and Lip Gloss wraps the lines of a block
-		// wider than its box: compare the screens where everything fits.
-		tooWide := func(r *RenderResult) bool { return len(r.Warnings) > 0 }
-		for _, s := range d.Screens {
-			for _, size := range sizes {
-				a, err := Render(Builtin, withViewports, RenderRequest{Screen: s.ID, Width: size[0], Height: size[1]})
-				if err != nil {
-					t.Fatal(err)
-				}
-				b, err := Render(Builtin, withColumns, RenderRequest{Screen: s.ID, Width: size[0], Height: size[1]})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if tooWide(b) {
-					continue
-				}
-				if ansi.Strip(a.View) != ansi.Strip(b.View) {
-					t.Errorf("%s, screen %s at %v: the viewports differ from columns:\n%s", name, s.Name, size, lineDiff(ansi.Strip(a.View), ansi.Strip(b.View)))
-					return
-				}
-				checked++
-			}
-			// After resizes: content laid out again at the new widths.
-			last, err := Render(Builtin, withColumns, RenderRequest{Screen: s.ID, Width: sizes[len(sizes)-1][0], Height: sizes[len(sizes)-1][1]})
+		}
+		n.Kind = "container"
+		n.Props = p
+	})
+	// A viewport cuts blocks wider than itself (it scrolls sideways),
+	// where a column grows, and Lip Gloss wraps the lines of a block
+	// wider than its box: compare the screens where everything fits.
+	tooWide := func(r *RenderResult) bool { return len(r.Warnings) > 0 }
+	for _, s := range d.Screens {
+		for _, size := range sizes {
+			a, err := Render(Builtin, withViewports, RenderRequest{Screen: s.ID, Width: size[0], Height: size[1]})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tooWide(last) {
+			b, err := Render(Builtin, withColumns, RenderRequest{Screen: s.ID, Width: size[0], Height: size[1]})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tooWide(b) {
 				continue
 			}
-			views := [2]string{}
-			for i, dd := range []*doc.Document{withViewports, withColumns} {
-				app, err := NewApp(Builtin, dd, s.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
-				app.Start()
-				for _, size := range sizes {
-					app.Run(tea_resize(size))
-				}
-				r, err := app.Render(nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				views[i] = ansi.Strip(r.View)
+			if ansi.Strip(a.View) != ansi.Strip(b.View) {
+				t.Errorf("%s, screen %s at %v: the viewports differ from columns:\n%s", name, s.Name, size, lineDiff(ansi.Strip(a.View), ansi.Strip(b.View)))
+				return checked
 			}
-			if views[0] != views[1] {
-				t.Errorf("%s, screen %s after resizes: the viewports differ from columns:\n%s", name, s.Name, lineDiff(views[0], views[1]))
-				return
+			checked++
+		}
+		// After resizes: content laid out again at the new widths.
+		last, err := Render(Builtin, withColumns, RenderRequest{Screen: s.ID, Width: sizes[len(sizes)-1][0], Height: sizes[len(sizes)-1][1]})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tooWide(last) {
+			continue
+		}
+		views := [2]string{}
+		for i, dd := range []*doc.Document{withViewports, withColumns} {
+			app, err := NewApp(Builtin, dd, s.ID)
+			if err != nil {
+				t.Fatal(err)
 			}
+			app.Start()
+			for _, size := range sizes {
+				app.Run(tea_resize(size))
+			}
+			r, err := app.Render(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			views[i] = ansi.Strip(r.View)
+		}
+		if views[0] != views[1] {
+			t.Errorf("%s, screen %s after resizes: the viewports differ from columns:\n%s", name, s.Name, lineDiff(views[0], views[1]))
+			return checked
 		}
 	}
-	if checked < 100 {
-		t.Fatalf("only %d renders with viewports checked", checked)
-	}
+	return checked
 }
 
 func tea_resize(size [2]int) any {
@@ -186,12 +220,13 @@ func TestFixedWidgetsKeepTheirSize(t *testing.T) {
 				for _, b := range r.Boxes {
 					byID[b.ID] = b
 				}
+				inMoved := movedAway(s, byID)
 				for _, b := range r.Boxes {
 					n := nodes[b.ID]
 					// A Markdown block is text, Glamour's, which Lip Gloss lays
 					// out like a text block's: a tab Glamour keeps grows to four
 					// cells once Lip Gloss has wrapped the line.
-					if n == nil || Builtin.Kind(n.Kind).Widget == nil || inViewportBox(byID, b) || n.Kind == "markdown" {
+					if n == nil || Builtin.Kind(n.Kind).Widget == nil || inViewportBox(byID, b) || n.Kind == "markdown" || inMoved(b) {
 						continue
 					}
 					k := Builtin.Kind(n.Kind)

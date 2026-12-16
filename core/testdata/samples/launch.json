@@ -1,0 +1,612 @@
+{
+  "format": "easel",
+  "version": 5,
+  "name": "Launch",
+  "keys": [
+    {
+      "id": "k_quit",
+      "name": "Quit",
+      "keys": [
+        "ctrl+c"
+      ],
+      "help": "quit",
+      "action": "quit"
+    }
+  ],
+  "screens": [
+    {
+      "id": "s_home",
+      "name": "Home",
+      "root": {
+        "id": "n_root",
+        "kind": "container",
+        "name": "App",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          },
+          "padding": [
+            1,
+            2,
+            0,
+            2
+          ],
+          "gap": 1
+        },
+        "children": [
+          {
+            "id": "n_header",
+            "kind": "container",
+            "name": "Header",
+            "props": {
+              "direction": "row",
+              "width": {
+                "mode": "fill"
+              },
+              "gap": 2
+            },
+            "children": [
+              {
+                "id": "n_title",
+                "kind": "text",
+                "name": "Title",
+                "props": {
+                  "text": "▲ Launch",
+                  "bold": true,
+                  "foreground": "#bb9af7"
+                },
+                "motion": {
+                  "prop": "x",
+                  "from": -12,
+                  "frequency": 9,
+                  "damping": 0.35
+                }
+              },
+              {
+                "id": "n_spin",
+                "kind": "spinner",
+                "name": "Busy",
+                "props": {
+                  "spinner": "dot",
+                  "foreground": "#7aa2f7"
+                }
+              },
+              {
+                "id": "n_status",
+                "kind": "text",
+                "name": "Status",
+                "props": {
+                  "text": "rolling out web v2.4",
+                  "foreground": "#565f89",
+                  "width": {
+                    "mode": "fill"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "id": "n_body",
+            "kind": "container",
+            "name": "Body",
+            "props": {
+              "direction": "row",
+              "width": {
+                "mode": "fill"
+              },
+              "height": {
+                "mode": "fill"
+              },
+              "gap": 1
+            },
+            "children": [
+              {
+                "id": "n_side",
+                "kind": "container",
+                "name": "Sidebar",
+                "props": {
+                  "width": {
+                    "mode": "fixed",
+                    "value": 24
+                  },
+                  "height": {
+                    "mode": "fill"
+                  },
+                  "padding": [
+                    1,
+                    1,
+                    0,
+                    1
+                  ],
+                  "border": "normal",
+                  "borderSides": [
+                    false,
+                    true,
+                    false,
+                    false
+                  ],
+                  "borderColor": "#414868"
+                },
+                "motion": {
+                  "prop": "width",
+                  "frequency": 12,
+                  "damping": 1
+                },
+                "children": [
+                  {
+                    "id": "n_svc_title",
+                    "kind": "text",
+                    "name": "Services title",
+                    "props": {
+                      "text": "Services",
+                      "bold": true,
+                      "foreground": "#7aa2f7"
+                    }
+                  },
+                  {
+                    "id": "n_services",
+                    "kind": "itemlist",
+                    "name": "Services",
+                    "props": {
+                      "width": {
+                        "mode": "fill"
+                      },
+                      "height": {
+                        "mode": "fill"
+                      },
+                      "showTitle": false,
+                      "showStatusBar": false,
+                      "showHelp": false,
+                      "showPagination": false,
+                      "showDescription": false,
+                      "selectedColor": "#e0af68",
+                      "items": [
+                        {
+                          "title": "api",
+                          "description": "the public API"
+                        },
+                        {
+                          "title": "web",
+                          "description": "the site"
+                        },
+                        {
+                          "title": "worker",
+                          "description": "the queue"
+                        },
+                        {
+                          "title": "cron",
+                          "description": "the nightly jobs"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "n_main",
+                "kind": "container",
+                "name": "Main",
+                "props": {
+                  "width": {
+                    "mode": "fill"
+                  },
+                  "height": {
+                    "mode": "fill"
+                  },
+                  "gap": 1
+                },
+                "children": [
+                  {
+                    "id": "n_notes",
+                    "kind": "viewport",
+                    "name": "Notes",
+                    "props": {
+                      "width": {
+                        "mode": "fill"
+                      },
+                      "height": {
+                        "mode": "fill"
+                      },
+                      "border": "rounded",
+                      "borderColor": "#414868"
+                    },
+                    "children": [
+                      {
+                        "id": "n_readme",
+                        "kind": "markdown",
+                        "name": "Readme",
+                        "props": {
+                          "style": "tokyo-night",
+                          "source": "## Rollout of web v2.4\n\n- **Canary** at 10%, then the rest.\n- Press *ctrl+d* to deploy, *+* and *-* to move the rollout.\n\n```go\nbar.IncrPercent(0.1) // the bar's own spring\n```\n\n> The sidebar folds away with *f2*."
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "n_bar_label",
+                    "kind": "text",
+                    "name": "Rollout label",
+                    "props": {
+                      "text": "Rollout",
+                      "foreground": "#565f89"
+                    }
+                  },
+                  {
+                    "id": "n_bar",
+                    "kind": "progress",
+                    "name": "Rollout",
+                    "props": {
+                      "percent": 40,
+                      "fill": "half",
+                      "barColor": "#7aa2f7",
+                      "barColor2": "#bb9af7",
+                      "width": {
+                        "mode": "fill"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "n_help",
+            "kind": "help",
+            "name": "Help",
+            "props": {
+              "width": {
+                "mode": "fill"
+              },
+              "keyColor": "#7aa2f7",
+              "descColor": "#a9b1d6"
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "n_deploy",
+          "kind": "container",
+          "name": "Deploy",
+          "props": {
+            "anchor": "right",
+            "hidden": true,
+            "width": {
+              "mode": "fixed",
+              "value": 40
+            },
+            "border": "rounded",
+            "borderColor": "#bb9af7",
+            "padding": [
+              0,
+              1,
+              0,
+              1
+            ],
+            "background": "#1f2335",
+            "gap": 1
+          },
+          "motion": {
+            "prop": "x",
+            "from": 44,
+            "frequency": 12,
+            "damping": 1
+          },
+          "children": [
+            {
+              "id": "n_deploy_title",
+              "kind": "text",
+              "name": "Deploy title",
+              "props": {
+                "text": "Deploy web v2.4",
+                "bold": true,
+                "foreground": "#bb9af7"
+              }
+            },
+            {
+              "id": "n_form",
+              "kind": "form",
+              "name": "Checklist",
+              "props": {
+                "theme": "catppuccin",
+                "width": {
+                  "mode": "fill"
+                },
+                "abortKey": "esc",
+                "showHelp": false
+              },
+              "children": [
+                {
+                  "id": "n_group",
+                  "kind": "formgroup",
+                  "children": [
+                    {
+                      "id": "n_env",
+                      "kind": "formselect",
+                      "name": "Environment",
+                      "props": {
+                        "title": "Environment",
+                        "inline": true,
+                        "options": [
+                          {
+                            "label": "staging",
+                            "value": "staging",
+                            "selected": true
+                          },
+                          {
+                            "label": "production",
+                            "value": "production"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "id": "n_sure",
+                      "kind": "formconfirm",
+                      "name": "Sure",
+                      "props": {
+                        "title": "Ship it?",
+                        "affirmative": "Ship",
+                        "negative": "Wait",
+                        "mustAccept": true
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "keys": [
+        {
+          "id": "k_side",
+          "name": "Sidebar",
+          "keys": [
+            "f2"
+          ],
+          "help": "sidebar",
+          "action": "animate",
+          "target": "n_side",
+          "verb": "toggle",
+          "value": 0
+        },
+        {
+          "id": "k_side_back",
+          "name": "Sidebar back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_side",
+          "verb": "back"
+        },
+        {
+          "id": "k_deploy",
+          "name": "Deploy",
+          "keys": [
+            "ctrl+d"
+          ],
+          "help": "deploy",
+          "action": "overlay",
+          "target": "n_deploy"
+        },
+        {
+          "id": "k_more",
+          "name": "More",
+          "keys": [
+            "+"
+          ],
+          "help": "rollout +10%",
+          "action": "widget",
+          "target": "n_bar",
+          "verb": "increase",
+          "value": 10
+        },
+        {
+          "id": "k_less",
+          "name": "Less",
+          "keys": [
+            "-"
+          ],
+          "help": "-10%",
+          "action": "widget",
+          "target": "n_bar",
+          "verb": "decrease",
+          "value": 10
+        },
+        {
+          "id": "k_reset",
+          "name": "Restart rollout",
+          "keys": [
+            "ctrl+r"
+          ],
+          "action": "widget",
+          "target": "n_bar",
+          "verb": "set",
+          "value": 0
+        },
+        {
+          "id": "k_next",
+          "name": "Next",
+          "keys": [
+            "tab"
+          ],
+          "help": "next",
+          "action": "focusNext"
+        },
+        {
+          "id": "k_about",
+          "name": "About",
+          "keys": [
+            "f1"
+          ],
+          "help": "about",
+          "action": "screen",
+          "target": "s_about"
+        },
+        {
+          "id": "e_shipped",
+          "name": "Shipped",
+          "event": {
+            "path": "n_form",
+            "name": "completed"
+          },
+          "action": "animate",
+          "target": "n_deploy",
+          "verb": "to",
+          "value": 44
+        },
+        {
+          "id": "e_fresh_completed",
+          "name": "Fresh once shipped",
+          "event": {
+            "path": "n_form",
+            "name": "completed"
+          },
+          "action": "widget",
+          "target": "n_form",
+          "verb": "reset"
+        },
+        {
+          "id": "e_gone",
+          "name": "Deploy gone",
+          "event": {
+            "path": "n_deploy",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "overlay",
+          "target": "n_deploy"
+        },
+        {
+          "id": "e_fresh",
+          "name": "Fresh checklist",
+          "event": {
+            "path": "n_deploy",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "widget",
+          "target": "n_form",
+          "verb": "reset"
+        },
+        {
+          "id": "e_not_now",
+          "name": "Not now",
+          "event": {
+            "path": "n_form",
+            "name": "aborted"
+          },
+          "action": "animate",
+          "target": "n_deploy",
+          "verb": "to",
+          "value": 44
+        },
+        {
+          "id": "e_fresh_aborted",
+          "name": "Fresh after not now",
+          "event": {
+            "path": "n_form",
+            "name": "aborted"
+          },
+          "action": "widget",
+          "target": "n_form",
+          "verb": "reset"
+        },
+        {
+          "id": "e_pick",
+          "name": "Open service",
+          "event": {
+            "path": "n_services",
+            "name": "chosen"
+          },
+          "action": "screen",
+          "target": "s_about"
+        }
+      ],
+      "focus": [
+        "n_services",
+        "n_notes",
+        "n_form"
+      ]
+    },
+    {
+      "id": "s_about",
+      "name": "About",
+      "root": {
+        "id": "n_about",
+        "kind": "container",
+        "name": "About page",
+        "props": {
+          "width": {
+            "mode": "fill"
+          },
+          "height": {
+            "mode": "fill"
+          },
+          "padding": [
+            1,
+            2,
+            1,
+            2
+          ]
+        },
+        "children": [
+          {
+            "id": "n_card",
+            "kind": "container",
+            "name": "Card",
+            "props": {
+              "width": {
+                "mode": "fill"
+              },
+              "border": "rounded",
+              "borderColor": "#414868",
+              "padding": [
+                0,
+                1,
+                0,
+                1
+              ]
+            },
+            "motion": {
+              "prop": "y",
+              "from": 6,
+              "frequency": 9,
+              "damping": 0.6
+            },
+            "children": [
+              {
+                "id": "n_about_md",
+                "kind": "markdown",
+                "name": "About text",
+                "props": {
+                  "style": "tokyo-night",
+                  "width": {
+                    "mode": "fill"
+                  },
+                  "source": "# Six modules\n\nLip Gloss lays this out, Bubbles draws the list and the bar, Huh asks before a deploy, Glamour renders this text and Harmonica moves the panels. Bubble Tea runs it all.\n\nPress **esc** to go back."
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "keys": [
+        {
+          "id": "k_back",
+          "name": "Back",
+          "keys": [
+            "esc"
+          ],
+          "help": "back",
+          "action": "back"
+        }
+      ]
+    }
+  ]
+}

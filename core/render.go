@@ -12,6 +12,7 @@ import (
 
 	"github.com/adzpm/easel/core/doc"
 	bgjoin "github.com/adzpm/easel/core/fill"
+	"github.com/adzpm/easel/core/motion"
 )
 
 // RenderRequest asks for one screen (or one component) at a terminal size.
@@ -32,6 +33,10 @@ type RenderRequest struct {
 	// Select is the node selected in the editor: a form shows the group
 	// that holds it.
 	Select string `json:"select,omitempty"`
+
+	// Replay puts blocks with motion where the editor replays their spring,
+	// by node ID, in cells, over their designed value.
+	Replay map[string]int `json:"replay,omitempty"`
 
 	// Renderer renders external content natively (see Renderer).
 	Renderer Renderer `json:"-"`
@@ -120,11 +125,14 @@ type RenderResult struct {
 	GoNames map[string]string `json:"goNames,omitempty"`
 }
 
-// EventSource is a widget of a screen whose kind has events.
+// EventSource is a widget of a screen whose kind has events or verbs, or a
+// block with motion (Motion set: it has the "came to rest" event, and the
+// animate action moves it).
 type EventSource struct {
-	Path  string `json:"path"`
-	Label string `json:"label"`
-	Kind  string `json:"kind"`
+	Path   string `json:"path"`
+	Label  string `json:"label"`
+	Kind   string `json:"kind"`
+	Motion bool   `json:"motion,omitempty"`
 }
 
 // FocusEntry is one place of a screen's focus order.
@@ -158,6 +166,12 @@ type RenderContext struct {
 	// sizing is set while the layout gives the widgets their size (the
 	// generated resize); drawing (View) leaves their sizes as they are.
 	sizing bool
+	// designed is set when the canvas draws the design at rest (Render),
+	// not a running program (App.Render).
+	designed bool
+	// replay holds where the editor's replay of a spring puts blocks, by
+	// node ID, over their designed value.
+	replay map[string]int
 }
 
 func (a *analysis) context(external map[string]string) *RenderContext {
@@ -232,6 +246,8 @@ func RenderValid(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResu
 	// a Markdown block).
 	a.external = req.External
 	c := a.context(req.External)
+	c.designed = true
+	c.replay = req.Replay
 	var view string
 	var boxes []Box
 	var focus []FocusEntry
@@ -248,6 +264,7 @@ func RenderValid(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResu
 		a.files = a.samples()
 		st := a.newScreen(s)
 		st.start(a.files)
+		c.warnRestarts(s, st)
 		st.send(tea.WindowSizeMsg{Width: req.Width, Height: req.Height})
 		if req.Select != "" && a.showGroups(st.model, req.Select) && st.sized {
 			// The form shows another group: lay it out again.
@@ -327,17 +344,25 @@ func (a *analysis) eventSources(s *doc.Screen) []EventSource {
 	var walk func(n *doc.Node, insts []*doc.Node)
 	walk = func(n *doc.Node, insts []*doc.Node) {
 		if n.Kind == "instance" {
+			if n.Motion != nil {
+				ids := make([]string, len(insts))
+				for i, in := range insts {
+					ids[i] = in.ID
+				}
+				out = append(out, EventSource{Path: doc.FocusPath(ids, n.ID), Label: a.label(n), Kind: n.Kind, Motion: true})
+			}
 			if c := a.doc.Component(instanceRef(n)); c != nil {
 				walk(c.Root, append(append([]*doc.Node(nil), insts...), n))
 			}
 			return
 		}
-		if k := a.reg.Kind(n.Kind); k.Widget != nil && len(k.Widget.Events)+len(k.Widget.Verbs) > 0 {
+		k := a.reg.Kind(n.Kind)
+		if k.Widget != nil && len(k.Widget.Events)+len(k.Widget.Verbs) > 0 || n.Motion != nil {
 			ids := make([]string, len(insts))
 			for i, in := range insts {
 				ids[i] = in.ID
 			}
-			out = append(out, EventSource{Path: doc.FocusPath(ids, n.ID), Label: a.focusLabel(focusStop{node: n, kind: k, insts: insts}), Kind: n.Kind})
+			out = append(out, EventSource{Path: doc.FocusPath(ids, n.ID), Label: a.focusLabel(focusStop{node: n, kind: k, insts: insts}), Kind: n.Kind, Motion: n.Motion != nil})
 		}
 		if a.reg.owns(n) {
 			return
@@ -410,10 +435,27 @@ func (c *RenderContext) screen(st *screenState) (string, []Box) {
 		if st.hidden[o.ID] && !c.show[o.ID] {
 			continue
 		}
-		r := c.node(o, width, height, true, true, inherit{}, 0, "")
+		// An overlay's place is the screen: its offset moves it there, and
+		// the screen cuts it.
+		r := c.place(o, width, height, true, true, inherit{}, 0, "")
 		k := c.reg.Kind(o.Kind)
 		p := props{node: o, kind: k}
 		x, y := overlayPosition(p.String("anchor"), width, height, r.w, r.h, p.Int("offsetX"), p.Int("offsetY"))
+		if mo := o.Motion; mo != nil && (mo.Prop == doc.MoveX || mo.Prop == doc.MoveY) {
+			ux, uy := overlayPlace(p.String("anchor"), width, height, r.w, r.h, p.Int("offsetX"), p.Int("offsetY"))
+			if mo.Prop == doc.MoveX {
+				ux += c.cells(o)
+			} else {
+				uy += c.cells(o)
+			}
+			r.s, x, y = motion.Cut(r.s, ux, uy, width, height)
+			self := r.boxes[0].shift(ux, uy)
+			self.Rect, self.Outer, self.Inner = clipRect(self.Rect, width, height), clipRect(self.Outer, width, height), clipRect(self.Inner, width, height)
+			r.boxes = append([]Box{self.shift(-x, -y)}, clipBoxes(r.boxes[1:], ux, uy, width, height)...)
+			for j := 1; j < len(r.boxes); j++ {
+				r.boxes[j] = r.boxes[j].shift(-x, -y)
+			}
+		}
 		layers = append(layers, lipgloss.NewLayer(r.s).X(x).Y(y).Z(i+1))
 		for j, b := range r.boxes {
 			b = b.shift(x, y)
@@ -429,6 +471,13 @@ func (c *RenderContext) screen(st *screenState) (string, []Box) {
 // overlayPosition places a block of w x h cells in the terminal by anchor
 // and offset. The generated code uses the same arithmetic.
 func overlayPosition(anchor string, tw, th, w, h, dx, dy int) (int, int) {
+	x, y := overlayPlace(anchor, tw, th, w, h, dx, dy)
+	return max(0, x), max(0, y)
+}
+
+// overlayPlace is overlayPosition before it keeps the block on the screen:
+// a moving overlay is cut there instead (see motion.Cut).
+func overlayPlace(anchor string, tw, th, w, h, dx, dy int) (int, int) {
 	x, y := dx, dy
 	switch anchor {
 	case "top", "center", "bottom":
@@ -442,7 +491,7 @@ func overlayPosition(anchor string, tw, th, w, h, dx, dy int) (int, int) {
 	case "bottomLeft", "bottom", "bottomRight":
 		y = th - h + dy
 	}
-	return max(0, x), max(0, y)
+	return x, y
 }
 
 type rendered struct {
@@ -527,11 +576,124 @@ func instanceRef(n *doc.Node) string {
 // its container offers on each axis; hasW and hasH tell whether it offers
 // any. A node only uses the space when it fills on that axis.
 func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inherit, depth int, parent string) rendered {
+	r := c.place(n, aw, ah, hasW, hasH, inh, depth, parent)
+	if mo := n.Motion; mo != nil && (mo.Prop == doc.MoveX || mo.Prop == doc.MoveY) {
+		// An offset moves the block inside the place it takes: what leaves
+		// it is cut, what it uncovers takes the background around it.
+		dx, dy := 0, 0
+		if cells := c.cells(n); mo.Prop == doc.MoveX {
+			dx = cells
+		} else {
+			dy = cells
+		}
+		r.s = motion.Shift(r.s, dx, dy, fillStyle(inh.bg))
+		self := r.boxes[0].shift(dx, dy)
+		self.Rect, self.Outer, self.Inner = clipRect(self.Rect, r.w, r.h), clipRect(self.Outer, r.w, r.h), clipRect(self.Inner, r.w, r.h)
+		r.boxes = append([]Box{self}, clipBoxes(r.boxes[1:], dx, dy, r.w, r.h)...)
+	}
+	return r
+}
+
+// moveFrame is what a block whose size a spring moves takes on that axis
+// for its border and padding: narrower (or 0 cells), it draws nothing; as
+// wide, its border and padding with nothing inside.
+func moveFrame(b *box) int {
+	if b.moveW {
+		return b.border.H() + b.padding.H()
+	}
+	return b.border.V() + b.padding.V()
+}
+
+// warnRestarts says, on the binding, when an event's "Start again" does
+// nothing: its form completed (or was aborted) as it started, with nothing
+// to fill in, and is not started again from an event (see startsAgain).
+func (c *RenderContext) warnRestarts(s *doc.Screen, st *screenState) {
+	for _, b := range s.Keys {
+		if b.Event == nil || b.Action != doc.ActionWidget || b.Verb != "reset" {
+			continue
+		}
+		n, insts := resolveWidget(c.reg, c.a.doc, s, b.Target)
+		if n == nil || n.Kind != "form" {
+			continue
+		}
+		l := st.model.widgetOn(insts, n)
+		if l == nil {
+			continue
+		}
+		if t := valueOf[formState](l); !startsAgain(t, b) {
+			c.warn(b.ID, "This form has nothing to fill in: it completes as soon as it shows, so Start again from an event does nothing here (a key still starts it again).")
+		}
+	}
+}
+
+// wrappedLines is how many lines a block's content takes once Lip Gloss
+// wraps it at width cells (0: not wrapped).
+func wrappedLines(content string, width int) int {
+	content = strings.ReplaceAll(content, "\t", "    ")
+	if width > 0 {
+		content = lipgloss.Wrap(content, width, "")
+	}
+	return strings.Count(content, "\n") + 1
+}
+
+// fillStyle is the style of the cells a moved block uncovers: the
+// background around it, if any.
+func fillStyle(bg string) lipgloss.Style {
+	if bg == "" {
+		return lipgloss.NewStyle()
+	}
+	return lipgloss.NewStyle().Background(lipgloss.Color(bg))
+}
+
+// clipRect keeps the part of a rectangle inside w x h cells from the
+// origin.
+func clipRect(r Rect, w, h int) Rect {
+	x0, y0 := max(0, r.X), max(0, r.Y)
+	x1, y1 := min(w, r.X+r.W), min(h, r.Y+r.H)
+	return Rect{min(x0, w), min(y0, h), max(0, x1-x0), max(0, y1-y0)}
+}
+
+// cells is where the spring of a block with motion is: the running one of
+// the model drawn, or the designed value on the canvas (or where the editor
+// replays it).
+func (c *RenderContext) cells(n *doc.Node) int {
+	if v, ok := c.replay[n.ID]; ok {
+		return v
+	}
+	if c.model != nil {
+		if mo := c.model.motions[n.ID]; mo != nil {
+			return mo.Cells()
+		}
+	}
+	return motionHome(c.reg, n)
+}
+
+// place renders one node where its container puts it, before its offset
+// moves it (see node).
+func (c *RenderContext) place(n *doc.Node, aw, ah int, hasW, hasH bool, inh inherit, depth int, parent string) rendered {
 	if n.Kind == "instance" {
 		return c.instance(n, aw, ah, hasW, hasH, depth, parent)
 	}
 	k := c.reg.Kind(n.Kind)
 	b := resolveBox(n, k, inh)
+	// A block whose size a spring moves is cut to its size in flight; where
+	// the spring stands at its designed value, it draws as designed.
+	cut := false
+	if b.moveW || b.moveH {
+		// A spring moves its fixed size: away from its designed value, no
+		// wider (or taller) than its border and padding, it draws nothing (Lip Gloss joins an empty block as one empty line of
+		// no width). See motion.Hidden.
+		cells := c.cells(n)
+		cut = cells != motionHome(c.reg, n)
+		if frame := moveFrame(b); cut && cells <= frame {
+			return rendered{s: "", w: 0, h: 1, boxes: []Box{{ID: n.ID, Parent: parent, Kind: n.Kind, Depth: depth}}}
+		}
+		if b.moveW {
+			b.width.Value = cells
+		} else {
+			b.height.Value = cells
+		}
+	}
 	if k.Warn != nil {
 		for _, w := range k.Warn(props{node: n, kind: k}) {
 			c.warnProp(n.ID, w.Prop, w.Message)
@@ -593,7 +755,7 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 	if k.Widget != nil && c.model != nil {
 		lv = c.model.widgets[n.ID]
 	}
-	l := &Leaf{Node: n, P: b.p, text: b.text, fg: b.fg, bg: b.bg, InnerW: innerW, InnerH: innerH, KnownW: knownW, KnownH: knownH, keys: keyScope{runtime: c.keys}}
+	l := &Leaf{Node: n, P: b.p, text: b.text, fg: b.fg, bg: b.bg, InnerW: innerW, InnerH: innerH, KnownW: knownW, KnownH: knownH, keys: keyScope{runtime: c.keys}, designed: c.designed}
 	wd := dim{ok: knownW, n: innerW}
 	hd := dim{ok: knownH, n: innerH}
 	switch {
@@ -651,14 +813,55 @@ func (c *RenderContext) node(n *doc.Node, aw, ah int, hasW, hasH bool, inh inher
 	}
 	st := spec.Style()
 	fillW, fillH := b.width.Mode == Fill && hasW, b.height.Mode == Fill && hasH
-	if fillW {
+	if fillW || b.moveW {
 		st = st.Width(boxW)
 	}
-	if fillH {
+	if fillH || b.moveH {
 		st = st.Height(boxH)
 	}
+	if cut {
+		// A block a spring sizes is cut to its size, on the axes it has one:
+		// what it holds can be wider or taller than the block on the way.
+		// The outer size: its cells or its fixed size and its margins, or
+		// the space it fills (as the generated code writes it).
+		switch {
+		case fillW:
+			st = st.MaxWidth(aw)
+		case knownW:
+			st = st.MaxWidth(boxW + b.margin.H())
+		}
+		switch {
+		case fillH:
+			st = st.MaxHeight(ah)
+		case knownH:
+			st = st.MaxHeight(boxH + b.margin.V())
+		}
+	}
+	if cut && knownW {
+		// In flight, what a block whose size a spring moves holds is cut
+		// inside its border and padding across (see motion.FitWidth): a
+		// widget wider than its block would push the border out, or wrap
+		// into more lines.
+		content = motion.FitWidth(content, innerW, k.Widget == nil)
+	}
+	if b.moveH && knownH {
+		// In flight, what a block whose height a spring moves holds is cut
+		// inside its border and padding (see motion.FitHeight).
+		wrapAt := 0
+		if knownW {
+			wrapAt = innerW
+		}
+		if c.designed && !cut {
+			if lines := wrappedLines(content, wrapAt); lines > innerH {
+				c.warn(n.ID, fmt.Sprintf("Its content is %d lines but only %d fit: Lip Gloss draws it taller at rest, and its spring cuts it to its height as it moves. Give it a height of %d to keep it whole.", lines, innerH, lines+b.border.V()+b.padding.V()))
+			}
+		}
+		if cut {
+			content = motion.FitHeight(content, wrapAt, innerH)
+		}
+	}
 	out := content
-	if len(spec) > 0 || fillW || fillH {
+	if len(spec) > 0 || fillW || fillH || b.moveW || b.moveH {
 		// The generated code skips an empty style too.
 		out = st.Render(content)
 	}

@@ -25,19 +25,27 @@
             "focusNext",
             "focusPrev",
             "overlay",
-            "widget"
+            "widget",
+            "animate"
           ]
         },
         "event": {
           "additionalProperties": false,
           "properties": {
+            "at": {
+              "description": "Where a block's spring came to rest: at its designed value, or away from it; anywhere when left out. Version 5 on: a document of an earlier version that has it is refused.",
+              "enum": [
+                "home",
+                "away"
+              ]
+            },
             "name": {
-              "description": "The event, one of the widget kind's events.",
+              "description": "The event, one of the widget kind's events, or \"rest\" for a block with motion.",
               "minLength": 1,
               "type": "string"
             },
             "path": {
-              "description": "The widget: the IDs of the instances that lead to it, then its own, joined by /.",
+              "description": "The widget, or the block with motion: the IDs of the instances that lead to it, then its own, joined by /.",
               "minLength": 1,
               "type": "string"
             }
@@ -67,11 +75,17 @@
           "type": "string"
         },
         "target": {
-          "description": "The screen of the screen action, the overlay root of the overlay action, the widget path of the widget action.",
+          "description": "The screen of the screen action, the overlay root of the overlay action, the widget path of the widget action, the path of the block the animate action moves.",
           "type": "string"
         },
+        "value": {
+          "description": "The number a verb takes: the cells the animate action moves to, the percent of a progress verb. Version 5 on: a document of an earlier version that has it is refused.",
+          "maximum": 1000,
+          "minimum": -1000,
+          "type": "integer"
+        },
         "verb": {
-          "description": "What the widget action tells its widget to do, one of the widget kind's verbs.",
+          "description": "What the widget action tells its widget to do, one of the widget kind's verbs; how the animate action moves the block (to, back, toggle).",
           "minLength": 1,
           "type": "string"
         }
@@ -79,6 +93,51 @@
       "required": [
         "id",
         "action"
+      ],
+      "type": "object"
+    },
+    "motion": {
+      "additionalProperties": false,
+      "description": "A spring that moves one number of the block, in cells (github.com/charmbracelet/harmonica). Version 5 on: a document of an earlier version that has it is refused.",
+      "properties": {
+        "damping": {
+          "description": "The spring's damping ratio: below 1 it overshoots.",
+          "maximum": 2,
+          "minimum": 0.2,
+          "type": "number"
+        },
+        "frequency": {
+          "description": "The spring's angular frequency: how fast it moves.",
+          "maximum": 50,
+          "minimum": 2,
+          "type": "number"
+        },
+        "from": {
+          "description": "Where the block appears from each time its screen or overlay shows.",
+          "maximum": 1000,
+          "minimum": -1000,
+          "type": "integer"
+        },
+        "prop": {
+          "description": "What moves: the offset across or down, or the fixed width or height.",
+          "enum": [
+            "x",
+            "y",
+            "width",
+            "height"
+          ]
+        },
+        "value": {
+          "description": "The designed offset of x and y.",
+          "maximum": 1000,
+          "minimum": -1000,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "prop",
+        "frequency",
+        "damping"
       ],
       "type": "object"
     },
@@ -2267,6 +2326,7 @@
                     "type": "array"
                   },
                   "percent": {
+                    "description": "Where it is set at start: it fills to it as its screen first shows.",
                     "maximum": 100,
                     "minimum": 0,
                     "title": "Percent",
@@ -5174,6 +5234,9 @@
             "instance"
           ]
         },
+        "motion": {
+          "$ref": "#/$defs/motion"
+        },
         "name": {
           "type": "string"
         },
@@ -5278,7 +5341,7 @@
       "type": "array"
     },
     "version": {
-      "maximum": 4,
+      "maximum": 5,
       "minimum": 1,
       "type": "integer"
     }

@@ -1,6 +1,6 @@
 {
   "format": "easel",
-  "version": 4,
+  "version": 5,
   "name": "Every prop",
   "screens": [
     {
@@ -72,7 +72,13 @@
                   "text": "child of the Container"
                 }
               }
-            ]
+            ],
+            "motion": {
+              "prop": "width",
+              "from": 2,
+              "frequency": 5,
+              "damping": 1
+            }
           }
         ]
       },
@@ -95,7 +101,13 @@
                 "text": "overlay child"
               }
             }
-          ]
+          ],
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
+          }
         }
       ],
       "keys": [
@@ -108,6 +120,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_container_over"
+        },
+        {
+          "id": "k_container_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_container_set",
+          "verb": "toggle",
+          "value": 1
+        },
+        {
+          "id": "k_container_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_container_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_container_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_container_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_container_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_container_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -177,6 +230,11 @@
                 "mode": "fixed",
                 "value": 26
               }
+            },
+            "motion": {
+              "prop": "height",
+              "frequency": 12,
+              "damping": 1
             }
           }
         ]
@@ -191,6 +249,12 @@
             "hidden": true,
             "offsetX": 3,
             "offsetY": 3
+          },
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
           }
         }
       ],
@@ -204,6 +268,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_text_over"
+        },
+        {
+          "id": "k_text_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_text_set",
+          "verb": "toggle",
+          "value": 1
+        },
+        {
+          "id": "k_text_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_text_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_text_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_text_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_text_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_text_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -241,6 +346,13 @@
                 "mode": "fixed",
                 "value": 26
               }
+            },
+            "motion": {
+              "prop": "x",
+              "value": 1,
+              "from": 2,
+              "frequency": 9,
+              "damping": 0.35
             }
           }
         ]
@@ -255,6 +367,12 @@
             "hidden": true,
             "offsetX": 3,
             "offsetY": 3
+          },
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
           }
         }
       ],
@@ -268,6 +386,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_spacer_over"
+        },
+        {
+          "id": "k_spacer_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_spacer_set",
+          "verb": "toggle",
+          "value": 3
+        },
+        {
+          "id": "k_spacer_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_spacer_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_spacer_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_spacer_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_spacer_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_spacer_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -314,6 +473,12 @@
                 "mode": "fixed",
                 "value": 26
               }
+            },
+            "motion": {
+              "prop": "y",
+              "value": -1,
+              "frequency": 5,
+              "damping": 1
             }
           }
         ]
@@ -328,6 +493,12 @@
             "hidden": true,
             "offsetX": 3,
             "offsetY": 3
+          },
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
           }
         }
       ],
@@ -341,6 +512,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_divider_over"
+        },
+        {
+          "id": "k_divider_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_divider_set",
+          "verb": "toggle",
+          "value": 3
+        },
+        {
+          "id": "k_divider_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_divider_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_divider_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_divider_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_divider_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_divider_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -412,6 +624,12 @@
                 "mode": "fixed",
                 "value": 26
               }
+            },
+            "motion": {
+              "prop": "width",
+              "from": 2,
+              "frequency": 12,
+              "damping": 1
             }
           }
         ]
@@ -426,6 +644,12 @@
             "hidden": true,
             "offsetX": 3,
             "offsetY": 3
+          },
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
           }
         }
       ],
@@ -439,6 +663,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_list_over"
+        },
+        {
+          "id": "k_list_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_list_set",
+          "verb": "toggle",
+          "value": 1
+        },
+        {
+          "id": "k_list_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_list_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_list_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_list_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_list_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_list_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -511,6 +776,11 @@
                 "mode": "fixed",
                 "value": 26
               }
+            },
+            "motion": {
+              "prop": "height",
+              "frequency": 9,
+              "damping": 0.35
             }
           }
         ]
@@ -525,6 +795,12 @@
             "hidden": true,
             "offsetX": 3,
             "offsetY": 3
+          },
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
           }
         }
       ],
@@ -538,6 +814,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_tree_over"
+        },
+        {
+          "id": "k_tree_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_tree_set",
+          "verb": "toggle",
+          "value": 1
+        },
+        {
+          "id": "k_tree_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_tree_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_tree_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_tree_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_tree_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_tree_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -605,6 +922,13 @@
                 "mode": "fixed",
                 "value": 26
               }
+            },
+            "motion": {
+              "prop": "x",
+              "value": -1,
+              "from": 2,
+              "frequency": 5,
+              "damping": 1
             }
           }
         ]
@@ -619,6 +943,12 @@
             "hidden": true,
             "offsetX": 3,
             "offsetY": 3
+          },
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
           }
         }
       ],
@@ -632,6 +962,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_table_over"
+        },
+        {
+          "id": "k_table_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_table_set",
+          "verb": "toggle",
+          "value": 3
+        },
+        {
+          "id": "k_table_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_table_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_table_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_table_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_table_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_table_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -710,6 +1081,11 @@
                 "mode": "fixed",
                 "value": 26
               }
+            },
+            "motion": {
+              "prop": "y",
+              "frequency": 12,
+              "damping": 1
             }
           }
         ]
@@ -724,6 +1100,12 @@
             "hidden": true,
             "offsetX": 3,
             "offsetY": 3
+          },
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
           }
         }
       ],
@@ -737,6 +1119,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_textinput_over"
+        },
+        {
+          "id": "k_textinput_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_textinput_set",
+          "verb": "toggle",
+          "value": 3
+        },
+        {
+          "id": "k_textinput_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_textinput_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_textinput_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_textinput_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_textinput_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_textinput_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -808,6 +1231,12 @@
                 "mode": "fixed",
                 "value": 26
               }
+            },
+            "motion": {
+              "prop": "width",
+              "from": 2,
+              "frequency": 9,
+              "damping": 0.35
             }
           }
         ]
@@ -822,6 +1251,12 @@
             "hidden": true,
             "offsetX": 3,
             "offsetY": 3
+          },
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
           }
         }
       ],
@@ -835,6 +1270,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_textarea_over"
+        },
+        {
+          "id": "k_textarea_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_textarea_set",
+          "verb": "toggle",
+          "value": 1
+        },
+        {
+          "id": "k_textarea_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_textarea_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_textarea_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_textarea_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_textarea_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_textarea_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -904,6 +1380,11 @@
                 "mode": "fixed",
                 "value": 26
               }
+            },
+            "motion": {
+              "prop": "height",
+              "frequency": 5,
+              "damping": 1
             }
           }
         ]
@@ -918,6 +1399,12 @@
             "hidden": true,
             "offsetX": 3,
             "offsetY": 3
+          },
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
           }
         }
       ],
@@ -931,6 +1418,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_spinner_over"
+        },
+        {
+          "id": "k_spinner_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_spinner_set",
+          "verb": "toggle",
+          "value": 1
+        },
+        {
+          "id": "k_spinner_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_spinner_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_spinner_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_spinner_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_spinner_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_spinner_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -992,6 +1520,12 @@
                 "mode": "fixed",
                 "value": 26
               }
+            },
+            "motion": {
+              "prop": "x",
+              "from": 2,
+              "frequency": 12,
+              "damping": 1
             }
           }
         ]
@@ -1006,6 +1540,12 @@
             "hidden": true,
             "offsetX": 3,
             "offsetY": 3
+          },
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
           }
         }
       ],
@@ -1019,6 +1559,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_progress_over"
+        },
+        {
+          "id": "k_progress_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_progress_set",
+          "verb": "toggle",
+          "value": 3
+        },
+        {
+          "id": "k_progress_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_progress_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_progress_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_progress_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_progress_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_progress_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -1090,7 +1671,13 @@
                   "text": "child of the Viewport"
                 }
               }
-            ]
+            ],
+            "motion": {
+              "prop": "y",
+              "value": 1,
+              "frequency": 9,
+              "damping": 0.35
+            }
           }
         ]
       },
@@ -1113,7 +1700,13 @@
                 "text": "overlay child"
               }
             }
-          ]
+          ],
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
+          }
         }
       ],
       "keys": [
@@ -1126,6 +1719,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_viewport_over"
+        },
+        {
+          "id": "k_viewport_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_viewport_set",
+          "verb": "toggle",
+          "value": 3
+        },
+        {
+          "id": "k_viewport_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_viewport_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_viewport_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_viewport_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_viewport_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_viewport_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -1186,6 +1820,12 @@
                 "mode": "fixed",
                 "value": 26
               }
+            },
+            "motion": {
+              "prop": "width",
+              "from": 2,
+              "frequency": 5,
+              "damping": 1
             }
           }
         ]
@@ -1200,6 +1840,12 @@
             "hidden": true,
             "offsetX": 3,
             "offsetY": 3
+          },
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
           }
         }
       ],
@@ -1213,6 +1859,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_help_over"
+        },
+        {
+          "id": "k_help_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_help_set",
+          "verb": "toggle",
+          "value": 1
+        },
+        {
+          "id": "k_help_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_help_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_help_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_help_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_help_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_help_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -1299,6 +1986,11 @@
                 "mode": "fixed",
                 "value": 26
               }
+            },
+            "motion": {
+              "prop": "height",
+              "frequency": 12,
+              "damping": 1
             }
           }
         ]
@@ -1313,6 +2005,12 @@
             "hidden": true,
             "offsetX": 3,
             "offsetY": 3
+          },
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
           }
         }
       ],
@@ -1326,6 +2024,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_itemlist_over"
+        },
+        {
+          "id": "k_itemlist_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_itemlist_set",
+          "verb": "toggle",
+          "value": 1
+        },
+        {
+          "id": "k_itemlist_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_itemlist_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_itemlist_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_itemlist_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_itemlist_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_itemlist_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -1422,6 +2161,13 @@
                 "mode": "fixed",
                 "value": 26
               }
+            },
+            "motion": {
+              "prop": "x",
+              "value": 1,
+              "from": 2,
+              "frequency": 9,
+              "damping": 0.35
             }
           }
         ]
@@ -1436,6 +2182,12 @@
             "hidden": true,
             "offsetX": 3,
             "offsetY": 3
+          },
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
           }
         }
       ],
@@ -1449,6 +2201,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_datatable_over"
+        },
+        {
+          "id": "k_datatable_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_datatable_set",
+          "verb": "toggle",
+          "value": 3
+        },
+        {
+          "id": "k_datatable_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_datatable_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_datatable_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_datatable_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_datatable_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_datatable_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -1523,6 +2316,12 @@
                 "mode": "fixed",
                 "value": 26
               }
+            },
+            "motion": {
+              "prop": "y",
+              "value": -1,
+              "frequency": 5,
+              "damping": 1
             }
           }
         ]
@@ -1537,6 +2336,12 @@
             "hidden": true,
             "offsetX": 3,
             "offsetY": 3
+          },
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
           }
         }
       ],
@@ -1550,6 +2355,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_paginator_over"
+        },
+        {
+          "id": "k_paginator_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_paginator_set",
+          "verb": "toggle",
+          "value": 3
+        },
+        {
+          "id": "k_paginator_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_paginator_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_paginator_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_paginator_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_paginator_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_paginator_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -1621,6 +2467,12 @@
                 "mode": "fixed",
                 "value": 26
               }
+            },
+            "motion": {
+              "prop": "width",
+              "from": 2,
+              "frequency": 12,
+              "damping": 1
             }
           }
         ]
@@ -1635,6 +2487,12 @@
             "hidden": true,
             "offsetX": 3,
             "offsetY": 3
+          },
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
           }
         }
       ],
@@ -1648,6 +2506,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_timer_over"
+        },
+        {
+          "id": "k_timer_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_timer_set",
+          "verb": "toggle",
+          "value": 1
+        },
+        {
+          "id": "k_timer_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_timer_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_timer_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_timer_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_timer_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_timer_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -1718,6 +2617,11 @@
                 "mode": "fixed",
                 "value": 26
               }
+            },
+            "motion": {
+              "prop": "height",
+              "frequency": 9,
+              "damping": 0.35
             }
           }
         ]
@@ -1732,6 +2636,12 @@
             "hidden": true,
             "offsetX": 3,
             "offsetY": 3
+          },
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
           }
         }
       ],
@@ -1745,6 +2655,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_stopwatch_over"
+        },
+        {
+          "id": "k_stopwatch_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_stopwatch_set",
+          "verb": "toggle",
+          "value": 1
+        },
+        {
+          "id": "k_stopwatch_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_stopwatch_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_stopwatch_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_stopwatch_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_stopwatch_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_stopwatch_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -1814,6 +2765,13 @@
                 "mode": "fixed",
                 "value": 26
               }
+            },
+            "motion": {
+              "prop": "x",
+              "value": -1,
+              "from": 2,
+              "frequency": 5,
+              "damping": 1
             }
           }
         ]
@@ -1828,6 +2786,12 @@
             "hidden": true,
             "offsetX": 3,
             "offsetY": 3
+          },
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
           }
         }
       ],
@@ -1841,6 +2805,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_filepicker_over"
+        },
+        {
+          "id": "k_filepicker_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_filepicker_set",
+          "verb": "toggle",
+          "value": 3
+        },
+        {
+          "id": "k_filepicker_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_filepicker_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_filepicker_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_filepicker_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_filepicker_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_filepicker_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -1939,7 +2944,12 @@
                   }
                 ]
               }
-            ]
+            ],
+            "motion": {
+              "prop": "y",
+              "frequency": 12,
+              "damping": 1
+            }
           }
         ]
       },
@@ -1968,7 +2978,13 @@
                 }
               ]
             }
-          ]
+          ],
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
+          }
         }
       ],
       "keys": [
@@ -1981,6 +2997,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_form_over"
+        },
+        {
+          "id": "k_form_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_form_set",
+          "verb": "toggle",
+          "value": 3
+        },
+        {
+          "id": "k_form_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_form_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_form_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_form_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_form_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_form_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -2830,6 +3887,12 @@
                 "mode": "fixed",
                 "value": 26
               }
+            },
+            "motion": {
+              "prop": "width",
+              "from": 2,
+              "frequency": 9,
+              "damping": 0.35
             }
           }
         ]
@@ -2844,6 +3907,12 @@
             "hidden": true,
             "offsetX": 3,
             "offsetY": 3
+          },
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
           }
         }
       ],
@@ -2857,6 +3926,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_markdown_over"
+        },
+        {
+          "id": "k_markdown_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_markdown_set",
+          "verb": "toggle",
+          "value": 1
+        },
+        {
+          "id": "k_markdown_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_markdown_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_markdown_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_markdown_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_markdown_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_markdown_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     },
@@ -2889,6 +3999,12 @@
             "name": "Instance set",
             "props": {
               "component": "c_part"
+            },
+            "motion": {
+              "prop": "x",
+              "value": -1,
+              "frequency": 5,
+              "damping": 1
             }
           }
         ]
@@ -2904,6 +4020,12 @@
             "hidden": true,
             "offsetX": 3,
             "offsetY": 3
+          },
+          "motion": {
+            "prop": "x",
+            "from": -10,
+            "frequency": 5,
+            "damping": 1
           }
         }
       ],
@@ -2917,6 +4039,47 @@
           "help": "overlay",
           "action": "overlay",
           "target": "n_instance_over"
+        },
+        {
+          "id": "k_instance_move",
+          "name": "Move",
+          "keys": [
+            "f2"
+          ],
+          "help": "move",
+          "action": "animate",
+          "target": "n_instance_set",
+          "verb": "toggle",
+          "value": 3
+        },
+        {
+          "id": "k_instance_home",
+          "name": "Move back",
+          "keys": [
+            "f3"
+          ],
+          "action": "animate",
+          "target": "n_instance_set",
+          "verb": "back"
+        },
+        {
+          "id": "e_instance_rest",
+          "name": "Moved",
+          "event": {
+            "path": "n_instance_set",
+            "name": "rest",
+            "at": "away"
+          },
+          "action": "none"
+        },
+        {
+          "id": "e_instance_in",
+          "name": "Slid in",
+          "event": {
+            "path": "n_instance_over",
+            "name": "rest"
+          },
+          "action": "none"
         }
       ]
     }

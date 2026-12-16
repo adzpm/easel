@@ -96,7 +96,7 @@ func TestGoModIsTidy(t *testing.T) {
 			}
 			cmd := exec.Command("go", "mod", "tidy", "-diff")
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=", "GOTOOLCHAIN=local")
+			cmd.Env = exportEnv(t, "GOWORK=off", "GOFLAGS=", "GOTOOLCHAIN=local")
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Errorf("%v: go mod tidy -diff: %v\n%s", pkgs, err, out)
 			}

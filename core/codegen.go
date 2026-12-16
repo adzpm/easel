@@ -97,6 +97,11 @@ type generator struct {
 	// layout holds the code of the core/fill functions the export uses,
 	// for layout.go.
 	layout []string
+	// motionUsed names the declarations of core/motion the export uses,
+	// for motion.go (see useMotion); motionToCalled is set when a binding
+	// calls To (it is there for your code otherwise).
+	motionUsed     map[string]string
+	motionToCalled bool
 }
 
 // Generate writes the Go project for a document: one file per screen,
@@ -170,7 +175,8 @@ type screenNames struct {
 
 // appGlobals are the package-level names of main.go that do not come from
 // the design.
-var appGlobals = []string{"main", "app", "newApp", "screenID", "screenFlags", "appKeys", "appKeyMap", "showScreenMsg", "backMsg", "showScreen", "goBack"}
+var appGlobals = []string{"main", "app", "newApp", "screenID", "screenFlags", "appKeys", "appKeyMap", "showScreenMsg", "backMsg", "showScreen", "goBack",
+	"frameMsg", "nextFrame", "startedMsg", "started"}
 
 func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Export, map[string]bool, error) {
 	g := &generator{reg: reg, doc: d, global: map[string]bool{}, forbidden: forbidden, styleOf: map[string]string{},
@@ -280,6 +286,13 @@ func generate(reg *Registry, d *doc.Document, forbidden map[string]bool) (*Expor
 			return nil, nil, err
 		}
 		ex.Files = append(ex.Files, File{Path: "layout.go", Content: src})
+	}
+	if src := g.motionFile(); src != "" {
+		src, err := goFile(d.Name, src)
+		if err != nil {
+			return nil, nil, err
+		}
+		ex.Files = append(ex.Files, File{Path: "motion.go", Content: src})
 	}
 	ex.Files = append(ex.Files, File{Path: "main.go", Content: mainSrc})
 	gomod, gosum := goModFiles(mod, importsOf(ex.Files))
@@ -481,6 +494,10 @@ func localName(id, kindWord string) string {
 			id += upperFirst(kindWord)
 		case strings.HasPrefix(id, "render") || strings.HasPrefix(id, "new"):
 			id = kindWord + upperCamel(id)
+		case globalShaped(id) && strings.HasSuffix(id, upperFirst(kindWord)):
+			// Its kind's word would keep the shape (a form named "Deploy
+			// form" is deployForm, as the form types end): another word.
+			id += "Widget"
 		case globalShaped(id):
 			id += upperFirst(kindWord)
 		default:
@@ -534,6 +551,10 @@ type Emitter struct {
 	// declVars are the package-level variables of the nodes' widgets (the
 	// columns of a table), with their comments.
 	declVars []ordered
+	// screenConst is the screenID constant of the screen being written, and
+	// overlayRoots its overlays: the screen places those, by their offset.
+	screenConst  string
+	overlayRoots map[*doc.Node]bool
 }
 
 // ordered is a declaration with its place in the file.
@@ -766,6 +787,98 @@ func sub(a string, zero bool, b string) string {
 // container offers on each axis ("" when it offers none). It mirrors
 // RenderContext.node. Statements the expression needs go to e.pre.
 func (e *Emitter) node(n *doc.Node, aw, ah string, inh inherit, root bool) string {
+	expr := e.place(n, aw, ah, inh, root)
+	if mo := n.Motion; mo != nil && (mo.Prop == doc.MoveX || mo.Prop == doc.MoveY) && !e.overlayRoots[n] {
+		// Its spring moves it inside the place it takes (see shiftBlock).
+		dx, dy := "0", "0"
+		cells := e.cellsOf(n)
+		if mo.Prop == doc.MoveX {
+			dx = cells
+		} else {
+			dy = cells
+		}
+		fill := "lipgloss.NewStyle()"
+		if inh.bg != "" {
+			fill += ".Background(" + colorCode(inh.bg) + ")"
+		}
+		expr = e.gen.useMotion("Shift") + "(" + expr + ", " + dx + ", " + dy + ", " + fill + ")"
+	}
+	return expr
+}
+
+// limitOf is the Go of what a block whose size a spring moves is cut to:
+// size, or -1 where it stands at its designed value (see motion.Limit).
+func (e *Emitter) limitOf(n *doc.Node, size string) string {
+	return "m." + e.model.motion[n] + "." + e.gen.useMotion("Limit") + "(" + size + ")"
+}
+
+// cellsOf is the Go expression of where the spring of a block of the model
+// being written is, in cells.
+func (e *Emitter) cellsOf(n *doc.Node) string {
+	return "m." + e.model.motion[n] + "." + e.gen.useMotion("Cells") + "()"
+}
+
+// sizeGuard is, for a block whose width or height a spring moves, the Go
+// condition under which it draws nothing (see motion.Hidden). "" for any
+// other block.
+func (e *Emitter) sizeGuard(n *doc.Node) string {
+	if mo := n.Motion; mo != nil && (mo.Prop == doc.MoveWidth || mo.Prop == doc.MoveHeight) && n.Kind != "instance" && e.model != nil {
+		k := e.gen.reg.Kind(n.Kind)
+		return "m." + e.model.motion[n] + "." + e.gen.useMotion("Hidden") + "(" + strconv.Itoa(moveFrame(resolveBox(n, k, inherit{}))) + ")"
+	}
+	return ""
+}
+
+// outerGuard is the size guard of n that the code placing it writes: a
+// container of blocks guards itself, in its own function (see
+// containerFunc); a widget, a widget that holds blocks (a viewport) and a
+// text are guarded where they are placed.
+func (e *Emitter) outerGuard(n *doc.Node) string {
+	if k := e.gen.reg.Kind(n.Kind); k.Container && k.Widget == nil {
+		return ""
+	}
+	return e.sizeGuard(n)
+}
+
+// drawnIf is the opposite of a size guard: the condition under which the
+// block draws.
+func drawnIf(guard string) string {
+	return "!" + guard
+}
+
+// limitOrNone is limitOf for a size, "" for none.
+func (e *Emitter) limitOrNone(n *doc.Node, size string) string {
+	if size == "" {
+		return ""
+	}
+	return e.limitOf(n, size)
+}
+
+// maxSize is the Go of the calls that cut a block a spring sizes to its
+// size, on the axes it has one (see RenderContext.place): w and h are its
+// outer size on each axis, or "".
+func maxSize(w, h string) string {
+	out := ""
+	if w != "" {
+		out += ".MaxWidth(" + w + ")"
+	}
+	if h != "" {
+		out += ".MaxHeight(" + h + ")"
+	}
+	return out
+}
+
+// plusInt is the Go of expr + n.
+func plusInt(expr string, n int) string {
+	if n == 0 {
+		return expr
+	}
+	return expr + "+" + strconv.Itoa(n)
+}
+
+// place writes the expression of a node where its container puts it,
+// before its offset moves it (see node).
+func (e *Emitter) place(n *doc.Node, aw, ah string, inh inherit, root bool) string {
 	if n.Kind == "instance" {
 		comp := e.gen.doc.Component(instanceRef(n))
 		w, h := nodeSizes(e.gen.reg, e.gen.doc, comp.Root)
@@ -825,12 +938,16 @@ func (e *Emitter) node(n *doc.Node, aw, ah string, inh inherit, root bool) strin
 
 	l := &Leaf{Node: n, P: b.p, text: b.text, fg: b.fg, bg: b.bg, keys: keyScope{code: e.keys}}
 	switch {
+	case b.moveW:
+		l.W = movedInner(e.cellsOf(n), b.border.H()+b.padding.H())
 	case b.width.Mode == Fixed:
 		l.W = strconv.Itoa(max(0, b.width.Value-b.border.H()-b.padding.H()))
 	case fillW:
 		l.W = sub(aw, b.frameH() == 0, style+".GetHorizontalFrameSize()")
 	}
 	switch {
+	case b.moveH:
+		l.H = movedInner(e.cellsOf(n), b.border.V()+b.padding.V())
 	case b.height.Mode == Fixed:
 		l.H = strconv.Itoa(max(0, b.height.Value-b.border.V()-b.padding.V()))
 	case fillH:
@@ -881,19 +998,64 @@ func (e *Emitter) node(n *doc.Node, aw, ah string, inh inherit, root bool) strin
 	default:
 		content = k.Emit(e, l)
 	}
-	if style == "" && !fillW && !fillH {
+	if style == "" && !fillW && !fillH && !b.moveW && !b.moveH {
 		// No style at all: Lip Gloss would hand the content back unchanged,
 		// and the renderer skips it too.
 		return content
 	}
-	expr := or(style, "lipgloss.NewStyle()")
-	if fillW {
-		expr += ".Width(" + sub(aw, b.margin.H() == 0, style+".GetHorizontalMargins()") + ")"
+	if (b.moveW || b.moveH) && l.W != "" {
+		// In flight, what it holds is cut inside its border and padding.
+		content = e.gen.useMotion("FitWidth") + "(" + content + ", " + e.limitOf(n, l.W) + ", " + strconv.FormatBool(k.Widget == nil) + ")"
 	}
-	if fillH {
+	if b.moveH {
+		// In flight, what it holds is cut inside its border and padding.
+		content = e.gen.useMotion("FitHeight") + "(" + content + ", " + or(l.W, "0") + ", " + e.limitOf(n, l.H) + ")"
+	}
+	expr := or(style, "lipgloss.NewStyle()")
+	switch {
+	case fillW:
+		expr += ".Width(" + sub(aw, b.margin.H() == 0, style+".GetHorizontalMargins()") + ")"
+	case b.moveW:
+		expr += ".Width(" + e.cellsOf(n) + ")"
+	}
+	switch {
+	case fillH:
 		expr += ".Height(" + sub(ah, b.margin.V() == 0, style+".GetVerticalMargins()") + ")"
+	case b.moveH:
+		expr += ".Height(" + e.cellsOf(n) + ")"
+	}
+	if b.moveW || b.moveH {
+		expr += maxSize(e.limitOrNone(n, e.outerSize(n, b, true, aw, fillW)), e.limitOrNone(n, e.outerSize(n, b, false, ah, fillH)))
 	}
 	return expr + ".Render(" + content + ")"
+}
+
+// outerSize is the Go of a block's outer size (margins included) on one
+// axis, for a block a spring sizes: its cells on the axis that moves, its
+// fixed size or the space it fills, "" when it hugs.
+func (e *Emitter) outerSize(n *doc.Node, b *box, across bool, avail string, fills bool) string {
+	moves, size, margin := b.moveW, b.width, b.margin.H()
+	if !across {
+		moves, size, margin = b.moveH, b.height, b.margin.V()
+	}
+	switch {
+	case moves:
+		return plusInt(e.cellsOf(n), margin)
+	case size.Mode == Fixed:
+		return strconv.Itoa(size.Value + margin)
+	case fills:
+		return avail
+	}
+	return ""
+}
+
+// movedInner is the Go of the inner size of a block whose size a spring
+// moves: its cells less its border and padding.
+func movedInner(cells string, frame int) string {
+	if frame == 0 {
+		return cells
+	}
+	return "max(0, " + cells + "-" + strconv.Itoa(frame) + ")"
 }
 
 func or(a, b string) string {
@@ -919,6 +1081,8 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 		if len(params) > 0 {
 			innerW = "width"
 		}
+	case b.moveW:
+		innerW = movedInner(e.cellsOf(n), b.border.H()+b.padding.H())
 	case b.width.Mode == Fixed:
 		innerW = strconv.Itoa(max(0, b.width.Value-b.border.H()-b.padding.H()))
 	case fillW:
@@ -930,6 +1094,8 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 	}
 	switch {
 	case contentOnly:
+	case b.moveH:
+		innerH = movedInner(e.cellsOf(n), b.border.V()+b.padding.V())
 	case b.height.Mode == Fixed:
 		innerH = strconv.Itoa(max(0, b.height.Value-b.border.V()-b.padding.V()))
 	case fillH:
@@ -977,6 +1143,16 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 			}
 			return e.node(s.node, crossAvail, mainAvail, inh, false)
 		})
+		if guard := e.outerGuard(s.node); guard != "" {
+			// A spring moves its size: at 0 or less it draws nothing.
+			block := s.name + " := \"\"\nif " + drawnIf(guard) + " {\n" + strings.Join(append(append([]string(nil), stmts...), s.name+" = "+expr), "\n") + "\n}"
+			lines = append(lines, block)
+			if len(sizes) > 0 {
+				units = append(units, sizeUnit{code: "if " + drawnIf(guard) + " {\n" + strings.Join(sizes, "\n") + "\n}", effect: true})
+			}
+			units = append(units, sizeUnit{code: block, decl: s.name})
+			return
+		}
 		lines = append(lines, stmts...)
 		lines = append(lines, s.name+" := "+expr)
 		for _, st := range sizes {
@@ -1119,21 +1295,59 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 			ret += ".AlignHorizontal(" + hAlign[b.hAlign].code + ")"
 		}
 		ret += ".Render(" + join + ")"
-	case contentOnly || (style == "" && !fillW && !fillH):
+	case contentOnly || (style == "" && !fillW && !fillH && !b.moveW && !b.moveH):
 		ret = join
-	case !fillW && !fillH:
+	case !fillW && !fillH && !b.moveW && !b.moveH:
 		ret = style + ".Render(" + join + ")"
 	default:
 		ret = or(style, "lipgloss.NewStyle()")
-		if fillW {
+		switch {
+		case fillW:
 			ret += ".\n\t\tWidth(" + sub("width", b.margin.H() == 0, style+".GetHorizontalMargins()") + ")"
+		case b.moveW:
+			ret += ".\n\t\tWidth(" + e.cellsOf(n) + ")"
 		}
-		if fillH {
+		switch {
+		case fillH:
 			ret += ".\n\t\tHeight(" + sub("height", b.margin.V() == 0, style+".GetVerticalMargins()") + ")"
+		case b.moveH:
+			ret += ".\n\t\tHeight(" + e.cellsOf(n) + ")"
+		}
+		if b.moveW || b.moveH {
+			if m := maxSize(e.limitOrNone(n, e.outerSize(n, b, true, "width", fillW)), e.limitOrNone(n, e.outerSize(n, b, false, "height", fillH))); m != "" {
+				ret += ".\n\t\t" + strings.TrimPrefix(strings.ReplaceAll(m, ".Max", ".\n\t\tMax"), ".\n\t\t")
+			}
+		}
+		if (b.moveW || b.moveH) && innerW != "" {
+			// In flight, what it holds is cut inside its border and padding.
+			join = e.gen.useMotion("FitWidth") + "(" + join + ", " + e.limitOf(n, innerW) + ", true)"
+		}
+		if b.moveH {
+			// In flight, what it holds is cut inside its border and padding.
+			join = e.gen.useMotion("FitHeight") + "(" + join + ", " + or(innerW, "0") + ", " + e.limitOf(n, innerH) + ")"
 		}
 		ret += ".\n\t\tRender(" + join + ")"
 	}
+	if mo := n.Motion; mo != nil && (mo.Prop == doc.MoveX || mo.Prop == doc.MoveY) && fn == "View" && e.model != nil && e.model.comp {
+		// The root of a component: its View draws it moved (a screen's
+		// root and the other blocks are moved where they are placed).
+		dx, dy := "0", "0"
+		if mo.Prop == doc.MoveX {
+			dx = e.cellsOf(n)
+		} else {
+			dy = e.cellsOf(n)
+		}
+		ret = e.gen.useMotion("Shift") + "(" + ret + ", " + dx + ", " + dy + ", lipgloss.NewStyle())"
+	}
 	lines = append(lines, "return "+ret)
+	guard := ""
+	if !contentOnly {
+		guard = e.sizeGuard(n)
+	}
+	if guard != "" {
+		// A spring moves its size: at 0 or less it draws nothing.
+		lines = append([]string{"if " + guard + " {\n\t\treturn \"\"\n\t}"}, lines...)
+	}
 
 	decls := func(src string) string {
 		var ds []string
@@ -1173,6 +1387,9 @@ func (e *Emitter) containerFunc(n *doc.Node, b *box, fn string, params []string,
 	// The units still hold the placeholders of the inner size: read them
 	// as the w and h they become.
 	sizeNames := strings.NewReplacer(wTok, "w", hTok, "h")
+	if guard != "" {
+		body = append(body, "if "+guard+" {\n\t\treturn\n\t}")
+	}
 	for _, u := range pruneUnits(units, sizeNames.Replace) {
 		body = append(body, u.code)
 	}
@@ -1330,6 +1547,35 @@ func overlayCode(anchor, name string, dx, dy int) (string, string) {
 		y = "max(0, (m.height-lipgloss.Height(" + name + "))/2" + off(dy) + ")"
 	case "bottomLeft", "bottom", "bottomRight":
 		y = "max(0, m.height-lipgloss.Height(" + name + ")" + off(dy) + ")"
+	}
+	return x, y
+}
+
+// overlayPlaceCode is overlayCode before it keeps the overlay on the
+// screen: a moving overlay is cut there instead (see cutToScreen).
+func overlayPlaceCode(anchor, name string, dx, dy int) (string, string) {
+	off := func(d int) string {
+		switch {
+		case d > 0:
+			return "+" + strconv.Itoa(d)
+		case d < 0:
+			return strconv.Itoa(d)
+		}
+		return ""
+	}
+	x := strconv.Itoa(dx)
+	switch anchor {
+	case "top", "center", "bottom":
+		x = "(m.width-lipgloss.Width(" + name + "))/2" + off(dx)
+	case "topRight", "right", "bottomRight":
+		x = "m.width-lipgloss.Width(" + name + ")" + off(dx)
+	}
+	y := strconv.Itoa(dy)
+	switch anchor {
+	case "left", "center", "right":
+		y = "(m.height-lipgloss.Height(" + name + "))/2" + off(dy)
+	case "bottomLeft", "bottom", "bottomRight":
+		y = "m.height-lipgloss.Height(" + name + ")" + off(dy)
 	}
 	return x, y
 }
@@ -1634,7 +1880,20 @@ func hasFile(files []File, path string) bool {
 
 func exportReadme(design, mod string, screens []ExportScreen, files []File) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n\nGenerated by [easel](https://github.com/adzpm/easel). Plain Bubble Tea, Bubbles and Lip Gloss code with no easel dependency.\n\n", design)
+	// The charm modules the code imports, read from its files.
+	var mods []string
+	for _, m := range []struct{ path, name string }{
+		{"charm.land/bubbletea/v2", "Bubble Tea"}, {"charm.land/lipgloss/v2", "Lip Gloss"}, {"charm.land/bubbles/v2", "Bubbles"},
+		{"charm.land/huh/v2", "Huh"}, {"charm.land/glamour/v2", "Glamour"}, {"github.com/charmbracelet/harmonica", "Harmonica"},
+	} {
+		for _, f := range files {
+			if strings.HasSuffix(f.Path, ".go") && strings.Contains(f.Content, `"`+m.path) {
+				mods = append(mods, m.name)
+				break
+			}
+		}
+	}
+	fmt.Fprintf(&b, "# %s\n\nGenerated by [easel](https://github.com/adzpm/easel). Plain %s code with no easel dependency.\n\n", design, joinWords(mods))
 	b.WriteString("```sh\ngo run .\n")
 	for _, s := range screens[1:] {
 		fmt.Fprintf(&b, "go run . -screen %s\n", s.Flag)
@@ -1643,12 +1902,17 @@ func exportReadme(design, mod string, screens []ExportScreen, files []File) stri
 	b.WriteString("- `main.go` holds the app: the key bindings that work on every screen (`appKeys`), the screen shown, and the moves between screens.\n")
 	b.WriteString("- Each screen is a model in its own file (`<name>_screen.go`): its key bindings, its widgets as fields, `Update` and `View`.\n")
 	b.WriteString("- Your own code goes in the handler methods easel wrote for the key and event bindings without a built-in action (each says so; an event's handler receives the item, row or path), and anywhere in `Update`; read and set the widgets through the model's fields.\n")
-	b.WriteString("- `components.go` holds your components: a function each, or a model type when it holds widgets.\n")
+	if hasFile(files, "components.go") {
+		b.WriteString("- `components.go` holds your components: a function each, or a model type when it holds widgets.\n")
+	}
 	if hasFile(files, "widgets.go") {
 		b.WriteString("- `widgets.go` holds the types the widgets share, such as `listItem`, the item of the lists.\n")
 	}
 	if hasFile(files, "layout.go") {
 		b.WriteString("- `layout.go` holds `joinRow` and `joinColumn`, which join blocks like Lip Gloss and fill the gaps with the container's background.\n")
+	}
+	if hasFile(files, "motion.go") {
+		b.WriteString("- `motion.go` holds `motion`, a Harmonica spring that moves a block's offset, width or height, one frame at a time: a screen's fields hold one for each block that moves. From your code, give one a target with its `to` method, then return the screen's `animate()` to run the frames (each screen's `animate` says so). A spring of your own on a screen that has springs is a `motion` field made with `newMotion` in the screen's constructor and listed in its `ownSprings`: the frames move it with the others, and the view reads its `cells()`.\n")
 	}
 	fmt.Fprintf(&b, "\nModule: `%s`. Needs Go 1.26 or newer.\n", mod)
 	return b.String()

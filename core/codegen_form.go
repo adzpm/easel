@@ -29,6 +29,17 @@ func formDecls(reg *Registry, p Props) []decl {
 	what := formName(n)
 	out := []decl{
 		{key: "formKeeps", name: "formKeeps", shared: true},
+		{key: "formTheme", name: "formTheme", shared: true, code: func(name string) string {
+			return fmt.Sprintf(`// %[1]s is a form's Huh theme, made once. Huh v2.0.3 asks the form's
+// theme for its styles each time a field draws or takes a message, and a
+// theme function such as huh.ThemeCharm makes all of them again each time:
+// every message to a form would pay for it (charmbracelet/huh#878). Drop
+// this once Huh keeps them.
+func %[1]s(styles *huh.Styles) huh.Theme {
+	return huh.ThemeFunc(func(bool) *huh.Styles { return styles })
+}
+`, name)
+		}},
 		{key: "formDrops", name: "formDrops", shared: true, code: func(name string) string {
 			return fmt.Sprintf(`// %[1]s reports whether a form drops a message instead of passing it to
 // Huh: a key that would toggle the option under a multi-select's cursor
@@ -83,6 +94,7 @@ type %[1]s struct {
 	keys    *huh.KeyMap
 	values  *%[3]s
 	blurred bool // the screen's keyboard is elsewhere
+	touched bool // a key or a paste reached it since it started
 %[5]s	// The size the layout gave it (see setSize).
 	sized         bool
 	width, height int
@@ -149,7 +161,11 @@ func (f *%[1]s) setSize(width, height int) {
 
 // Update passes a message to the form, the way Huh's documentation shows for
 // a form inside a Bubble Tea model.
-func (f %[1]s) Update(msg tea.Msg) (%[1]s, tea.Cmd) {%[4]s
+func (f %[1]s) Update(msg tea.Msg) (%[1]s, tea.Cmd) {
+	switch msg.(type) {
+	case tea.KeyPressMsg, tea.PasteMsg:
+		f.touched = true
+	}%[4]s
 	// A key the focused field takes itself, as its help says (esc ends a
 	// select's filter and closes an open file picker), goes to the field:
 	// the abort key is off while Huh reads it, or Huh would abort the form.

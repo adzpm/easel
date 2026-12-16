@@ -4,7 +4,7 @@
 import type { Action, Binding, Component, EaselDocument, EaselNode, Kind, ListItem, PropValue, Screen, Target, Template } from './types';
 
 export const FORMAT = 'easel';
-export const VERSION = 4;
+export const VERSION = 5;
 
 // Note: never write `(x.list ??= []).push(v)` here. On Svelte state the
 // assigned array is wrapped in a proxy and the original is not watched.
@@ -44,6 +44,12 @@ export function allIds(doc: EaselDocument): Set<string> {
 /** Whether a block of the document has a background color. */
 export function hasBackgrounds(doc: EaselDocument): boolean {
   const has = (n: EaselNode): boolean => !!n.props?.background || (n.children ?? []).some(has);
+  return doc.screens.some((s) => has(s.root) || (s.overlays ?? []).some(has)) || (doc.components ?? []).some((c) => has(c.root));
+}
+
+/** Whether a document has a block of a kind, on a screen or in a component. */
+export function hasKind(doc: EaselDocument, kind: string): boolean {
+  const has = (n: EaselNode): boolean => n.kind === kind || (n.children ?? []).some(has);
   return doc.screens.some((s) => has(s.root) || (s.overlays ?? []).some(has)) || (doc.components ?? []).some((c) => has(c.root));
 }
 
@@ -93,7 +99,7 @@ function rewriteFocus(screen: Screen | undefined, fn: (parts: string[]) => strin
   }
   if (screen.keys) {
     screen.keys = screen.keys.filter((b) => {
-      if (b.action === 'widget' && b.target) {
+      if ((b.action === 'widget' || b.action === 'animate') && b.target) {
         const next = fn(b.target.split('/'));
         if (!next) return false;
         b.target = next.join('/');
@@ -142,7 +148,27 @@ export function pruneEvents(doc: EaselDocument, hasEvent: (kind: string, event: 
     s.keys = s.keys.filter((b) => {
       if (!b.event) return true;
       const w = widgetAt(doc, s, b.event.path);
-      const ok = !!w && hasEvent(w.kind, b.event.name);
+      // "Came to rest" is the event of any block with motion.
+      const ok = !!w && (b.event.name === 'rest' ? !!w.motion : hasEvent(w.kind, b.event.name));
+      if (!ok) n++;
+      return ok;
+    });
+    if (!s.keys.length) delete s.keys;
+  }
+  return n;
+}
+
+/**
+ * Drops the bindings that animate a block when the block is gone or has no
+ * motion any more, and returns how many.
+ */
+export function pruneAnimations(doc: EaselDocument): number {
+  let n = 0;
+  for (const s of doc.screens) {
+    if (!s.keys?.some((b) => b.action === 'animate')) continue;
+    s.keys = s.keys.filter((b) => {
+      if (b.action !== 'animate') return true;
+      const ok = !!widgetAt(doc, s, b.target ?? '')?.motion;
       if (!ok) n++;
       return ok;
     });

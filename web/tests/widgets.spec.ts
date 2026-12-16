@@ -49,6 +49,7 @@ test('add each new widget and edit a property', async ({ page }) => {
   await expect.poll(() => screenText(page)).toContain('Raspberry Pi');
   await page.getByRole('radio', { name: 'Fixed' }).nth(1).click();
   await page.locator('input[aria-label="Height in cells"]').fill('7');
+  await page.locator('input[aria-label="Height in cells"]').press('Enter');
   await page.locator('#prop-title').fill('Snacks');
   await expect.poll(() => screenText(page)).toContain('Snacks');
 
@@ -63,6 +64,7 @@ test('add each new widget and edit a property', async ({ page }) => {
 
   await addKind(page, 'timer');
   await page.locator('#prop-timeout').fill('90');
+  await page.locator('#prop-timeout').press('Enter');
   await expect.poll(() => screenText(page)).toContain('1m30s');
 
   await addKind(page, 'stopwatch');
@@ -85,8 +87,10 @@ test('table rows follow the columns: add, rename and remove a column', async ({ 
   await columns.getByRole('button', { name: '+ Column' }).click();
   await columns.getByLabel('Title 3').fill('Stars');
   await columns.getByLabel('Width 3').fill('6');
+  await columns.getByLabel('Width 3').press('Enter');
   // The rows have a cell for the new column.
   await rows.getByLabel('Stars 1').fill('5');
+  await rows.getByLabel('Stars 1').press('Enter');
   await expect.poll(() => screenText(page)).toContain('Stars');
   // Renaming a column keeps its cells.
   await columns.getByLabel('Title 3').fill('Rating');
@@ -170,6 +174,7 @@ test('Play with a paginator: the arrows turn the page', async ({ page }) => {
 test('Play with a timer: it counts down and its timeout shows an overlay', async ({ page }) => {
   await addKind(page, 'timer');
   await page.locator('#prop-timeout').fill('2');
+  await page.locator('#prop-timeout').press('Enter');
   await page.getByRole('button', { name: '+ Overlay' }).click();
   await page.getByRole('switch', { name: 'Hidden at start' }).click();
   await page.locator('[data-kind=text]').click();
@@ -261,7 +266,7 @@ test('the widgets sample: every panel at 1440x900, Play, and export that builds'
   execFileSync('go', ['build', '-o', join(dir, 'app'), '.'], { cwd: project, env });
 });
 
-test('a version 2 project in this browser opens as version 4, its text kept', async ({ browser }) => {
+test('a version 2 project in this browser opens as version 5, its text kept', async ({ browser }) => {
   const page = await (await browser.newContext()).newPage();
   const v2 = {
     format: 'easel',
@@ -274,7 +279,7 @@ test('a version 2 project in this browser opens as version 4, its text kept', as
   await expect(page.getByRole('status')).toContainText('backgrounds now fill the gaps');
   await expect
     .poll(() => page.evaluate(() => (JSON.parse(localStorage.getItem('easel.document.v1') ?? '{}').doc ?? {}).version))
-    .toBe(4);
+    .toBe(5);
   expect(await page.evaluate(() => localStorage.getItem('easel.document.v1.before-version-2'))).toContain('"version":2');
 });
 

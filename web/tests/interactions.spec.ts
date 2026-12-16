@@ -48,6 +48,7 @@ test('add each Bubbles widget and edit a property', async ({ page }) => {
 
   await addKind(page, 'progress');
   await page.locator('#prop-percent').fill('75');
+  await page.locator('#prop-percent').press('Enter');
   await expect.poll(() => screenText(page)).toContain('75%');
 
   await addKind(page, 'help');
@@ -232,6 +233,7 @@ test('Play: a viewport scrolls with the keys when it has the keyboard', async ({
   await addKind(page, 'viewport');
   await page.getByRole('radio', { name: 'Fixed' }).nth(1).click();
   await page.locator('input[aria-label="Height in cells"]').fill('2');
+  await page.locator('input[aria-label="Height in cells"]').press('Enter');
   for (const t of ['line one', 'line two', 'line three', 'line four']) {
     await layer(page, 'Viewport').click();
     await page.locator('[data-kind=text]').click();

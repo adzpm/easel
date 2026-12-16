@@ -111,12 +111,12 @@ test('opening an invalid file leaves the project as it was', async ({ page }) =>
 test('paste into another window brings the components the block uses', async ({ browser }) => {
   const a = await (await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] })).newPage();
   await openEditor(a, nestedComponentsDoc());
-  // The first window saves the project it migrated to version 4. Wait for
+  // The first window saves the project it migrated to version 5. Wait for
   // that save: a save landing after the second window opened would make
   // the second window stop saving, and the end of this test wait forever.
   await expect
     .poll(() => a.evaluate(() => (JSON.parse(localStorage.getItem('easel.document.v1') ?? '{}').doc ?? {}).version))
-    .toBe(4);
+    .toBe(5);
   await clickText(a, 'outer part');
   await expect(a.locator('.inspector .kind')).toContainText('Instance');
   await a.keyboard.press('ControlOrMeta+C');
@@ -215,11 +215,15 @@ test('overlay anchor and offset', async ({ page }) => {
   await page.getByRole('button', { name: '+ Overlay' }).click();
   await page.locator('#prop-anchor').selectOption('topLeft');
   await page.locator('#prop-offsetX').fill('3');
+  await page.locator('#prop-offsetX').press('Enter');
   await page.locator('#prop-offsetY').fill('2');
+  await page.locator('#prop-offsetY').press('Enter');
   await expect.poll(async () => (await screenText(page)).split('\n')[2].indexOf('╭')).toBe(3);
   await page.locator('#prop-anchor').selectOption('bottomRight');
   await page.locator('#prop-offsetX').fill('0');
+  await page.locator('#prop-offsetX').press('Enter');
   await page.locator('#prop-offsetY').fill('0');
+  await page.locator('#prop-offsetY').press('Enter');
   await expect.poll(async () => (await screenText(page)).split('\n')[23]).toMatch(/╰─+╯$/);
   // Wrapping the overlay keeps it where it is.
   await page.keyboard.press('Escape');
@@ -346,7 +350,7 @@ test('a stage 1 project in this browser opens, migrated, and its text is kept', 
   expect(await page.evaluate(() => localStorage.getItem('easel.document.v1.before-version-1'))).toBe(raw);
   await page.waitForTimeout(400);
   const saved = JSON.parse((await page.evaluate(() => localStorage.getItem('easel.document.v1')))!);
-  expect(saved.doc.version).toBe(4);
+  expect(saved.doc.version).toBe(5);
 });
 
 test('a project this browser cannot keep says so', async ({ page }) => {

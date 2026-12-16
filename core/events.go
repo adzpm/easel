@@ -11,11 +11,13 @@ import (
 	"github.com/adzpm/easel/core/doc"
 )
 
-// Event is one message for a running design, in a form the browser can
-// send and a test can print as Go: Play mode and the behavioural invariant
-// both drive the app with events.
+// Event is one message for a running design, or time passing, in a form
+// the browser can send and a test can print as Go: Play mode and the
+// behavioural invariant both drive the app with events.
 type Event struct {
-	// Type is "resize", "key", "paste", "tick" or "wheel".
+	// Type is "resize", "key", "paste", "wheel", or "time" and "tick" for
+	// time passing: "time" moves the app's clock by Ms milliseconds, "tick"
+	// to the time the next held command is due (see App.Advance).
 	Type string `json:"type"`
 	// Width and Height are the terminal size of a resize.
 	Width  int `json:"width,omitempty"`
@@ -26,15 +28,16 @@ type Event struct {
 	Text string `json:"text,omitempty"`
 	// Dir is "up" or "down" for a turn of the mouse wheel.
 	Dir string `json:"dir,omitempty"`
-	// Screen and Path name the widget a tick is for (Path as FocusPath
-	// writes it). A tick without them moves every widget that ticks (every
-	// spinner) by a frame.
-	Screen string `json:"screen,omitempty"`
-	Path   string `json:"path,omitempty"`
+	// Ms is how long a "time" event lets pass, in milliseconds.
+	Ms int `json:"ms,omitempty"`
 }
 
-// Msgs returns the messages of an event for this app: one, or a tick of
-// every kind that ticks for a tick without a target.
+// MaxAdvance is the most time one event lets pass: Play skips what a tab
+// put to sleep owes beyond it, and the tests do not wait longer.
+const MaxAdvance = time.Minute
+
+// Msgs returns the message of an input event for this app, or none for an
+// event of time passing (see Apply).
 func (app *App) Msgs(e Event) ([]tea.Msg, error) {
 	switch e.Type {
 	case "resize":
@@ -58,56 +61,52 @@ func (app *App) Msgs(e Event) ([]tea.Msg, error) {
 			return []tea.Msg{tea.MouseWheelMsg{Button: tea.MouseWheelDown}}, nil
 		}
 		return nil, fmt.Errorf("the wheel turns up or down, not %q", e.Dir)
+	case "time":
+		if e.Ms < 0 || time.Duration(e.Ms)*time.Millisecond > MaxAdvance {
+			return nil, fmt.Errorf("time moves by 0 to %d ms, not %d", MaxAdvance.Milliseconds(), e.Ms)
+		}
+		return nil, nil
 	case "tick":
-		if e.Screen == "" && e.Path == "" {
-			var out []tea.Msg
-			for _, k := range tickKinds(app.a.reg) {
-				if all := k.Widget.impl.ticker().all; all != nil {
-					out = append(out, all)
-				}
-			}
-			return out, nil
-		}
-		n, w, err := app.ticking(e)
-		if err != nil {
-			return nil, err
-		}
-		return []tea.Msg{app.a.reg.Kind(n.Kind).Widget.impl.ticker().msg(w)}, nil
+		return nil, nil
 	}
 	return nil, errors.New("unknown event " + strconv.Quote(e.Type))
 }
 
-// ticking finds the widget a tick is for.
-func (app *App) ticking(e Event) (*doc.Node, live, error) {
-	s := app.byID[e.Screen]
-	if s == nil {
-		return nil, nil, fmt.Errorf("no screen %q", e.Screen)
-	}
-	n, w := s.model.widgetAt(e.Path)
-	if w == nil || app.a.reg.Kind(n.Kind).Widget.impl.ticker() == nil {
-		return nil, nil, fmt.Errorf("nothing ticks at %q on the screen %q", e.Path, e.Screen)
-	}
-	return n, w, nil
-}
-
-// Wait is how long a tick for one widget comes after the one before: its
-// interval. The tests let that much time pass (on a fake clock) before
-// they send it, so a stopwatch measures it; Play mode sends ticks on time.
+// Wait is how much an event of time passing moves the app's clock: its
+// milliseconds, or up to the next held command ("tick"; nothing when none
+// is held).
 func (app *App) Wait(e Event) time.Duration {
-	if e.Type != "tick" || (e.Screen == "" && e.Path == "") {
-		return 0
+	switch e.Type {
+	case "time":
+		return min(MaxAdvance, max(0, time.Duration(e.Ms)*time.Millisecond))
+	case "tick":
+		if due, ok := app.NextDue(); ok {
+			return due - app.now
+		}
 	}
-	n, _, err := app.ticking(e)
-	if err != nil {
-		return 0
-	}
-	k := app.a.reg.Kind(n.Kind)
-	return time.Duration(k.Widget.impl.ticker().interval(props{node: n, kind: k})) * time.Millisecond
+	return 0
 }
 
-// eventCodes are the Go expressions of an event's messages in a generated
-// test, from the app value a.
-func eventCodes(reg *Registry, e Event, ex *Export) ([]string, error) {
+// Apply runs an event: its message and what that leads to, or time
+// passing (see Advance).
+func (app *App) Apply(e Event) error {
+	msgs, err := app.Msgs(e)
+	if err != nil {
+		return err
+	}
+	if e.Type == "time" || e.Type == "tick" {
+		app.Advance(app.Wait(e))
+		return nil
+	}
+	for _, msg := range msgs {
+		app.Run(msg)
+	}
+	return nil
+}
+
+// eventCodes are the Go expressions of an input event's messages in a
+// generated test.
+func eventCodes(e Event) ([]string, error) {
 	switch e.Type {
 	case "resize":
 		return []string{fmt.Sprintf("tea.WindowSizeMsg{Width: %d, Height: %d}", e.Width, e.Height)}, nil
@@ -124,34 +123,10 @@ func eventCodes(reg *Registry, e Event, ex *Export) ([]string, error) {
 			return []string{"tea.MouseWheelMsg{Button: tea.MouseWheelUp}"}, nil
 		}
 		return []string{"tea.MouseWheelMsg{Button: tea.MouseWheelDown}"}, nil
-	case "tick":
-		if e.Screen == "" && e.Path == "" {
-			var out []string
-			for _, k := range tickKinds(reg) {
-				if t := k.Widget.impl.ticker(); t.all != nil {
-					out = append(out, t.allCode)
-				}
-			}
-			return out, nil
-		}
-		w, ok := ex.widgets[e.Screen+" "+e.Path]
-		if !ok {
-			return nil, fmt.Errorf("no widget %q on the screen %q", e.Path, e.Screen)
-		}
-		return []string{reg.Kind(w.kind).Widget.impl.ticker().code(w.expr)}, nil
+	case "time", "tick":
+		return nil, nil
 	}
 	return nil, errors.New("unknown event " + strconv.Quote(e.Type))
-}
-
-// tickKinds are the registered kinds whose widgets tick.
-func tickKinds(reg *Registry) []*Kind {
-	var out []*Kind
-	for _, k := range reg.Kinds() {
-		if k.Widget != nil && k.Widget.impl.ticker() != nil {
-			out = append(out, k)
-		}
-	}
-	return out
 }
 
 // widgetAt finds a running widget and its node by path.
@@ -182,43 +157,4 @@ func splitPath(p string) []string {
 		}
 	}
 	return append(out, p[start:])
-}
-
-// Tickers lists the widgets of the app that tick (spinners, timers,
-// stopwatches), with how often each ticks in milliseconds, for Play mode,
-// which sends their ticks.
-func (app *App) Tickers() []TickerInfo {
-	var out []TickerInfo
-	for _, s := range app.screens {
-		var walk func(m *modelState, insts []string)
-		walk = func(m *modelState, insts []string) {
-			for _, n := range m.order {
-				if p, ok := m.parts[n.ID]; ok {
-					walk(p, append(append([]string(nil), insts...), n.ID))
-					continue
-				}
-				k := app.a.reg.Kind(n.Kind)
-				if t := k.Widget.impl.ticker(); t != nil {
-					out = append(out, TickerInfo{Screen: s.screen.ID, Path: joinPath(insts, n.ID), Interval: t.interval(props{node: n, kind: k})})
-				}
-			}
-		}
-		walk(s.model, nil)
-	}
-	return out
-}
-
-// TickerInfo is a widget of a running app that ticks.
-type TickerInfo struct {
-	Screen   string `json:"screen"`
-	Path     string `json:"path"`
-	Interval int    `json:"interval"`
-}
-
-func joinPath(insts []string, id string) string {
-	p := ""
-	for _, in := range insts {
-		p += in + "/"
-	}
-	return p + id
 }

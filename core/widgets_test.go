@@ -29,13 +29,18 @@ func wheel(dirs ...string) []Event {
 	return out
 }
 
-func ticks(screen, path string, n int) []Event {
+// ticks lets time pass up to the next held command, n times: the next
+// tick of a spinner, a timer or a stopwatch, the next frame of a spring.
+func ticks(n int) []Event {
 	out := make([]Event, n)
 	for i := range out {
-		out[i] = Event{Type: "tick", Screen: screen, Path: path}
+		out[i] = Event{Type: "tick"}
 	}
 	return out
 }
+
+// wait lets ms milliseconds pass.
+func wait(ms int) []Event { return []Event{{Type: "time", Ms: ms}} }
 
 // widgetRuns drive the widgets sample: a list filtered and chosen, a
 // table, a paginator, a timer running out, a stopwatch, a file picker
@@ -51,11 +56,11 @@ var widgetRuns = []run{
 		resize(100, 30), wheel("down", "down", "up"), keys("tab"), wheel("down", "down", "down", "up"), keys("tab"), wheel("down"),
 		keys("f2"), wheel("up"))},
 	{name: "timer and stopwatch", start: "s_browse", events: seq(
-		resize(100, 30), ticks("s_browse", "n_watch", 3), ticks("s_browse", "n_count", 2), keys("down"), ticks("s_browse", "n_count", 2),
-		keys("ctrl+o"), ticks("s_browse", "n_count", 1), ticks("s_browse", "n_watch", 2), []Event{{Type: "tick"}})},
+		resize(100, 30), ticks(3), ticks(2), keys("down"), ticks(2),
+		keys("ctrl+o"), ticks(1), ticks(2), []Event{{Type: "tick"}})},
 	{name: "files", start: "s_browse", events: seq(
 		resize(80, 24), keys("f2"), keys("down", "enter", "j", "enter", "h", "G", "enter", "k", "enter"),
-		keys("g", "enter", "l", "enter", "esc", "backspace"), ticks("s_files", "n_auto", 4), keys("ctrl+b"))},
+		keys("g", "enter", "l", "enter", "esc", "backspace"), ticks(4), keys("ctrl+b"))},
 	{name: "lists in components", start: "s_detail", events: seq(
 		resize(70, 26), keys("down", "enter", "down", "enter", "/", "enter", "q"))},
 	{name: "small terminals", start: "s_browse", events: seq(
@@ -102,8 +107,8 @@ func TestWidgetSessionsMean(t *testing.T) {
 	if c := valueOf[table.Model](app.byID["s_browse"].model.widgets["n_scores"]).Cursor(); c != 2 {
 		t.Fatalf("table cursor after the wheel: %d", c)
 	}
-	// Three ticks run the timer out: the overlay shows.
-	app = play(t, d, "s_browse", seq(resize(100, 30), ticks("s_browse", "n_count", 3)))
+	// Three seconds run the timer out: the overlay shows.
+	app = play(t, d, "s_browse", seq(resize(100, 30), wait(3000)))
 	if !valueOf[timer.Model](app.byID["s_browse"].model.widgets["n_count"]).Timedout() || app.byID["s_browse"].hidden["n_upbox"] {
 		t.Fatal("the timer did not run out and show the overlay")
 	}
@@ -132,13 +137,10 @@ func TestStopwatchOnAFakeClock(t *testing.T) {
 			t.Fatal(err)
 		}
 		app.Start()
-		for _, ev := range ticks("s_browse", "n_watch", 5) {
-			time.Sleep(app.Wait(ev))
-			msgs, _ := app.Msgs(ev)
-			app.Run(msgs[0])
-		}
+		began := time.Now()
+		app.Advance(2500 * time.Millisecond)
 		if got := valueOf[stopwatch.Model](app.byID["s_browse"].model.widgets["n_watch"]).View(); got != "2.5s" {
-			t.Fatalf("after 5 ticks of 500ms: %q", got)
+			t.Fatalf("after 2.5 s: %q (the fake clock moved %v)", got, time.Since(began))
 		}
 	})
 }
@@ -327,8 +329,8 @@ func TestCommandsAreKnown(t *testing.T) {
 			}
 		}
 	}
-	if classify(tea.Tick(time.Second, func(time.Time) tea.Msg { return nil })) != cmdTime {
-		t.Error("tea.Tick is not a command that waits for time")
+	if classify(tea.Tick(time.Second, func(time.Time) tea.Msg { return nil })) != cmdTick {
+		t.Error("tea.Tick is not a command the executor holds")
 	}
 }
 
@@ -367,12 +369,13 @@ func TestEventBindingsAreChecked(t *testing.T) {
 	base := `{"format":"easel","version":3,"name":"t","screens":[{"id":"s","name":"S","keys":[%s],
 		"root":{"id":"r","kind":"container","children":[{"id":"l","kind":"itemlist"},{"id":"x","kind":"text"}]}}]}`
 	for keys, want := range map[string]string{
-		`{"id":"b","event":{"path":"l","name":"chosen"},"action":"quit"}`:                                                                 "",
-		`{"id":"b","event":{"path":"nope","name":"chosen"},"action":"quit"}`:                                                              "not on the screen",
-		`{"id":"b","event":{"path":"l","name":"timeout"},"action":"quit"}`:                                                                "no event",
-		`{"id":"b","event":{"path":"x","name":"chosen"},"action":"quit"}`:                                                                 "not on the screen",
-		`{"id":"b","event":{"path":"l","name":"chosen"},"action":"quit"},{"id":"c","event":{"path":"l","name":"chosen"},"action":"back"}`: "already has a binding",
-		`{"id":"b","keys":["enter"],"event":{"path":"l","name":"chosen"},"action":"quit"}`:                                                "has keys",
+		`{"id":"b","event":{"path":"l","name":"chosen"},"action":"quit"}`:                                                                      "",
+		`{"id":"b","event":{"path":"nope","name":"chosen"},"action":"quit"}`:                                                                   "not on the screen",
+		`{"id":"b","event":{"path":"l","name":"timeout"},"action":"quit"}`:                                                                     "no event",
+		`{"id":"b","event":{"path":"x","name":"chosen"},"action":"quit"}`:                                                                      "not on the screen",
+		`{"id":"b","event":{"path":"l","name":"chosen"},"action":"quit"},{"id":"c","event":{"path":"l","name":"chosen"},"action":"focusNext"}`: "", // an event may have several bindings
+		`{"id":"b","event":{"path":"l","name":"chosen"},"action":"quit"},{"id":"c","event":{"path":"l","name":"chosen"},"action":"back"}`:      "may leave its screen by one binding only",
+		`{"id":"b","keys":["enter"],"event":{"path":"l","name":"chosen"},"action":"quit"}`:                                                     "has keys",
 	} {
 		d, err := doc.Parse([]byte(strings.Replace(base, "%s", keys, 1)))
 		if err == nil {

@@ -27,11 +27,18 @@ const MiB = 1024 * 1024;
 // code generation and the run-time key claims add 0.77 MiB more: 13.80 MiB
 // raw, 3.29 MiB gzip. The budget goes to 14 MiB raw, 3.4 MiB gzip. Glamour
 // is not in the core (see glamourBudget).
-export const budget = { raw: 14.0 * MiB, gzip: 3.4 * MiB };
+// Stage 4 adds motion (core/motion with Harmonica, which progress already
+// brought in), the app's clock that holds commands waiting for time, the
+// springs' code generation and the frame loop of the screens: 14.39 MiB
+// raw, 3.42 MiB gzip. The budget goes to 14.6 MiB raw, 3.5 MiB gzip.
+export const budget = { raw: 14.6 * MiB, gzip: 3.5 * MiB };
 // The Markdown renderer (Glamour, with its syntax highlighter's lexers and
-// its image support) is its own binary, which the editor loads only for a
-// design that has a Markdown block: it never counts towards the first
-// load. Stage 3 measures 29.35 MiB raw, 6.71 MiB gzip.
+// its image support) is its own binary, which the editor loads, after the
+// core, only for a design that has a Markdown block. The six-module sample
+// a first visit opens has two: since stage 4 a first visit loads it too,
+// the core first (the canvas draws, Markdown blocks show their source),
+// then the renderer (the README's known limits give the times). Stage 3
+// measures 29.35 MiB raw, 6.71 MiB gzip.
 export const glamourBudget = { raw: 29.6 * MiB, gzip: 6.8 * MiB };
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');

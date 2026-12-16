@@ -37,6 +37,9 @@ type box struct {
 	// text is the color and attribute part alone, for kinds that style their
 	// own items (lists, trees, tables).
 	text styleSpec
+	// moveW and moveH are set when a spring moves the node's fixed width or
+	// height: style leaves it out, and the size comes from the spring.
+	moveW, moveH bool
 }
 
 func (k *Kind) has(name string) bool { return k.props[name] != nil }
@@ -64,6 +67,10 @@ func resolveBox(n *doc.Node, k *Kind, inh inherit) *box {
 	}
 	if k.has("valign") {
 		b.vAlign = p.String("valign")
+	}
+	if mo := n.Motion; mo != nil {
+		b.moveW = mo.Prop == doc.MoveWidth && b.width.Mode == Fixed
+		b.moveH = mo.Prop == doc.MoveHeight && b.height.Mode == Fixed
 	}
 	b.fg, b.bg = inh.fg, inh.bg
 	if k.has("foreground") {
@@ -117,10 +124,10 @@ func resolveBox(n *doc.Node, k *Kind, inh inherit) *box {
 			}
 			s.borderColors(borderColor, bbg)
 		}
-		if b.width.Mode == Fixed {
+		if b.width.Mode == Fixed && !b.moveW {
 			s.width(b.width.Value)
 		}
-		if b.height.Mode == Fixed {
+		if b.height.Mode == Fixed && !b.moveH {
 			s.height(b.height.Value)
 		}
 		return s
@@ -166,6 +173,10 @@ type Leaf struct {
 
 	// keys is the key map help widgets show here.
 	keys keyScope
+	// designed is set when the canvas draws the design at rest, not a
+	// running program: a progress bar shows its percent, not where its
+	// spring is.
+	designed bool
 }
 
 // keyScope is a key map: the Go expression of the generated one and the

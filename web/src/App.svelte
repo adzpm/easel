@@ -2,7 +2,8 @@
   import { onMount } from 'svelte';
   import { AssetError, Core } from './lib/core';
   import { Editor } from './lib/editor.svelte';
-  import { download, pickFile } from './lib/files';
+  import { pickFile } from './lib/files';
+  import { refusals } from './lib/numbers';
   import Sidebar from './components/Sidebar.svelte';
   import Workspace from './components/Workspace.svelte';
   import Inspector from './components/Inspector.svelte';
@@ -27,6 +28,8 @@
         document.fonts.load('italic bold 14px "JetBrains Mono"'),
       ]);
       editor = new Editor(core);
+      const e = editor;
+      refusals.say = (text) => e.refuse(text);
     } catch (e) {
       // Only easel's own messages are shown: any other error (a script of
       // the page that failed) is said in plain words.
@@ -65,18 +68,18 @@
     // These work everywhere, even while typing in a field.
     if (mod && code === 'KeyS') {
       e.preventDefault();
-      download(ed.fileName(), ed.serialize(), 'application/json');
-      ed.say('Saved ' + ed.fileName());
+      ed.save();
       return;
     }
     if (mod && code === 'KeyO') {
       e.preventDefault();
+      ed.settleTyping();
       void openFile(ed);
       return;
     }
     if (mod && code === 'KeyE') {
       e.preventDefault();
-      ed.exportOpen = !ed.exportOpen;
+      ed.toggleExport();
       return;
     }
     if (mod && code === 'Period') {
@@ -216,9 +219,9 @@
 <!-- A message goes away with the next action. -->
 <svelte:window
   onkeydowncapture={(e) => {
-    if (editor && !['Shift', 'Meta', 'Control', 'Alt'].includes(e.key)) editor.status = null;
+    if (editor && !['Shift', 'Meta', 'Control', 'Alt'].includes(e.key)) editor.newAction();
   }}
-  onpointerdowncapture={() => editor && (editor.status = null)}
+  onpointerdowncapture={() => editor?.newAction()}
   onkeydown={onKey}
   onpointermove={onPointerMove}
   onpointerup={onPointerUp}

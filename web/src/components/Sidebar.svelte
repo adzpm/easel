@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Editor } from '../lib/editor.svelte';
-  import { download, MOD, pickFile } from '../lib/files';
+  import { MOD, pickFile } from '../lib/files';
   import { instancesOf } from '../lib/doc';
   import Layers from './Layers.svelte';
   import { pressToDrag } from './drag';
@@ -45,7 +45,7 @@
       <button
         class="ghost"
         title="Save the design as JSON ({MOD}S)"
-        onclick={() => download(editor.fileName(), editor.serialize(), 'application/json')}>Save</button
+        onclick={() => editor.save()}>Save</button
       >
     </div>
   </header>

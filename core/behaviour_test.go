@@ -3,6 +3,8 @@ package core
 import (
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textarea"
@@ -54,22 +56,27 @@ var typeAndMove = seq(
 )
 
 // play runs events on the core's runtime.
+//
+// Time passes on a fake clock (testing/synctest): the app's held commands
+// wait for their timers, which fire as the app's clock reaches them. The
+// app is handed back for inspection; the commands it still holds belong to
+// the clock that ended.
 func play(t *testing.T, d *doc.Document, start string, events []Event) *App {
 	t.Helper()
-	app, err := NewApp(Builtin, d, start)
-	if err != nil {
-		t.Fatal(err)
-	}
-	app.Start()
-	for _, ev := range events {
-		msgs, err := app.Msgs(ev)
+	var app *App
+	synctest.Test(t, func(t *testing.T) {
+		var err error
+		app, err = NewApp(Builtin, d, start)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, msg := range msgs {
-			app.Run(msg)
+		app.Start()
+		for _, ev := range events {
+			if err := app.Apply(ev); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
+	})
 	return app
 }
 
@@ -114,9 +121,9 @@ func TestBehaviourSignup(t *testing.T) {
 		)},
 		{name: "ticks", start: "s_form", events: seq(
 			resize(80, 24),
-			[]Event{{Type: "tick"}, {Type: "tick", Screen: "s_form", Path: "n_spin"}, {Type: "tick", Screen: "s_form", Path: "n_card/n_cspin"},
-				{Type: "tick", Screen: "s_done", Path: "n_dspin"}, {Type: "tick"}},
-			keys("enter"), []Event{{Type: "tick", Screen: "s_done", Path: "n_dspin"}},
+			[]Event{{Type: "tick"}, {Type: "tick"}, {Type: "tick"},
+				{Type: "tick"}, {Type: "tick"}},
+			keys("enter"), []Event{{Type: "tick"}},
 		)},
 		{name: "quit from the done screen", start: "s_done", events: seq(resize(40, 10), keys("z", "backspace", "x"))},
 		{name: "keys between screens", start: "s_form", events: seq(resize(50, 30), keys("f3", "f3", "f4", "enter", "backspace", "f5", "f5", "enter", "esc", "esc", "q"))},
@@ -135,7 +142,7 @@ func TestBehaviourMembers(t *testing.T) {
 	checkInvariant(t, d,
 		run{name: "keys", start: "s_view", events: seq(resize(70, 30), typed("lbt yFG"), keys("ctrl+h", "ctrl+h"), typed("xy"),
 			keys("ctrl+h", "f2", "t", "ctrl+u", "ctrl+k", "down", "f4", "v", "f3", "f3", "日"))},
-		run{name: "app", start: "s_app", events: seq(resize(20, 5), []Event{{Type: "tick"}, {Type: "tick", Screen: "s_view", Path: "n_w7/n_c2"}}, keys("v", "f4"))},
+		run{name: "app", start: "s_app", events: seq(resize(20, 5), []Event{{Type: "tick"}, {Type: "tick"}}, keys("v", "f4"))},
 	)
 }
 
@@ -305,8 +312,11 @@ func TestCrashesAreFaithful(t *testing.T) {
 			}}
 		},
 		view: func(*Leaf) (string, func(*T) string) { return "\x00.View()", func(t *T) string { return t.View() } },
-		ticks: &tickSpec{interval: func(Props) int { return 100 }, msg: func(live) tea.Msg { return spinner.TickMsg{} },
-			code: func(string) string { return "spinner.TickMsg{}" }, all: spinner.TickMsg{}, allCode: "spinner.TickMsg{}"},
+		wait: func(t *T) time.Duration { return t.Spinner.FPS },
+		// Its first tick, at once, makes it panic.
+		init: func(Props) *cmdOp[T] {
+			return &cmdOp[T]{code: "\x00.Tick", run: func(t *T) tea.Cmd { return t.Tick }}
+		},
 	}
 	reg.Register(&Kind{Name: "bomb", Label: "Bomb", Category: "Test", Word: "bomb", Props: sizeProps(Hug, Hug),
 		Widget: &Widget{Package: "charm.land/bubbles/v2/spinner", Type: "spinner.Model", impl: bomb}})
@@ -321,12 +331,8 @@ func TestCrashesAreFaithful(t *testing.T) {
 	}
 	app.Start()
 	for _, ev := range events {
-		msgs, err := app.Msgs(ev)
-		if err != nil {
+		if err := app.Apply(ev); err != nil {
 			t.Fatal(err)
-		}
-		for _, msg := range msgs {
-			app.Run(msg)
 		}
 	}
 	if app.Crash != "easel test: this widget panics" {

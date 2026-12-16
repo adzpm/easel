@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -16,9 +17,14 @@ import (
 //     timeout, a stopwatch's start, a list's filter, tea.Quit) runs now, and
 //     its message is delivered after the message being handled, in order;
 //     batches and sequences are flattened, depth first;
-//   - a command that waits for time (a spinner's or a timer's next tick, a
-//     cursor blink) is left out: Play mode sends those ticks on a timer and
-//     the tests at chosen steps (see tickSpec);
+//   - a command that waits for time with tea.Tick (a spinner's, a timer's
+//     or a stopwatch's next tick, a progress bar's or a spring's next frame)
+//     is held: the app keeps it with the time it is due, and runs it when
+//     its clock reaches that time (see App.Advance). How long it waits is
+//     known from the widget whose command it is (see routed): Bubble Tea's
+//     tea.Tick does not say;
+//   - a cursor blink, which waits for time otherwise, is left out: cursors
+//     do not blink on the canvas or in Play;
 //   - a command that reads the environment (the clipboard) is left out too;
 //   - a file picker reading a directory answers from the design's sample
 //     files in the core, and from the same files on disk in the tests.
@@ -32,7 +38,7 @@ import (
 const (
 	cmdUnknown = iota
 	cmdRun     // answers at once: run it
-	cmdTime    // waits for time: left out
+	cmdTime    // waits for time, a cursor blink: left out
 	cmdEnv     // reads the environment: left out
 	cmdDir     // a file picker reads a directory
 	// cmdExec hands the terminal to another program (tea.Exec,
@@ -42,6 +48,9 @@ const (
 	// runtime reports it like an unknown command, and the generated tests
 	// fail on it.
 	cmdExec
+	// cmdTick waits for time with tea.Tick: the executor holds it until it
+	// is due (see heldMsg).
+	cmdTick
 )
 
 // commandKinds classifies the commands of Bubble Tea and Bubbles by the name
@@ -52,9 +61,9 @@ var commandKinds = []struct {
 }{
 	{"charm.land/bubbletea/v2.compactCmds[", cmdRun}, // tea.Batch, tea.Sequence
 	{"charm.land/bubbletea/v2.Quit", cmdRun},
-	{"charm.land/bubbletea/v2.Tick.", cmdTime},
-	{"charm.land/bubbletea/v2.Every.", cmdTime},
-	{"charm.land/bubbles/v2/spinner.Model.Tick-fm", cmdTime},
+	{"charm.land/bubbletea/v2.Tick.", cmdTick},
+	// A spinner's first tick answers at once.
+	{"charm.land/bubbles/v2/spinner.Model.Tick-fm", cmdRun},
 	{"charm.land/bubbles/v2/cursor.(*Model).Blink.", cmdTime},
 	{"charm.land/bubbles/v2/list.(*Model).NewStatusMessage.", cmdTime},
 	{"charm.land/bubbles/v2/cursor.Blink", cmdRun},
@@ -93,11 +102,18 @@ var coreCommands = []struct {
 }{
 	{"github.com/adzpm/easel/core.msgCmd.", cmdRun},
 	{"github.com/adzpm/easel/core.readSamples.", cmdRun},
-	// routeTo wraps only commands that answer at once (see routeTo).
+	// A widget's commands, wrapped so that their replies come back to it (see
+	// routed.wrap): only commands that answer at once are.
 	{"github.com/adzpm/easel/core.(*routed).run-fm", cmdRun},
 	// A form's command whose directory reads go to the sample files (see
 	// redirect).
 	{"github.com/adzpm/easel/core.(*dirRedirect).run-fm", cmdRun},
+	// A command held until it is due, with the time it waits (see heldMsg).
+	{"github.com/adzpm/easel/core.(*holding).run-fm", cmdRun},
+	{"github.com/adzpm/easel/core.(*holding).runMsg-fm", cmdRun},
+	// The command of one of an event's bindings, in a test that delivers
+	// their messages last binding first (see markBinding).
+	{"github.com/adzpm/easel/core.markBinding.", cmdRun},
 }
 
 // funcName is the name of a command's function.
@@ -156,6 +172,13 @@ func expand(cmd tea.Cmd, out []tea.Msg, unknown func(string)) []tea.Msg {
 	case cmdRun:
 	case cmdTime, cmdEnv:
 		return out
+	case cmdTick:
+		// Only the widget whose command it is knows how long it waits: one
+		// that reaches the executor unwrapped would be held wrong.
+		if unknown != nil {
+			unknown(funcName(cmd) + " (waits for a time easel cannot tell)")
+		}
+		return out
 	case cmdExec:
 		if unknown != nil {
 			unknown(funcName(cmd) + " (hands the terminal to another program)")
@@ -169,6 +192,18 @@ func expand(cmd tea.Cmd, out []tea.Msg, unknown func(string)) []tea.Msg {
 	}
 	msg := cmd()
 	if msg == nil {
+		return out
+	}
+	if b, ok := msg.(boundMsg); ok {
+		// The messages of one of an event's bindings, tagged with the
+		// event and the binding (but those held for their time).
+		n := len(out)
+		out = expand(b.cmd, out, unknown)
+		for j := n; j < len(out); j++ {
+			if _, held := out[j].(heldMsg); !held {
+				out[j] = taggedMsg{b.group, b.i, out[j]}
+			}
+		}
 		return out
 	}
 	if cmds, ok := cmdSlice(msg); ok {
@@ -202,24 +237,39 @@ type replyMsg struct {
 	msg          tea.Msg
 }
 
-// routed is a command whose replies go back to one widget.
+// routed is a command of one widget: its replies go back to the widget
+// when address is set, and the tea.Tick commands it leads to are held for
+// as long as wait says.
 type routed struct {
 	screen, path string
 	from         any
+	address      bool
+	wait         func() time.Duration
 	cmd          tea.Cmd
 }
 
-// routeTo wraps a widget's command so that its replies come back to it.
-// It is classified here, when it is wrapped: only a command that answers at
-// once can give a reply now, so only such a command is wrapped (and the
-// executor runs the wrapper like any command that answers at once); one
-// that waits for time, reads the environment or is unknown stays as it is,
+// wrap wraps one command of the widget so that its replies come back to it
+// (see route). It is classified here, when it is wrapped: only a command
+// that answers at once can give a reply now, so only such a command is
+// wrapped (and the executor runs the wrapper like any command that answers
+// at once), what it gives wrapped in turn; a tea.Tick is held with the time
+// it waits; one that reads the environment or is unknown stays as it is,
 // for the executor to leave out or report by its own name.
-func routeTo(screen, path string, from any, cmd tea.Cmd) tea.Cmd {
-	if cmd == nil || classify(cmd) != cmdRun {
-		return cmd
+func (r *routed) wrap(cmd tea.Cmd) tea.Cmd {
+	if cmd == nil {
+		return nil
 	}
-	return (&routed{screen: screen, path: path, from: from, cmd: cmd}).run
+	switch classify(cmd) {
+	case cmdRun:
+		c := *r
+		c.cmd = cmd
+		return c.run
+	case cmdTick:
+		if r.wait != nil {
+			return (&holding{wait: r.wait(), cmd: cmd}).run
+		}
+	}
+	return cmd
 }
 
 // run is what the generated routed.run does: it runs the command, wraps the
@@ -231,15 +281,41 @@ func (r *routed) run() tea.Msg {
 		v := reflect.ValueOf(msg)
 		out := reflect.MakeSlice(v.Type(), len(cmds), len(cmds))
 		for i, c := range cmds {
-			out.Index(i).Set(reflect.ValueOf(routeTo(r.screen, r.path, r.from, c)))
+			out.Index(i).Set(reflect.ValueOf(r.wrap(c)))
 		}
 		return out.Interface()
 	}
-	if isReply(msg) {
+	if r.address && isReply(msg) {
 		return replyMsg{screen: r.screen, path: r.path, from: r.from, msg: msg}
 	}
 	return msg
 }
+
+// heldMsg is a command the executor holds until the app's clock reaches
+// the time it is due: a tea.Tick of a widget, with how long it waits, or a
+// frame of the app's own springs, with its message.
+type heldMsg struct {
+	wait time.Duration
+	cmd  tea.Cmd // run when it is due; its timer has fired by then
+	msg  tea.Msg // or the message it gives, when the core made it
+}
+
+// holding is a tea.Tick of a widget with the time it waits: the executor
+// runs it to learn that, and holds the tick (see heldMsg).
+type holding struct {
+	wait time.Duration
+	cmd  tea.Cmd
+}
+
+func (h *holding) run() tea.Msg { return heldMsg{wait: h.wait, cmd: h.cmd} }
+
+// holdFor is a command the executor holds for wait before it delivers msg:
+// the app's own frames (see motion).
+func holdFor(wait time.Duration, msg tea.Msg) tea.Cmd {
+	return (&holding{wait: wait, cmd: func() tea.Msg { return msg }}).runMsg
+}
+
+func (h *holding) runMsg() tea.Msg { return heldMsg{wait: h.wait, msg: h.cmd()} }
 
 // isReply reports whether a message a widget's command gave answers that
 // widget alone: every message but Bubble Tea's own (quitting, the window's
@@ -258,3 +334,51 @@ func isReply(msg tea.Msg) bool {
 
 // teaPkg is Bubble Tea's package path.
 const teaPkg = "charm.land/bubbletea/v2"
+
+// boundMsg is what markBinding's command gives: the command of the i-th
+// binding of an event that ran several (group numbers the event).
+type boundMsg struct {
+	group, i int
+	cmd      tea.Cmd
+}
+
+// markBinding marks the command of the i-th binding of an event, in a test
+// that delivers the messages of an event's bindings last binding first (see
+// screenState.bindings).
+func markBinding(group, i int, cmd tea.Cmd) tea.Cmd {
+	return func() tea.Msg { return boundMsg{group, i, cmd} }
+}
+
+// taggedMsg is a message of the i-th binding of an event (see boundMsg),
+// waiting in the executor's queue.
+type taggedMsg struct {
+	group, i int
+	msg      tea.Msg
+}
+
+// untag returns the message a queue holds.
+func untag(m tea.Msg) tea.Msg {
+	if t, ok := m.(taggedMsg); ok {
+		return t.msg
+	}
+	return m
+}
+
+// pick returns where in queue the message to deliver next is, at being the
+// one next in order (ready, when set, tells which may go now). A message of
+// one of an event's bindings gives way to the first ready one of the last
+// of its bindings that still has one: the bindings' messages go last
+// binding first, as Bubble Tea may deliver them, each binding's in order.
+func pick(queue []tea.Msg, at int, ready func(j int) bool) int {
+	first, ok := queue[at].(taggedMsg)
+	if !ok {
+		return at
+	}
+	best := at
+	for j, m := range queue {
+		if t, ok := m.(taggedMsg); ok && t.group == first.group && t.i > queue[best].(taggedMsg).i && (ready == nil || ready(j)) {
+			best = j
+		}
+	}
+	return best
+}

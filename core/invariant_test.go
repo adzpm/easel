@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/format"
@@ -15,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -24,6 +26,7 @@ import (
 	"charm.land/huh/v2"
 
 	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/easel/core/motion"
 )
 
 // invariantSizes are the terminal sizes every screen is checked at.
@@ -65,6 +68,12 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 		a := analyze(Builtin, d)
 		visit := func(n *doc.Node) bool {
 			seen["kind:"+n.Kind] = true
+			if mo := n.Motion; mo != nil {
+				seen["motion:"+mo.Prop] = true
+				if mo.From != nil {
+					seen["motion appears"] = true
+				}
+			}
 			k := Builtin.Kind(n.Kind)
 			p := props{node: n, kind: k}
 			for name := range n.Props {
@@ -90,9 +99,20 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 			doc.Walk(s.Root, visit)
 			for _, o := range s.Overlays {
 				seen["overlay"] = true
+				if o.Motion != nil {
+					seen["motion overlay"] = true
+				}
 				doc.Walk(o, visit)
 			}
 			for _, b := range s.Keys {
+				if b.Action == doc.ActionAnimate {
+					seen["animate:"+b.Verb] = true
+				}
+				if b.Event != nil && b.Event.Name == doc.EventRest {
+					seen["rest at:"+b.Event.At] = true
+					seen["event action:"+b.Action] = true
+					continue
+				}
 				if b.Action == doc.ActionWidget {
 					n, _ := resolveWidget(Builtin, d, s, b.Target)
 					seen["verb:"+n.Kind+"."+b.Verb] = true
@@ -111,6 +131,12 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 		}
 		for _, c := range d.Components {
 			doc.Walk(c.Root, visit)
+			doc.Walk(c.Root, func(n *doc.Node) bool {
+				if n.Motion != nil {
+					seen["motion in component"] = true
+				}
+				return true
+			})
 			stateful, sized := a.compState(c.ID)
 			seen[fmt.Sprintf("component stateful:%t sized:%t", stateful, sized)] = true
 			if stateful {
@@ -143,10 +169,20 @@ func TestSamplesCoverEveryKind(t *testing.T) {
 		want = append(want, "border:"+o.Value)
 	}
 	for _, a := range doc.Actions {
-		if a != doc.ActionOverlay && a != doc.ActionWidget {
+		if a != doc.ActionOverlay && a != doc.ActionWidget && a != doc.ActionAnimate {
 			want = append(want, "app action:"+a)
 		}
 		want = append(want, "screen action:"+a, "event action:"+a)
+	}
+	want = append(want, "motion appears", "motion overlay", "motion in component")
+	for _, p := range []string{doc.MoveX, doc.MoveY, doc.MoveWidth, doc.MoveHeight} {
+		want = append(want, "motion:"+p)
+	}
+	for _, v := range doc.AnimateVerbs {
+		want = append(want, "animate:"+v)
+	}
+	for _, at := range []string{"", doc.RestHome, doc.RestAway} {
+		want = append(want, "rest at:"+at)
 	}
 	for _, w := range want {
 		if !seen[w] {
@@ -192,10 +228,14 @@ func TestInvariant(t *testing.T) {
 	docs["random-names"] = g2.doc(40)
 	runs["random-names"] = g2.randomRuns(docs["random-names"], 12)
 	for name, d := range docs {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			checkInvariant(t, d, runs[name]...)
-		})
+		// The random documents' sessions in a few cases, to spread them.
+		names, cases := runCases(name, append(sizeRuns(d), runs[name]...), 20)
+		for i, c := range cases {
+			shardRun(t, names[i], func(t *testing.T) {
+				t.Parallel()
+				checkRuns(t, d, c)
+			})
+		}
 	}
 }
 
@@ -219,6 +259,20 @@ type run struct {
 	// nodraw, when set, tells for each message whether the core skips its
 	// frame (see deliver).
 	nodraw func() bool
+	// motion, when set, counts what the run's springs went through.
+	motion *motionStats
+	// longWaits are the places of the events that are the sweep's rare
+	// long waits (see TestInvariantSeeds).
+	longWaits map[int]bool
+	// reverse delivers the messages of the bindings of an event that runs
+	// several last binding first, on both sides (see inBothOrders), and
+	// order, when set, collects the frame after each event, to compare
+	// with the run's twin in the other order; reordered, when set, counts
+	// the messages it delivered before one that came earlier in order, and
+	// several the events that ran several bindings.
+	reverse            bool
+	order              *orderCheck
+	reordered, several *atomic.Int64
 }
 
 // drawSome skips a frame in four, at random.
@@ -329,7 +383,9 @@ func checkRunsWith(t *testing.T, reg *Registry, d *doc.Document, runs []run) {
 // when lint is set: the seed sweep lints one seed in eight by default, to
 // keep it fast.
 func checkRunsLint(t *testing.T, reg *Registry, d *doc.Document, runs []run, lint bool) {
+	done := stepTimer(t, "generate")
 	ex, err := Generate(reg, d)
+	done()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +409,37 @@ func checkRunsLint(t *testing.T, reg *Registry, d *doc.Document, runs []run, lin
 	if err := files.write(samples); err != nil {
 		t.Fatal(err)
 	}
-	cases := simulate(t, reg, d, ex, runs, samples)
+	done = stepTimer(t, "sessions in the core")
+	sessions, msgs, made := simulate(t, reg, d, ex, runs, samples)
+	for _, r := range runs {
+		if r.reverse && r.order != nil {
+			compareOrders(t, r.name, r.events, r.order.frames[0], r.order.frames[1])
+		}
+	}
+	sessionsJSON, err := json.Marshal(sessions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "testdata"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "testdata", "easel_sessions.json"), sessionsJSON, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var counts []string
+	for _, n := range made {
+		counts = append(counts, strconv.Itoa(n))
+	}
+	shape := strings.Join(counts, ", ")
+	var msgCode strings.Builder
+	for _, c := range msgs {
+		fmt.Fprintf(&msgCode, "\tfunc(a app) tea.Msg { return %s },\n", c)
+	}
+	var screenCode strings.Builder
+	for _, sc := range ex.Screens {
+		fmt.Fprintf(&screenCode, "\t%q: %s,\n", sc.Const, sc.Const)
+	}
+	done()
 	var fileList strings.Builder
 	for _, f := range files.sampleList() {
 		fmt.Fprintf(&fileList, "\t{%q, %d},\n", f.path, f.size)
@@ -365,6 +451,9 @@ func checkRunsLint(t *testing.T, reg *Registry, d *doc.Document, runs []run, lin
 	}
 	if ex.decls["goBack"] != "" {
 		ownKinds += "\n\tif ptr == reflect.ValueOf(goBack).Pointer() {\n\t\treturn \"\", 1\n\t}"
+	}
+	if ex.decls["started"] != "" {
+		ownKinds += "\n\tif ptr == reflect.ValueOf(started).Pointer() {\n\t\treturn \"\", 1\n\t}"
 	}
 	// A routed command (replyTo) answers at once when the command it wraps
 	// does: a method value holds its receiver after its code pointer.
@@ -397,15 +486,17 @@ func init() {
 `
 	}
 	harness := clock + `type easel_step struct {
-	msg   func(a app) tea.Msg // the message of an event; nil for one a command gave
-	sleep time.Duration       // the time that passes before the event
-	typ   string              // the type of the message a command gave
-	at    int                 // its place among those the program still has
-	want  string              // the view once the message is handled
-	mouse bool                // the view turns the mouse on (the screen shown scrolls)
-	nodraw bool               // the core did not draw this frame: View runs, unchecked
-	quit  bool                // the core quit on this message
-	crash bool                // a widget panics on this message, in the core too
+	msg    func(a app) tea.Msg // the message of an event; nil for one a command gave
+	time   time.Duration       // when it comes, since the program started
+	typ    string              // the type of the message a command gave
+	at     int                 // its place among those the program still has
+	held   int                 // 1 + the place of the held command it comes from, in the order the program held them; 0 for none
+	ready  []int               // the places of the held commands due by then (with held)
+	want   string              // the view once the message is handled
+	mouse  bool                // the view turns the mouse on (the screen shown scrolls)
+	nodraw bool                // the core did not draw this frame: View runs, unchecked
+	quit   bool                // the core quit on this message
+	crash  bool                // a widget panics on this message, in the core too
 }
 
 // easel_update runs Update and reports a panic.
@@ -419,12 +510,80 @@ func easel_update(m tea.Model, msg tea.Msg) (_ tea.Model, _ tea.Cmd, crashed boo
 	return m, cmd, false
 }
 
-var easel_runs = []struct {
+// easel_msgs make the messages of the sessions' events, each once.
+var easel_msgs = []func(a app) tea.Msg{
+` + msgCode.String() + `}
+
+// easel_screens are the screens by the name of their constant.
+var easel_screens = map[string]screenID{
+` + screenCode.String() + `}
+
+type easel_run struct {
 	name  string
 	start screenID
+	first string // the frame before any message
 	steps []easel_step
-}{
-` + cases + `}
+}
+
+// easel_shape is how many steps each run has, as the test was generated.
+var easel_shape = []int{` + shape + `}
+
+// easel_runs are the sessions the core played, read from
+// testdata/easel_sessions.json: as data, the test compiles to little,
+// which the build cache keeps for every export. A message and a frame are
+// 1 + their place in easel_msgs and frames, 0 for none.
+var easel_runs = func() []easel_run {
+	data, err := os.ReadFile("testdata/easel_sessions.json")
+	if err != nil {
+		panic(err)
+	}
+	var in struct {
+		Frames []string
+		Runs   []struct {
+			Name, Start string
+			First       int
+			Steps       []struct {
+				Msg, Want, At, Held          int
+				Time                         time.Duration
+				Typ                          string
+				Ready                        []int
+				Mouse, Nodraw, Quit, Crash bool
+			}
+		}
+	}
+	// Every field of the file is one this test reads, and it holds the
+	// runs and steps this test was generated with: a file this test cannot
+	// read whole fails it instead of passing with nothing compared.
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		panic(fmt.Sprintf("testdata/easel_sessions.json: %v", err))
+	}
+	if len(in.Runs) == 0 || len(in.Runs) != len(easel_shape) {
+		panic(fmt.Sprintf("testdata/easel_sessions.json holds %d runs, the test was generated with %d", len(in.Runs), len(easel_shape)))
+	}
+	for i, r := range in.Runs {
+		if len(r.Steps) != easel_shape[i] {
+			panic(fmt.Sprintf("testdata/easel_sessions.json: run %q holds %d steps, the test was generated with %d", r.Name, len(r.Steps), easel_shape[i]))
+		}
+	}
+	var out []easel_run
+	for _, r := range in.Runs {
+		run := easel_run{name: r.Name, start: easel_screens[r.Start], first: in.Frames[r.First]}
+		for _, s := range r.Steps {
+			st := easel_step{time: s.Time, typ: s.Typ, at: s.At, held: s.Held, ready: s.Ready, mouse: s.Mouse, nodraw: s.Nodraw, quit: s.Quit, crash: s.Crash}
+			if s.Msg > 0 {
+				st.msg = easel_msgs[s.Msg-1]
+			}
+			if s.Want > 0 {
+				st.want = in.Frames[s.Want-1]
+			}
+			run.steps = append(run.steps, st)
+		}
+		out = append(out, run)
+	}
+	return out
+}()
 
 // easel_files are the sample files of the file pickers: directories end
 // with a slash.
@@ -435,9 +594,10 @@ var easel_files = []struct {
 ` + fileList.String() + `}
 
 // easel_commands classify commands by the name of their function, as the
-// easel core does: 1 answers at once, 2 waits for time, 3 reads the
-// environment, 4 reads a directory, 5 hands the terminal to another
-// program (which no export may do).
+// easel core does: 1 answers at once, 2 waits for time and is left out (a
+// cursor blink), 3 reads the environment, 4 reads a directory, 5 hands the
+// terminal to another program (which no export may do), 6 waits for time
+// with tea.Tick and is held.
 var easel_commands = []struct {
 	name string
 	kind int
@@ -455,11 +615,21 @@ func easel_kind(cmd tea.Cmd) (string, int) {
 	return name, 0
 }
 
-// easel_expand runs the commands that answer at once, flattening batches
-// and sequences, and appends their messages to out, as the easel core's
-// executor does; it leaves out those that wait for time or read the
-// environment.
-func easel_expand(t *testing.T, cmd tea.Cmd, out []tea.Msg) []tea.Msg {
+// easel_program is a program run as Bubble Tea runs it, on the fake clock.
+type easel_program struct {
+	t *testing.T
+	// held are the commands that wait for time, each running in a goroutine
+	// of its own since it was given, as Bubble Tea runs commands: the
+	// message it gives arrives on its channel once its timer fires.
+	held      []chan tea.Msg
+	delivered []bool
+}
+
+// expand runs the commands that answer at once, flattening batches and
+// sequences, and appends their messages to out, as the easel core's
+// executor does; it starts those that wait for time with tea.Tick, and
+// leaves out a cursor blink and those that read the environment.
+func (p *easel_program) expand(cmd tea.Cmd, out []tea.Msg) []tea.Msg {
 	if cmd == nil {
 		return out
 	}
@@ -468,10 +638,16 @@ func easel_expand(t *testing.T, cmd tea.Cmd, out []tea.Msg) []tea.Msg {
 	case 1, 4:
 	case 2, 3:
 		return out
+	case 6:
+		ch := make(chan tea.Msg, 1)
+		go func() { ch <- cmd() }()
+		p.held = append(p.held, ch)
+		p.delivered = append(p.delivered, false)
+		return out
 	case 5:
-		t.Fatalf("the program hands the terminal to another program (%s): its callback's message would reach every widget, and easel cannot show it", name)
+		p.t.Fatalf("the program hands the terminal to another program (%s): its callback's message would reach every widget, and easel cannot show it", name)
 	default:
-		t.Fatalf("the program returned a command easel does not know: %s", name)
+		p.t.Fatalf("the program returned a command easel does not know: %s", name)
 	}
 	msg := cmd()
 	if msg == nil {
@@ -480,18 +656,32 @@ func easel_expand(t *testing.T, cmd tea.Cmd, out []tea.Msg) []tea.Msg {
 	if v := reflect.ValueOf(msg); v.Kind() == reflect.Slice && v.Type().Elem() == reflect.TypeFor[tea.Cmd]() {
 		for i := range v.Len() {
 			c, _ := v.Index(i).Interface().(tea.Cmd)
-			out = easel_expand(t, c, out)
+			out = p.expand(c, out)
 		}
 		return out
 	}
 	return append(out, msg)
 }
 
+// due lists the held commands whose message arrived and was not handled
+// yet: their timers fired.
+func (p *easel_program) due() []int {
+	synctest.Wait()
+	var out []int
+	for i, ch := range p.held {
+		if !p.delivered[i] && len(ch) > 0 {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
 // TestEaselBehaviour replays scripted sessions: after every message, View
 // must equal what the easel core drew for the same state; the messages the
 // program's commands give must be those the core handled, in the same
-// order; and the program must quit exactly when the core did. Time is a
-// fake clock that moves only when a tick is due.
+// order; the commands that wait for time must come due exactly when the
+// core's did; and the program must quit exactly when the core did. Time is
+// a fake clock that moves only when the core's did.
 func TestEaselBehaviour(t *testing.T) {
 	// The program runs in a directory of its own, which holds the sample
 	// files of its file pickers.
@@ -521,31 +711,80 @@ func TestEaselBehaviour(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		t.Chdir(dir)
+		// Not t.Chdir: the runs below are parallel subtests.
+		wd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chdir(dir); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chdir(wd) })
 	}
-	synctest.Test(t, func(t *testing.T) {
-		for _, r := range easel_runs {
+	// The runs play side by side, each on a fake clock of its own.
+	for _, r := range easel_runs {
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+			p := &easel_program{t: t}
+			began := time.Now()
+			until := func(d time.Duration) {
+				if lag := began.Add(d).Sub(time.Now()); lag > 0 {
+					time.Sleep(lag)
+				}
+			}
 			var m tea.Model = newApp(r.start)
-			queue := easel_expand(t, m.Init(), nil)
+			// Bubble Tea draws the first frame before any message, Init's
+			// included: the model as made must draw what the core does.
+			if got := m.View().Content; got != r.first {
+				t.Errorf("%s: the first frame, before any message, differs from the core:\ngot  %q\nwant %q", r.name, got, r.first)
+				return
+			}
+			queue := p.expand(m.Init(), nil)
 			done := false
 		steps:
 			for i, s := range r.steps {
 				var msg tea.Msg
-				if s.msg != nil {
-					// Messages the commands gave may still be on their way: the
-					// core holds some replies past later inputs.
-					time.Sleep(s.sleep)
+				switch {
+				case s.held > 0:
+					// A command that waits for time comes due: not a moment
+					// before the core's, and with those the core had due then.
+					if began.Add(s.time - 1).After(time.Now()) {
+						until(s.time - 1)
+						if due := p.due(); len(due) > 0 {
+							t.Errorf("%s: step %d: commands %v of the program came due before %v, when the core's did", r.name, i+1, due, s.time)
+							break steps
+						}
+					}
+					until(s.time)
+					if due := p.due(); fmt.Sprint(due) != fmt.Sprint(s.ready) {
+						t.Errorf("%s: step %d: at %v the program's commands %v were due, the core's %v", r.name, i+1, s.time, due, s.ready)
+						break steps
+					}
+					h := s.held - 1
+					msg = <-p.held[h]
+					p.delivered[h] = true
+					if got := fmt.Sprintf("%T", msg); got != s.typ {
+						t.Errorf("%s: step %d: the program's held command gave a %s, the core's a %s", r.name, i+1, got, s.typ)
+						break steps
+					}
+				case s.msg != nil:
+					until(s.time)
+					if due := p.due(); len(due) > 0 {
+						t.Errorf("%s: step %d: commands %v of the program came due before %v, the core's later", r.name, i+1, due, s.time)
+						break steps
+					}
 					msg = s.msg(m.(app))
-				} else {
+				default:
 					if s.at >= len(queue) {
 						t.Errorf("%s: step %d: the core handled a %s that the program's commands did not give", r.name, i+1, s.typ)
-						break
+						break steps
 					}
 					msg = queue[s.at]
 					queue = append(queue[:s.at:s.at], queue[s.at+1:]...)
 					if got := fmt.Sprintf("%T", msg); got != s.typ {
 						t.Errorf("%s: step %d: the program's commands gave a %s, the core's a %s", r.name, i+1, got, s.typ)
-						break
+						break steps
 					}
 				}
 				if _, quit := msg.(tea.QuitMsg); quit || s.quit {
@@ -570,7 +809,7 @@ func TestEaselBehaviour(t *testing.T) {
 					done = true
 					break
 				}
-				queue = easel_expand(t, cmd, queue)
+				queue = p.expand(cmd, queue)
 				v := m.View()
 				if got := v.Content; !s.nodraw && got != s.want {
 					t.Errorf("%s: step %d differs from the core:\ngot  %q\nwant %q", r.name, i+1, got, s.want)
@@ -585,8 +824,16 @@ func TestEaselBehaviour(t *testing.T) {
 			if done && len(queue) > 0 {
 				t.Errorf("%s: after the last step the program still has a %T to handle; the core had none", r.name, queue[0])
 			}
-		}
-	})
+			// The program has stopped: its commands that wait for time end
+			// as their timers fire, and nothing handles what they give.
+			for i, ch := range p.held {
+				if !p.delivered[i] {
+					<-ch
+				}
+			}
+			})
+		})
+	}
 }
 `
 	formatted, err := format.Source([]byte(harnessFile(t, harness)))
@@ -597,9 +844,10 @@ func TestEaselBehaviour(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := func(name string, args ...string) string {
+		defer stepTimer(t, name+" "+args[0])()
 		cmd := exec.Command(name, args...)
 		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=readonly", "GOTOOLCHAIN=local")
+		cmd.Env = exportEnv(t, "GOWORK=off", "GOFLAGS=-mod=readonly", "GOTOOLCHAIN=local")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
@@ -610,7 +858,8 @@ func TestEaselBehaviour(t *testing.T) {
 		t.Errorf("generated code is not gofmt-clean: %s", out)
 	}
 	run("go", "vet", "./...")
-	run("go", "build", "-o", os.DevNull, ".")
+	// go test builds the program with its tests: it fails as go build
+	// would, and a go build of its own took a seed's time for nothing.
 	run("go", "test", "-count=1", ".")
 	checkExportTools(t, ex, lint)
 }
@@ -628,9 +877,10 @@ func checkExportTools(t *testing.T, ex *Export, lint bool) {
 		}
 	}
 	tool := func(name string, args ...string) {
+		defer stepTimer(t, name+" "+args[0])()
 		cmd := exec.Command(name, args...)
 		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=", "GOTOOLCHAIN=local")
+		cmd.Env = exportEnv(t, "GOWORK=off", "GOFLAGS=", "GOTOOLCHAIN=local")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Errorf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
 		}
@@ -679,7 +929,7 @@ func usesGlamour(ex *Export) bool {
 
 // harnessPackages are the packages the generated test can use, by name.
 var harnessPackages = map[string]string{
-	"fmt": "fmt", "os": "os", "path": "path", "reflect": "reflect", "runtime": "runtime", "testing": "testing",
+	"bytes": "bytes", "fmt": "fmt", "json": "encoding/json", "os": "os", "path": "path", "reflect": "reflect", "runtime": "runtime", "testing": "testing",
 	"synctest": "testing/synctest", "time": "time", "unsafe": "unsafe", "tea": "charm.land/bubbletea/v2", "regexp2": "github.com/dlclark/regexp2",
 	"spinner": "charm.land/bubbles/v2/spinner", "timer": "charm.land/bubbles/v2/timer", "stopwatch": "charm.land/bubbles/v2/stopwatch",
 }
@@ -731,6 +981,10 @@ func typeName(app *App, ex *Export, msg tea.Msg) string {
 		return "main.showScreenMsg"
 	case backMsg:
 		return "main.backMsg"
+	case frameMsg:
+		return "main.frameMsg"
+	case startedMsg:
+		return "main.startedMsg"
 	}
 	return fmt.Sprintf("%T", msg)
 }
@@ -738,23 +992,71 @@ func typeName(app *App, ex *Export, msg tea.Msg) string {
 // simulate runs every session on the core's runtime, on a fake clock, and
 // writes the steps of the generated test: after the app starts and after
 // each event's message, every message the commands lead to, with the frame
-// after each. It returns the steps.
-func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []run, samples string) string {
+// after each; when time passes, every held command that comes due, at its
+// time. It returns the steps.
+func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []run, samples string) (*sessionData, []string, []int) {
+	// The sessions as data: the generated test reads them from a file
+	// (testdata/easel_sessions.json) instead of holding them in its code,
+	// which the build cache would keep for every export. Frames and the
+	// Go of messages are kept once each.
+	out := &sessionData{Runs: make([]sessionRun, len(runs))}
+	// How many steps each run made, counted as they are made: the shape the
+	// generated test checks the file against.
+	made := make([]int, len(runs))
+	// The runs play side by side, each on a fake clock of its own: what
+	// they share is kept under mu.
+	var mu sync.Mutex
+	frameAt := map[string]int{}
+	frame := func(v string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		i, ok := frameAt[v]
+		if !ok {
+			out.Frames = append(out.Frames, v)
+			i = len(out.Frames)
+			frameAt[v] = i
+		}
+		return i
+	}
+	var msgs []string
+	msgAt := map[string]int{}
+	msgOf := func(code string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		i, ok := msgAt[code]
+		if !ok {
+			msgs = append(msgs, code)
+			i = len(msgs)
+			msgAt[code] = i
+		}
+		return i
+	}
 	consts := map[string]string{}
 	for _, s := range ex.Screens {
 		consts[s.ID] = s.Const
 	}
-	var cases strings.Builder
-	synctest.Test(t, func(t *testing.T) {
-		for _, r := range runs {
+	play := func(t *testing.T, ri int, r run) {
+		{
 			app, err := NewApp(reg, d, r.start, WithFiles(samples))
 			if err != nil {
 				t.Fatal(err)
 			}
-			fmt.Fprintf(&cases, "\t{%q, %s, []easel_step{\n", r.name, consts[r.start])
+			app.a.reverse = r.reverse
+			began := time.Now()
+			// Bubble Tea draws a first frame before the program handles
+			// any message, its Init's included.
+			first, err := app.Render(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out.Runs[ri] = sessionRun{Name: r.name, Start: consts[r.start], First: frame(first.View) - 1}
+			steps := &out.Runs[ri].Steps
 			stopped := false
 			ending := false
 			watch := watchForms(app, r.forms)
+			// inWait is set while one of the sweep's long waits passes.
+			inWait := false
+			mwatch := watchMotion(app, r.motion, &inWait)
 			// The messages the commands gave, in the order they were given:
 			// wait is how many more inputs pass before a held reply arrives.
 			type pending struct {
@@ -765,10 +1067,10 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 			add := func(cmd tea.Cmd) {
 				for _, m := range app.expand(cmd, nil) {
 					p := pending{msg: m}
-					if _, reply := m.(replyMsg); reply && r.hold != nil && !ending {
+					if _, reply := untag(m).(replyMsg); reply && r.hold != nil && !ending {
 						p.wait = r.hold()
 					}
-					if _, reply := m.(replyMsg); reply && r.stats != nil {
+					if _, reply := untag(m).(replyMsg); reply && r.stats != nil {
 						r.stats.replies.Add(1)
 						if p.wait > 0 {
 							r.stats.held.Add(1)
@@ -777,42 +1079,67 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 					queue = append(queue, p)
 				}
 			}
+			// The fake clock follows the app's: what reads the time (a
+			// stopwatch) reads the same on both sides.
+			align := func() {
+				if lag := time.Until(began.Add(app.Now())); lag > 0 {
+					time.Sleep(lag)
+				}
+			}
 			// deliver handles one message and writes its step: code is the Go
 			// of an event's message, "" for one a command gave, which is the
-			// one at place at among those the program still has.
-			deliver := func(msg tea.Msg, code string, sleep time.Duration, at int) {
-				head := fmt.Sprintf("typ: %q, at: %d", typeName(app, ex, msg), at)
+			// one at place at among those the program still has; held is the
+			// place of a held command that came due among those the program
+			// held (-1 for none), and ready those held that are due by then.
+			last := first.View // the frame last drawn
+			deliver := func(msg tea.Msg, code string, at, held int, ready []int) {
+				st := sessionStep{Typ: typeName(app, ex, msg), At: at, Time: app.Now()}
 				if code != "" {
-					head = "msg: func(a app) tea.Msg { return " + code + " }"
-					if sleep > 0 {
-						head += fmt.Sprintf(", sleep: %d", sleep)
-					}
+					st.Typ, st.At = "", 0
+					st.Msg = msgOf(code)
 				}
+				if held >= 0 {
+					st.At, st.Held, st.Ready = 0, held+1, ready
+				}
+				made[ri]++
+				defer func() { *steps = append(*steps, st) }()
 				if _, quit := msg.(tea.QuitMsg); quit {
 					app.Send(msg)
-					fmt.Fprintf(&cases, "\t\t{%s, quit: true},\n", head)
+					st.Quit = true
 					stopped = true
 					return
 				}
+				if r.motion != nil && st.Typ == "timer.TimeoutMsg" {
+					r.motion.timeouts.Add(1)
+					if inWait {
+						r.motion.waitTimeouts.Add(1)
+					}
+				}
+				severalBefore := app.a.several
 				cmd := app.Send(msg)
 				watch()
+				mwatch()
+				if r.motion != nil {
+					r.motion.several.Add(int64(app.a.several - severalBefore))
+				}
+				if r.several != nil {
+					r.several.Add(int64(app.a.several - severalBefore))
+				}
 				if app.Crash != "" {
-					fmt.Fprintf(&cases, "\t\t{%s, crash: true},\n", head)
+					st.Crash = true
 					stopped = true
 					return
 				}
 				if len(app.Unknown) > 0 {
 					t.Fatalf("%s: the core met commands it does not know: %v", r.name, app.Unknown)
 				}
-				if app.Mouse() {
-					head += ", mouse: true"
-				}
+				st.Mouse = app.Mouse()
 				if r.nodraw != nil && r.nodraw() {
 					// A frame the terminal never drew (Bubble Tea draws at most
 					// one per tick, whatever came in between): the core does not
 					// draw it, the program does without comparing. What View
 					// changes in the widgets (Huh's) must not show later.
-					fmt.Fprintf(&cases, "\t\t{%s, nodraw: true},\n", head)
+					st.Nodraw = true
 					add(cmd)
 					return
 				}
@@ -820,8 +1147,27 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 				if err != nil {
 					t.Fatal(err)
 				}
-				fmt.Fprintf(&cases, "\t\t{%s, want: %s},\n", head, strconv.Quote(res.View))
+				st.Want = frame(res.View)
+				last = res.View
 				add(cmd)
+			}
+			// settled keeps the frame once an event's messages are all
+			// handled, for a run compared with its twin in the other order.
+			settled := func() {
+				if r.order == nil {
+					return
+				}
+				f := last
+				if app.Quit {
+					f = "quit"
+				} else if app.Crash != "" {
+					f = "crash: " + app.Crash
+				}
+				side := 0
+				if r.reverse {
+					side = 1
+				}
+				r.order.frames[side] = append(r.order.frames[side], f)
 			}
 			// drain delivers the messages that are due, in order.
 			drain := func() {
@@ -839,57 +1185,146 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 					if at < 0 {
 						return
 					}
-					msg := queue[at].msg
+					// In a run that reverses them, the messages of an
+					// event's bindings go last binding first (see pick).
+					msgs := make([]tea.Msg, len(queue))
+					for j, p := range queue {
+						msgs[j] = p.msg
+					}
+					if next := pick(msgs, at, func(j int) bool { return queue[j].wait == 0 }); next != at {
+						if r.reordered != nil {
+							r.reordered.Add(1)
+						}
+						at = next
+					}
+					msg := untag(queue[at].msg)
 					queue = append(queue[:at:at], queue[at+1:]...)
-					deliver(msg, "", 0, at)
+					deliver(msg, "", at, -1, nil)
+				}
+			}
+			// pass lets an input pass: held replies come nearer.
+			pass := func() {
+				for j := range queue {
+					if queue[j].wait > 0 {
+						queue[j].wait--
+					}
+				}
+			}
+			// advance lets time pass on the app's clock: the held commands
+			// that come due on the way run, in order, each at its time.
+			advance := func(by time.Duration) {
+				end := app.Now() + by
+				for n := 0; !stopped; n++ {
+					h := app.nextHeld()
+					if h == nil || h.due > end {
+						break
+					}
+					if n > maxAdvanced {
+						t.Fatalf("%s: time never stops bringing commands", r.name)
+					}
+					var ready []int
+					for _, x := range app.held {
+						if x.due <= h.due {
+							ready = append(ready, x.seq)
+						}
+					}
+					sort.Ints(ready)
+					seq := h.seq
+					app.now = h.due
+					align()
+					msg, _ := app.DeliverNext()
+					pass()
+					if r.motion != nil {
+						r.motion.frames.Add(1)
+					}
+					deliver(msg, "", 0, seq, ready)
+					drain()
+				}
+				if !stopped {
+					app.now = end
 				}
 			}
 			add(app.Init())
 			drain()
-			for _, ev := range r.events {
+			for i, ev := range r.events {
 				if stopped {
 					break
+				}
+				if ev.Type == "time" || ev.Type == "tick" {
+					if _, err := app.Msgs(ev); err != nil {
+						t.Fatalf("%s: %v", r.name, err)
+					}
+					inWait = r.longWaits[i]
+					advance(app.Wait(ev))
+					inWait = false
+					settled()
+					continue
 				}
 				msgs, err := app.Msgs(ev)
 				if err != nil {
 					t.Fatalf("%s: %v", r.name, err)
 				}
-				codes, err := eventCodes(reg, ev, ex)
+				codes, err := eventCodes(ev)
 				if err != nil {
 					t.Fatalf("%s: %v", r.name, err)
 				}
-				sleep := app.Wait(ev)
+				align()
 				for i, msg := range msgs {
 					if stopped {
 						break
 					}
-					// An input passes: held replies come nearer.
-					for j := range queue {
-						if queue[j].wait > 0 {
-							queue[j].wait--
-						}
-					}
-					if i == 0 && sleep > 0 {
-						time.Sleep(sleep)
-					} else {
-						sleep = 0
-					}
-					deliver(msg, codes[i], sleep, 0)
+					pass()
+					deliver(msg, codes[i], 0, -1, nil)
 					drain()
 				}
+				settled()
 			}
 			// At the end, what is still held arrives, and what it leads to
 			// (a form's move to the next field gives the move to the next
-			// group) is not held any more: no input comes after it.
+			// group) is not held any more: no input comes after it. Commands
+			// that wait for time stay held: the program stops before them.
 			ending = true
 			for j := range queue {
 				queue[j].wait = 0
 			}
 			drain()
-			cases.WriteString("\t}},\n")
+		}
+	}
+	t.Run("sessions", func(t *testing.T) {
+		for ri, r := range runs {
+			t.Run(r.name, func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) { play(t, ri, r) })
+			})
 		}
 	})
-	return cases.String()
+	return out, msgs, made
+}
+
+// sessionData are the sessions the core played, for the generated test
+// (see easel_runs there).
+type sessionData struct {
+	Frames []string
+	Runs   []sessionRun
+}
+
+type sessionRun struct {
+	Name, Start string
+	First       int // the frame before any message (a place in Frames)
+	Steps       []sessionStep
+}
+
+type sessionStep struct {
+	Msg   int           `json:",omitempty"` // 1 + the place of the event's message in easel_msgs
+	Want  int           `json:",omitempty"` // 1 + the place of the frame in Frames
+	At    int           `json:",omitempty"`
+	Held  int           `json:",omitempty"`
+	Time  time.Duration `json:",omitempty"`
+	Typ   string        `json:",omitempty"`
+	Ready []int         `json:",omitempty"`
+	Mouse bool          `json:",omitempty"`
+
+	Nodraw, Quit, Crash bool `json:",omitempty"`
 }
 
 // TestHarnessImportsFromSyntax: the generated test imports a package when
@@ -1159,4 +1594,77 @@ func replyCaseLiteral(code string) bool {
 		body = body[:j]
 	}
 	return strings.Contains(body, "case \"")
+}
+
+// motionStats counts what springs and frames went through in runs that
+// share it: held commands delivered, motions started and retargeted in
+// flight, motions that came to rest and "came to rest" events fired.
+type motionStats struct {
+	frames, started, retargeted, rested, events atomic.Int64
+	// Springs of the slowest settings (frequency 3 or less) started and
+	// come to rest inside a session, and timers that timed out.
+	slowStarted, slowRested, timeouts atomic.Int64
+	// What happens inside the sweep's rare long waits: timers that time
+	// out, springs that come to rest.
+	waitTimeouts, waitRests atomic.Int64
+	// several counts the events that ran more than one binding, reversed
+	// those of them in runs played again last binding first (see
+	// inBothOrders), and reordered the messages such a run delivered before
+	// one that came earlier in order.
+	several, reversed, reordered atomic.Int64
+}
+
+// springSeen is what a watch last saw of a spring.
+type springSeen struct {
+	moving bool
+	target float64
+}
+
+// watchMotion returns a function that, called after each message, counts
+// in st what the app's springs went through since the last call: a spring
+// that starts moving, one given another target while it moves, one that
+// came to rest, and the "came to rest" event bindings that fired with it.
+func watchMotion(app *App, st *motionStats, inWait *bool) func() {
+	seen := map[*motion.Motion]springSeen{}
+	return func() {
+		if st == nil {
+			return
+		}
+		for _, s := range app.screens {
+			for _, mv := range s.movers() {
+				now := springSeen{moving: mv.spring.Moving(), target: mv.spring.Target()}
+				was, ok := seen[mv.spring]
+				if !ok {
+					was = springSeen{target: now.target}
+				}
+				switch {
+				case now.moving && !was.moving:
+					st.started.Add(1)
+					if mv.node.Motion.Frequency <= 3 {
+						st.slowStarted.Add(1)
+					}
+				case now.moving && now.target != was.target:
+					st.retargeted.Add(1)
+				case !now.moving && was.moving:
+					st.rested.Add(1)
+					if inWait != nil && *inWait {
+						st.waitRests.Add(1)
+					}
+					if mv.node.Motion.Frequency <= 3 {
+						st.slowRested.Add(1)
+					}
+					for _, e := range s.events {
+						if e.ev.trigger != onRest || e.b.b.Event.Path != mv.path {
+							continue
+						}
+						at, home := e.b.b.Event.At, mv.spring.AtHome()
+						if at == "" || at == doc.RestHome && home || at == doc.RestAway && !home {
+							st.events.Add(1)
+						}
+					}
+				}
+				seen[mv.spring] = now
+			}
+		}
+	}
 }

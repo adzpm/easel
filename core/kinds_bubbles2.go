@@ -85,7 +85,9 @@ func registerItemList(r *Registry) {
 		},
 		sizeOn:  func(*box) (bool, bool) { return true, true },
 		sizeOps: sizeBoth[T](func(t *T, n int) { t.SetWidth(n) }, func(t *T, n int) { t.SetHeight(n) }),
-		view:    plainView[T](func(t *T) string { return t.View() }),
+		view: func(*Leaf) (string, func(*T) string) {
+			return declTok("listView") + "(\x00)", listView
+		},
 		evs: []*eventImpl{{
 			spec:    EventSpec{Name: "chosen", Label: "Item chosen", Keys: []string{"enter"}, Value: "the chosen item", Help: "Enter chooses the item under the cursor while the list has the keyboard (and is not filtering)."},
 			trigger: onKey, param: "item", typ: declTok("listItem"),
@@ -101,7 +103,7 @@ func registerItemList(r *Registry) {
 				return ok && !t.SettingFilter()
 			},
 		}},
-		declsOf: func(Props) []decl { return []decl{listItemDecl} },
+		declsOf: func(Props) []decl { return []decl{listItemDecl, listViewDecl} },
 	}
 	r.Register(&Kind{
 		Name: "itemlist", Label: "List", Category: "Data", Icon: "☰", Palette: true, Word: "list",
@@ -555,14 +557,8 @@ func registerTimer(r *Registry) {
 			return &cmdOp[T]{code: "\x00.Stop()", run: func(t *T) tea.Cmd { return t.Stop() }}
 		},
 		update: func(t *T, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
-		ticks: &tickSpec{
-			interval: func(p Props) int { return p.Int("interval") },
-			msg:      func(l live) tea.Msg { return timer.TickMsg{ID: valueOf[T](l).ID()} },
-			code:     func(expr string) string { return "timer.TickMsg{ID: " + expr + ".ID()}" },
-			all:      timer.TickMsg{},
-			allCode:  "timer.TickMsg{}",
-		},
-		view: plainView[T](func(t *T) string { return t.View() }),
+		wait:   func(t *T) time.Duration { return t.Interval },
+		view:   plainView[T](func(t *T) string { return t.View() }),
 		evs: []*eventImpl{{
 			spec:    EventSpec{Name: "timeout", Label: "Time is up", Help: "The timer ran out."},
 			trigger: onMsg, msgType: "timer.TimeoutMsg",
@@ -621,11 +617,7 @@ func registerStopwatch(r *Registry) {
 			callVerb("toggle", "Start or stop", "Stops it if it runs, starts it if not.", "Toggle", func(w live) tea.Cmd { return valueOf[T](w).Toggle() }),
 			callVerb("reset", "Reset", "Back to zero; it keeps running or stopped.", "Reset", func(w live) tea.Cmd { return valueOf[T](w).Reset() }),
 		},
-		ticks: &tickSpec{
-			interval: func(p Props) int { return p.Int("interval") },
-			msg:      func(l live) tea.Msg { return stopwatch.TickMsg{ID: valueOf[T](l).ID()} },
-			code:     func(expr string) string { return "stopwatch.TickMsg{ID: " + expr + ".ID()}" },
-		},
+		wait: func(t *T) time.Duration { return t.Interval },
 		view: plainView[T](func(t *T) string { return t.View() }),
 	}
 	r.Register(&Kind{
@@ -638,6 +630,38 @@ func registerStopwatch(r *Registry) {
 		Widget: &Widget{Package: "charm.land/bubbles/v2/stopwatch", Type: "stopwatch.Model", impl: w},
 	})
 }
+
+// listView is what a list shows, cut to its height: Bubbles v2.2.2's list
+// draws its title, its help and "No items." whatever its height, so a list
+// shorter than those (a few lines, as a spring sizing it passes through)
+// draws taller than its height (charmbracelet/bubbles#1146). The export
+// does the same (listViewDecl).
+func listView(l *list.Model) string {
+	v := l.View()
+	if h := l.Height(); h > 0 {
+		if lines := strings.Split(v, "\n"); len(lines) > h {
+			v = strings.Join(lines[:h], "\n")
+		}
+	}
+	return v
+}
+
+var listViewDecl = decl{key: "listView", name: "listView", shared: true, code: func(name string) string {
+	return fmt.Sprintf(`// %[1]s is what a list shows, cut to its height: Bubbles v2.2.2's list
+// draws its title, its help and "No items." whatever its height, so a short
+// list draws taller than its height (charmbracelet/bubbles#1146). Drop this
+// once fixed.
+func %[1]s(l list.Model) string {
+	v := l.View()
+	if h := l.Height(); h > 0 {
+		if lines := strings.Split(v, "\n"); len(lines) > h {
+			v = strings.Join(lines[:h], "\n")
+		}
+	}
+	return v
+}
+`, name)
+}}
 
 // ----- file picker -----
 

@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
 
-// Smoke test of a published site: it loads the core, renders the starter
-// screen, exports Go, Play starts and quits, and a Markdown block loads the
-// Markdown renderer. CI runs it against the
+// Smoke test of a published site: a first visit loads the core and the
+// Markdown renderer and shows the six-module sample, which exports Go, and
+// Play starts, moves a spring and quits. CI runs it against the
 // local preview in the web job, and against SMOKE_URL after every deploy,
 // so a broken deploy fails CI (the site is live by then: it flags the
 // deploy, it does not roll it back). With SMOKE_SHA set, it waits until the
@@ -27,26 +27,30 @@ test('the published editor loads, renders, exports and plays', async ({ page }) 
       { timeout: 300_000, intervals: [5_000, 10_000, 20_000] },
     )
     .toBe(true);
-  await expect.poll(async () => (await page.getByTestId('screen-text').textContent()) ?? '').toContain('Hello from easel');
+  const text = async () => (await page.getByTestId('screen-text').textContent()) ?? '';
+  await expect.poll(text).toContain('▲ Launch');
+  // Its Markdown loads the second binary, which the deploy must serve.
+  await expect.poll(text, { timeout: 60_000 }).toContain('Rollout of web v2.4');
   await page.getByRole('button', { name: 'Export Go' }).click();
   const code = page.getByTestId('code');
   await expect(code).toContainText('package main');
   await page.getByRole('button', { name: 'main.go' }).click();
   await expect(code).toContainText('tea.NewProgram');
+  await expect(page.getByRole('button', { name: 'motion.go' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'go.mod' })).toBeVisible();
   await page.getByRole('button', { name: 'Close' }).click();
-  // Play runs the starter screen; its q binding quits the program.
+  // Play runs the sample: f2 folds the sidebar away with its spring, and
+  // ctrl+c quits the program.
   const play = page.getByRole('button', { name: '▶ Play' });
   await expect(play).toBeVisible();
   await play.click();
   await expect(page.getByTestId('play-caption')).toBeVisible();
   await expect(page.getByRole('button', { name: '■ Stop' })).toBeVisible();
-  await page.keyboard.press('q');
+  await expect.poll(text).toContain('Services');
+  await page.keyboard.press('F2');
+  await expect.poll(text).not.toContain('Services');
+  await page.keyboard.press('Control+c');
   await expect(play).toBeVisible();
   await expect(page.getByRole('status')).toContainText('quit');
-  // A Markdown block loads the second binary, which the deploy must serve.
-  await page.locator('[role=treeitem]', { hasText: 'App' }).first().click();
-  await page.locator('[data-kind=markdown]').click();
-  await expect.poll(async () => (await page.getByTestId('screen-text').textContent()) ?? '', { timeout: 60_000 }).toContain('Title');
   expect(errors).toEqual([]);
 });

@@ -5,6 +5,7 @@
   import { MOD } from '../lib/files';
   import Field from './Field.svelte';
   import Bindings from './Bindings.svelte';
+  import MotionGroup from './MotionGroup.svelte';
 
   let { editor }: { editor: Editor } = $props();
 
@@ -115,6 +116,9 @@
   const isPart = $derived(!!kind?.parents?.length);
   const owner = $derived(isPart && place?.parent ? place.parent : undefined);
   let partPick = $state('');
+  // A block can move unless it is a part of a widget (a form's field) or
+  // in a viewport's content, which is laid out once for its width.
+  const canMove = $derived(!!place && !isPart && !editor.inViewportContent(place.node.id));
 </script>
 
 <aside class="inspector" aria-label="Properties">
@@ -247,6 +251,9 @@
           {/if}
         </section>
       {/each}
+      {#if canMove && place}
+        <MotionGroup {editor} node={place.node} {kind} />
+      {/if}
     </div>
   {:else}
     <div class="groups">

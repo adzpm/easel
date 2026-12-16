@@ -140,7 +140,7 @@ func TestUnknownFieldsFromVersion4(t *testing.T) {
 			"keys":[{"id":"k","keys":["q"],"action":"quit"%s}]}]}`, version, top, node, binding)
 	}
 	d, err := Parse([]byte(doc(3, "", "", "")))
-	if err != nil || d.Version != 4 {
+	if err != nil || d.Version != Version {
 		t.Fatalf("version 3: %v, version %v", err, d)
 	}
 	if _, err := Parse([]byte(doc(3, `,"later":1`, `,"animate":true`, `,"value":2`))); err != nil {
@@ -149,11 +149,14 @@ func TestUnknownFieldsFromVersion4(t *testing.T) {
 	for _, c := range []struct{ top, node, binding, field string }{
 		{`,"later":1`, "", "", `"later"`},
 		{"", `,"animate":true`, "", `"animate"`},
-		{"", "", `,"value":2`, `"value"`},
+		{"", "", `,"amount":2`, `"amount"`},
+		{"", `,"motion":{"prop":"x","frequency":5,"damping":1,"bounce":2}`, "", `"bounce"`},
 	} {
-		_, err := Parse([]byte(doc(4, c.top, c.node, c.binding)))
-		if err == nil || !strings.Contains(err.Error(), c.field) || !strings.Contains(err.Error(), "update easel") {
-			t.Errorf("version 4 with %s: %v", c.field, err)
+		for _, v := range []int{4, Version} {
+			_, err := Parse([]byte(doc(v, c.top, c.node, c.binding)))
+			if err == nil || !strings.Contains(err.Error(), c.field) || !strings.Contains(err.Error(), "update easel") {
+				t.Errorf("version %d with %s: %v", v, c.field, err)
+			}
 		}
 	}
 	if _, err := Parse([]byte(doc(4, "", "", "") + ` {}`)); err == nil {
@@ -180,5 +183,25 @@ func TestVersion3FormsMigrate(t *testing.T) {
 	}
 	if _, ok := props["t"]["editor"]; ok || props["t"]["required"] != true {
 		t.Errorf("the text field keeps %v", props["t"])
+	}
+}
+
+// TestVersion4Migrates: a version 4 document opens in version 5 as it is;
+// one of a later version says to update easel.
+func TestVersion4Migrates(t *testing.T) {
+	js := `{"format":"easel","version":4,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"text","props":{"text":"hi"}},
+		"keys":[{"id":"k","keys":["q"],"action":"quit"}]}]}`
+	d, err := Parse([]byte(js))
+	if err != nil || d.Version != 5 || d.Screens[0].Root.Props["text"] != "hi" || d.Screens[0].Keys[0].Action != ActionQuit {
+		t.Fatalf("%v: %+v", err, d)
+	}
+	_, err = Parse([]byte(strings.Replace(js, `"version":4`, `"version":6`, 1)))
+	if err == nil || !strings.Contains(err.Error(), "update easel") {
+		t.Fatalf("version 6: %v", err)
+	}
+	// Motion in a version 4 document is not what version 4 wrote.
+	_, err = Parse([]byte(strings.Replace(js, `"text":"hi"}`, `"text":"hi"},"motion":{"prop":"x","frequency":5,"damping":1}`, 1)))
+	if err == nil || !strings.Contains(err.Error(), `"motion"`) {
+		t.Fatalf("version 4 with motion: %v", err)
 	}
 }

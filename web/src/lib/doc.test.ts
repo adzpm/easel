@@ -387,3 +387,13 @@ describe('parts of a widget (a form, its groups and fields)', () => {
     expect(D.ownerOf(d, f.id, kindOf)).toBeNull();
   });
 });
+
+describe('the first design a visitor sees', () => {
+  it('is the six-module sample the core holds to the invariant', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const core = readFileSync(resolve(__dirname, '../../../core/testdata/samples/launch.json'), 'utf8');
+    const web = readFileSync(resolve(__dirname, 'launch.json'), 'utf8');
+    expect(JSON.parse(web)).toEqual(JSON.parse(core));
+  });
+});

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -57,6 +58,18 @@ type VerbSpec struct {
 	Name  string `json:"name"`
 	Label string `json:"label"`
 	Help  string `json:"help,omitempty"`
+	// Value, for a verb that takes a number (a progress bar set to 80%),
+	// says what the binding's value is (doc.Binding.Value).
+	Value *VerbValue `json:"value,omitempty"`
+}
+
+// VerbValue is the number a verb takes: its unit, as the editor shows it,
+// and its range.
+type VerbValue struct {
+	Unit    string `json:"unit"`
+	Min     int    `json:"min"`
+	Max     int    `json:"max"`
+	Default int    `json:"default"`
 }
 
 // verbImpl is how a verb runs, in the generated code and in the runtime.
@@ -110,6 +123,7 @@ const (
 	onMsg          // a message the widget's commands send (timer.TimeoutMsg)
 	onAfter        // the widget's update of a message (a file picker's selection)
 	onEdge         // the widget's state changed with a message (a form completed)
+	onRest         // the spring of a block with motion came to rest (see motions.go)
 )
 
 // eventImpl is how an event fires, in the runtime and in the generated
@@ -235,9 +249,14 @@ type widgetImpl interface {
 	// emit writes the same: the statements that size the widget, and the
 	// expression that draws it, with fieldTok for the field.
 	emit(l *Leaf, width, height dim) (stmts []string, expr string)
-	// ticker is non-nil for widgets that move on their own (spinners): Play
-	// mode and the tests send their ticks as messages.
-	ticker() *tickSpec
+	// moving, for a widget that animates itself (a progress bar), tells
+	// whether it moves and how to start its frames again: a screen shown
+	// again goes on with what it left in flight.
+	moving() *movingImpl
+	// waits, for a widget whose commands include tea.Tick (a spinner's next
+	// frame, a timer's next second, a progress bar's next frame), is how long
+	// they wait in the widget's state; nil for a kind that gives none.
+	waits() func(w live) time.Duration
 	// afterUpdate returns the statements that follow every Update of the
 	// widget, with fieldTok for the field; the runtime applies the same ops.
 	afterUpdate(p Props) []string
@@ -282,23 +301,6 @@ type keyClaim struct {
 type textCond struct {
 	code string
 	fn   func(w live) bool
-}
-
-// tickSpec describes the ticks of a widget that moves on its own. In the
-// exported program the widget's own commands send them; Play mode sends
-// them on a timer, and the tests at chosen steps, so that every frame can
-// be compared.
-type tickSpec struct {
-	// interval is how often the widget ticks, in milliseconds.
-	interval func(p Props) int
-	// msg is the tick of one widget, and code the same tick in Go from the
-	// widget's expression.
-	msg  func(w live) tea.Msg
-	code func(expr string) string
-	// all is the tick every widget of the kind takes, and allCode its Go;
-	// nil when the kind has none (a stopwatch only takes its own).
-	all     tea.Msg
-	allCode string
 }
 
 // dim is one axis of a widget's inner size: the runtime value and the Go
@@ -377,8 +379,12 @@ type widgetOf[T any] struct {
 	// sizeOps are the statements that give the widget its inner size.
 	sizeOps func(p Props, width, height dim) []op[T]
 	// view draws the widget.
-	view  func(l *Leaf) (code string, apply func(*T) string)
-	ticks *tickSpec
+	view func(l *Leaf) (code string, apply func(*T) string)
+	// wait is how long the widget's tea.Tick commands wait, in its state
+	// (see widgetImpl.waits); nil when it gives none.
+	wait func(t *T) time.Duration
+	// moves is set on a widget that animates itself (see widgetImpl.moving).
+	moves *movesOp[T]
 	// after are the ops that follow every Update of the widget (a
 	// workaround of a Bubbles bug, for instance).
 	after func(p Props) []op[T]
@@ -452,7 +458,41 @@ type ownKeys[T any] struct {
 	fresh func() T
 }
 
-func (w *widgetOf[T]) ticker() *tickSpec { return w.ticks }
+// movesOp tells whether a widget animates (Go with fieldTok, and the same
+// at run time), and how to start its frames again.
+type movesOp[T any] struct {
+	code       string
+	fn         func(t *T) bool
+	resume     string
+	resumeFunc func(t *T) tea.Cmd
+}
+
+// movingImpl is movesOp for the runtime and the generator.
+type movingImpl struct {
+	code, resume string
+	moving       func(l live) bool
+	resumeCmd    func(l live) tea.Cmd
+}
+
+func (w *widgetOf[T]) moving() *movingImpl {
+	if w.moves == nil {
+		return nil
+	}
+	m := w.moves
+	return &movingImpl{
+		code: m.code, resume: m.resume,
+		moving:    func(l live) bool { return m.fn(&l.(*liveOf[T]).v) },
+		resumeCmd: func(l live) tea.Cmd { return m.resumeFunc(&l.(*liveOf[T]).v) },
+	}
+}
+
+func (w *widgetOf[T]) waits() func(l live) time.Duration {
+	if w.wait == nil {
+		return nil
+	}
+	wait := w.wait
+	return func(l live) time.Duration { return wait(&l.(*liveOf[T]).v) }
+}
 
 func (w *widgetOf[T]) ownKeys() *keyClaim {
 	if w.keys == nil {

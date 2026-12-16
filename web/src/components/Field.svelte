@@ -2,6 +2,7 @@
   import type { ListItem, PropSpec, PropValue, Size, SizeMode } from '../lib/types';
   import { docColor, PALETTE, validColor } from '../lib/colors';
   import ListField from './ListField.svelte';
+  import NumberInput from './NumberInput.svelte';
 
   let {
     spec,
@@ -29,14 +30,6 @@
       el.focus();
       if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) el.select();
     }
-  }
-
-  function clampInt(v: string): number {
-    let n = Math.round(Number(v));
-    if (!Number.isFinite(n)) n = 0;
-    if (spec.min !== undefined) n = Math.max(spec.min, n);
-    if (spec.max !== undefined) n = Math.min(spec.max, n);
-    return n;
   }
 
   const size = $derived(spec.type === 'size' ? (value as Size) : { mode: 'hug' as SizeMode });
@@ -67,15 +60,7 @@
     oninput={(e) => onchange(e.currentTarget.value, 'text')}
   ></textarea>
 {:else if spec.type === 'int'}
-  <input
-    {id}
-    type="number"
-    min={spec.min}
-    max={spec.max}
-    value={value as number}
-    use:focus
-    oninput={(e) => e.currentTarget.value !== '' && onchange(clampInt(e.currentTarget.value), 'text')}
-  />
+  <NumberInput {id} class="field" value={value as number} rule={{ what: spec.label, min: spec.min, max: spec.max, whole: true }} {autofocus} onvalue={(v) => onchange(v)} />
 {:else if spec.type === 'bool'}
   <button
     {id}
@@ -157,17 +142,14 @@
     {#each [0, 1, 2, 3] as i (i)}
       <label title={sideNames[i]}>
         <span aria-hidden="true">{sideGlyphs[i]}</span>
-        <input
-          type="number"
-          min={spec.min}
-          max={spec.max}
-          aria-label="{spec.label} {sideNames[i].toLowerCase()}"
+        <NumberInput
+          label="{spec.label} {sideNames[i].toLowerCase()}"
           value={sides[i]}
-          oninput={(e) => {
-            if (e.currentTarget.value === '') return;
+          rule={{ what: `${spec.label} ${sideNames[i].toLowerCase()}`, min: spec.min, max: spec.max, whole: true }}
+          onvalue={(v) => {
             const next = [...sides];
-            next[i] = clampInt(e.currentTarget.value);
-            onchange(next, 'side' + i);
+            next[i] = v;
+            onchange(next);
           }}
         />
       </label>
@@ -202,13 +184,11 @@
       {/each}
     </div>
     {#if size.mode === 'fixed'}
-      <input
-        type="number"
-        min={spec.min}
-        max={spec.max}
-        aria-label="{spec.label} in cells"
+      <NumberInput
+        label="{spec.label} in cells"
         value={size.value ?? 0}
-        oninput={(e) => e.currentTarget.value !== '' && onchange({ mode: 'fixed', value: clampInt(e.currentTarget.value) }, 'text')}
+        rule={{ what: spec.label, min: spec.min, max: spec.max, whole: true }}
+        onvalue={(v) => onchange({ mode: 'fixed', value: v })}
       />
     {/if}
   </div>
@@ -217,7 +197,8 @@
 <style>
   input[type='text'],
   textarea,
-  select {
+  select,
+  :global(input.number.field) {
     width: 100%;
   }
 
@@ -377,7 +358,7 @@
     font-size: 10.5px;
   }
 
-  .sides input {
+  .sides :global(input) {
     width: 100%;
     padding: 2px 4px;
   }
@@ -391,7 +372,7 @@
     flex: 1;
   }
 
-  .size input {
+  .size :global(input) {
     width: 52px;
   }
 </style>

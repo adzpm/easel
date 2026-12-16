@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/progress"
@@ -13,6 +14,8 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/adzpm/easel/core/doc"
 )
 
 // Property groups of the Bubbles kinds.
@@ -468,14 +471,8 @@ func registerSpinner(r *Registry) {
 			return &cmdOp[spinner.Model]{code: "\x00.Tick", run: func(t *spinner.Model) tea.Cmd { return t.Tick }}
 		},
 		update: func(t *spinner.Model, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
-		ticks: &tickSpec{
-			interval: spinnerInterval,
-			msg:      func(l live) tea.Msg { return spinner.TickMsg{ID: valueOf[spinner.Model](l).ID()} },
-			code:     func(expr string) string { return "spinner.TickMsg{ID: " + expr + ".ID()}" },
-			// A tick without an ID moves every spinner.
-			all:     spinner.TickMsg{},
-			allCode: "spinner.TickMsg{}",
-		},
+		// Its next frame comes after its spinner's FPS (a duration).
+		wait: func(t *spinner.Model) time.Duration { return t.Spinner.FPS },
 		view: func(*Leaf) (string, func(*spinner.Model) string) {
 			return "\x00.View()", func(t *spinner.Model) string { return t.View() }
 		},
@@ -490,39 +487,82 @@ func registerSpinner(r *Registry) {
 	})
 }
 
-// spinnerInterval returns how often a spinner of the node's style ticks,
-// in milliseconds.
-func spinnerInterval(p Props) int {
-	_, s := spinnerOf(p.String("spinner"))
-	return int(s.FPS.Milliseconds())
-}
-
 // ----- progress -----
 
+// progressFrame is how long a progress bar waits for its next frame while
+// it moves: Bubbles' progress package animates at 60 frames a second.
+const progressFrame = time.Second / 60
+
+// percentValue is the value of the progress verbs: a percent.
+var percentValue = &VerbValue{Unit: "%", Min: 0, Max: 100, Default: 10}
+
+// percentVerb is a progress verb that takes a percent: method is SetPercent,
+// IncrPercent or DecrPercent, and fn calls it.
+func percentVerb(name, label, help, method string, fn func(t *progress.Model, f float64) tea.Cmd) *verbImpl {
+	frac := func(b *doc.Binding) float64 {
+		if b.Value == nil {
+			return 0
+		}
+		return float64(*b.Value) / 100
+	}
+	return &verbImpl{
+		spec: VerbSpec{Name: name, Label: label, Help: help, Value: percentValue},
+		code: func(_ Props, b *doc.Binding) ([]string, string) {
+			return nil, fieldTok + "." + method + "(" + strconv.FormatFloat(frac(b), 'g', -1, 64) + ")"
+		},
+		run: func(w live, _ Props, b *doc.Binding) tea.Cmd { return fn(valueOf[progress.Model](w), frac(b)) },
+	}
+}
+
 func registerProgress(r *Registry) {
-	w := &widgetOf[progress.Model]{
-		// It gives no commands: it shows the percent it is set to.
+	type T = progress.Model
+	w := &widgetOf[T]{
+		// Its frames carry its ID.
 		selfAddressed: true,
 		setupOps:      progressSetup,
 		sizeOn:        func(*box) (bool, bool) { return true, false },
-		sizeOps: func(_ Props, width, _ dim) []op[progress.Model] {
+		sizeOps: func(_ Props, width, _ dim) []op[T] {
 			if !width.ok {
 				return nil
 			}
 			n := width.n
-			return []op[progress.Model]{{code: "\x00.SetWidth(" + width.code + ")", apply: func(t *progress.Model) { t.SetWidth(n) }}}
+			return []op[T]{{code: "\x00.SetWidth(" + width.code + ")", apply: func(t *T) { t.SetWidth(n) }}}
 		},
-		// The bar shows the percent it is set to, without the spring
-		// animation (Harmonica comes in a later stage).
-		view: func(*Leaf) (string, func(*progress.Model) string) {
-			return "\x00.ViewAs(\x00.Percent())", func(t *progress.Model) string { return t.ViewAs(t.Percent()) }
+		update: func(t *T, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
+		wait:   func(*T) time.Duration { return progressFrame },
+		// The bar shows where its spring is (View); the canvas shows the
+		// design at rest, the percent it is set to.
+		view: func(l *Leaf) (string, func(*T) string) {
+			return "\x00.View()", func(t *T) string {
+				if l.designed {
+					return t.ViewAs(t.Percent())
+				}
+				return t.View()
+			}
+		},
+		verbList: []*verbImpl{
+			percentVerb("set", "Set to", "Moves the bar to a percent, with its spring.", "SetPercent",
+				func(t *T, f float64) tea.Cmd { return t.SetPercent(f) }),
+			percentVerb("increase", "Increase by", "Moves the bar up by a percent, up to 100%.", "IncrPercent",
+				func(t *T, f float64) tea.Cmd { return t.IncrPercent(f) }),
+			percentVerb("decrease", "Decrease by", "Moves the bar down by a percent, down to 0%.", "DecrPercent",
+				func(t *T, f float64) tea.Cmd { return t.DecrPercent(f) }),
+		},
+		moves: &movesOp[T]{
+			code: "\x00.IsAnimating()",
+			fn:   func(t *T) bool { return t.IsAnimating() },
+			// SetPercent to the percent it moves to starts its frames again,
+			// from where it is.
+			resume:     "\x00.SetPercent(\x00.Percent())",
+			resumeFunc: func(t *T) tea.Cmd { return t.SetPercent(t.Percent()) },
 		},
 	}
 	r.Register(&Kind{
 		Name: "progress", Label: "Progress", Category: "Status", Icon: "▰", Palette: true, Word: "bar",
-		Description: "A progress bar (bubbles/progress). Set its percent from your code with SetPercent.",
+		Description: "A progress bar (bubbles/progress) that moves to its percent with its own spring. A binding sets it, or moves it up or down; your code calls SetPercent.",
 		Props: group([]PropSpec{
-			{Name: "percent", Label: "Percent", Type: TypeInt, Group: "Content", Default: 40.0, Min: intp(0), Max: intp(100)},
+			{Name: "percent", Label: "Percent", Type: TypeInt, Group: "Content", Default: 40.0, Min: intp(0), Max: intp(100),
+				Help: "Where it is set at start: it fills to it as its screen first shows."},
 			{Name: "showPercent", Label: "Show percent", Type: TypeBool, Group: "Content", Default: true},
 			{Name: "fill", Label: "Fill", Type: TypeEnum, Group: "Content", Default: "block",
 				Options: []Option{{"block", "Block █"}, {"half", "Half block ▌"}}},
@@ -557,11 +597,13 @@ func progressSetup(p Props) []op[progress.Model] {
 		codes = append(codes, "progress.WithoutPercentage()")
 		opts = append(opts, progress.WithoutPercentage())
 	}
+
 	ops := []op[T]{{code: "progress.New(" + strings.Join(codes, ", ") + ")", apply: func(t *T) { *t = progress.New(opts...) }}}
 	if c := p.String("emptyColor"); c != "" {
 		ops = append(ops, opf(func(t *T) { t.EmptyColor = lipgloss.Color(c) }, "\x00.EmptyColor = %s", colorCode(c)))
 	}
 	if n := p.Int("percent"); n > 0 {
+		// It moves there once its screen shows (see shown).
 		f := float64(n) / 100
 		ops = append(ops, opf(func(t *T) { t.SetPercent(f) }, "\x00.SetPercent(%s)", strconv.FormatFloat(f, 'g', -1, 64)))
 	}

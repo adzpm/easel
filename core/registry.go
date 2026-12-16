@@ -381,6 +381,12 @@ func (r *Registry) Validate(d *doc.Document) error {
 			for _, err := range checkFollows(k, n) {
 				errs = append(errs, fmt.Sprintf("%s: %s: %v", where, nodeLabel(k, n), err))
 			}
+			if err := checkMotion(r, k, n); err != nil {
+				errs = append(errs, fmt.Sprintf("%s: %s: %v", where, nodeLabel(k, n), err))
+			}
+			if n.Motion != nil && len(k.Parents) > 0 {
+				errs = append(errs, fmt.Sprintf("%s: %s is a part of %s, which lays it out: it cannot move", where, nodeLabel(k, n), r.parentWords(k)))
+			}
 			return true
 		})
 	}
@@ -403,6 +409,43 @@ func (r *Registry) Validate(d *doc.Document) error {
 	errs = append(errs, r.checkContent(d)...)
 	if len(errs) > 0 {
 		return &ValidationError{Problems: errs}
+	}
+	return nil
+}
+
+// checkMotion checks the motion of a block: what moves, the spring and the
+// values, in range.
+func checkMotion(r *Registry, k *Kind, n *doc.Node) error {
+	mo := n.Motion
+	if mo == nil {
+		return nil
+	}
+	switch mo.Prop {
+	case doc.MoveX, doc.MoveY:
+	case doc.MoveWidth, doc.MoveHeight:
+		if !k.has(mo.Prop) {
+			return fmt.Errorf("its %s cannot move: it has none of its own", mo.Prop)
+		}
+		if (props{node: n, kind: k}).Size(mo.Prop).Mode != Fixed {
+			return fmt.Errorf("its %s moves, so it needs a fixed %s (the value it is designed with)", mo.Prop, mo.Prop)
+		}
+		if mo.Value != 0 {
+			return fmt.Errorf("its %s moves from its fixed %s: the motion has no value of its own", mo.Prop, mo.Prop)
+		}
+	default:
+		return fmt.Errorf("its motion moves %q, which is not x, y, width or height", mo.Prop)
+	}
+	if mo.Frequency < MinFrequency || mo.Frequency > MaxFrequency || mo.Frequency != mo.Frequency {
+		return fmt.Errorf("its spring's frequency is %v: it takes %v to %v", mo.Frequency, MinFrequency, MaxFrequency)
+	}
+	if mo.Damping < MinDamping || mo.Damping > MaxDamping || mo.Damping != mo.Damping {
+		return fmt.Errorf("its spring's damping is %v: it takes %v to %v", mo.Damping, MinDamping, MaxDamping)
+	}
+	if mo.Value < -MaxTerminal || mo.Value > MaxTerminal {
+		return fmt.Errorf("its motion's value is out of range (%d to %d cells)", -MaxTerminal, MaxTerminal)
+	}
+	if mo.From != nil && (*mo.From < -MaxTerminal || *mo.From > MaxTerminal) {
+		return fmt.Errorf("it appears from out of range (%d to %d cells)", -MaxTerminal, MaxTerminal)
 	}
 	return nil
 }
@@ -445,7 +488,7 @@ const (
 // can send, and no key does two things on a screen, counting the app-wide
 // bindings, which work on every screen. It checks the event bindings too:
 // each names a widget of its screen and an event of that widget's kind,
-// and no event has two bindings.
+// and the bindings of one event do not race (see eventRace).
 func (r *Registry) checkKeys(d *doc.Document) []string {
 	var errs []string
 	scope := func(where string, used map[string]string, bs []*doc.Binding, s *doc.Screen) {
@@ -453,8 +496,10 @@ func (r *Registry) checkKeys(d *doc.Document) []string {
 			errs = append(errs, fmt.Sprintf("%s has more than %d key bindings", where, MaxBindings))
 			return
 		}
-		events := map[doc.Event]bool{}
-		for _, b := range bs {
+		for i, b := range bs {
+			if err := eventRace(bs[:i], b); err != "" {
+				errs = append(errs, fmt.Sprintf("%s: %s", where, err))
+			}
 			if b.Action == doc.ActionWidget && s != nil {
 				what := "the binding " + strconvQuote(b.Name)
 				n, _ := resolveWidget(r, d, s, b.Target)
@@ -463,7 +508,34 @@ func (r *Registry) checkKeys(d *doc.Document) []string {
 					errs = append(errs, fmt.Sprintf("%s: %s is about a widget that is not on the screen", where, what))
 				case r.Kind(n.Kind).Widget.verb(b.Verb) == nil:
 					errs = append(errs, fmt.Sprintf("%s: %s: %s cannot %s", where, what, nodeLabel(r.Kind(n.Kind), n), b.Verb))
+				default:
+					if err := checkVerbValue(r.Kind(n.Kind).Widget.verb(b.Verb).spec, b.Value); err != nil {
+						errs = append(errs, fmt.Sprintf("%s: %s: %v", where, what, err))
+					}
 				}
+			}
+			if b.Action == doc.ActionAnimate && s != nil {
+				what := "the binding " + strconvQuote(b.Name)
+				n, _ := resolveBlock(r, d, s, b.Target)
+				switch {
+				case n == nil:
+					errs = append(errs, fmt.Sprintf("%s: %s moves a block that is not on the screen", where, what))
+				case n.Motion == nil:
+					errs = append(errs, fmt.Sprintf("%s: %s moves %s, which has no motion", where, what, nodeLabel(r.Kind(n.Kind), n)))
+				case b.Value != nil && (*b.Value < -MaxTerminal || *b.Value > MaxTerminal):
+					errs = append(errs, fmt.Sprintf("%s: %s moves to %d cells, out of range (%d to %d)", where, what, *b.Value, -MaxTerminal, MaxTerminal))
+				}
+			}
+			if b.Event != nil && b.Event.Name == doc.EventRest {
+				what := "the event binding " + strconvQuote(b.Name)
+				n, _ := resolveBlock(r, d, s, b.Event.Path)
+				switch {
+				case n == nil:
+					errs = append(errs, fmt.Sprintf("%s: %s is about a block that is not on the screen", where, what))
+				case n.Motion == nil:
+					errs = append(errs, fmt.Sprintf("%s: %s: %s has no motion to come to rest", where, what, nodeLabel(r.Kind(n.Kind), n)))
+				}
+				continue
 			}
 			if b.Event != nil {
 				what := "the event binding " + strconvQuote(b.Name)
@@ -473,10 +545,7 @@ func (r *Registry) checkKeys(d *doc.Document) []string {
 					errs = append(errs, fmt.Sprintf("%s: %s is about a widget that is not on the screen", where, what))
 				case r.Kind(n.Kind).Widget.event(b.Event.Name) == nil:
 					errs = append(errs, fmt.Sprintf("%s: %s: a %s has no event %q", where, what, strings.ToLower(r.Kind(n.Kind).Label), b.Event.Name))
-				case events[*b.Event]:
-					errs = append(errs, fmt.Sprintf("%s: %s: that event already has a binding", where, what))
 				}
-				events[*b.Event] = true
 				continue
 			}
 			what := "the key binding " + strconvQuote(b.Name)
@@ -514,6 +583,19 @@ func (r *Registry) checkKeys(d *doc.Document) []string {
 
 func strconvQuote(s string) string { return fmt.Sprintf("%q", s) }
 
+// checkVerbValue checks the value of a binding against what its verb takes.
+func checkVerbValue(v VerbSpec, value *int) error {
+	switch {
+	case v.Value == nil && value != nil:
+		return fmt.Errorf("%s takes no value", strings.ToLower(v.Label))
+	case v.Value != nil && value == nil:
+		return fmt.Errorf("%s needs a value", strings.ToLower(v.Label))
+	case v.Value != nil && (*value < v.Value.Min || *value > v.Value.Max):
+		return fmt.Errorf("%s takes %d to %d%s, not %d", strings.ToLower(v.Label), v.Value.Min, v.Value.Max, v.Value.Unit, *value)
+	}
+	return nil
+}
+
 // checkContent checks the children of container widgets (a viewport): they
 // are the widget's initial content, drawn once, so they cannot hold
 // widgets, directly or through components.
@@ -539,6 +621,10 @@ func (r *Registry) checkContent(d *doc.Document) []string {
 		if k := r.Kind(n.Kind); k != nil && k.Widget != nil && (inComponent || k.Emit == nil) {
 			return true
 		}
+		if inComponent && n.Motion != nil {
+			// A spring makes the component a model, which content cannot hold.
+			return true
+		}
 		for _, ch := range n.Children {
 			if holdsWidgets(ch, inComponent) {
 				return true
@@ -556,6 +642,17 @@ func (r *Registry) checkContent(d *doc.Document) []string {
 			for _, ch := range n.Children {
 				if holdsWidgets(ch, false) {
 					errs = append(errs, fmt.Sprintf("%s: %s scrolls the blocks it starts with, which cannot hold widgets", where, nodeLabel(k, n)))
+					break
+				}
+			}
+			for _, ch := range n.Children {
+				moves := false
+				doc.Walk(ch, func(c *doc.Node) bool {
+					moves = moves || c.Motion != nil
+					return !moves
+				})
+				if moves {
+					errs = append(errs, fmt.Sprintf("%s: %s lays out the blocks it starts with once for its width: they cannot move (give the %s itself motion)", where, nodeLabel(k, n), strings.ToLower(k.Label)))
 					break
 				}
 			}
@@ -596,3 +693,66 @@ var Builtin = func() *Registry {
 	registerInstance(r)
 	return r
 }()
+
+// leaves says how a binding leaves its screen ("" when it does not): show
+// another screen, go back or quit.
+func leaves(b *doc.Binding) string {
+	switch b.Action {
+	case doc.ActionScreen:
+		return "shows another screen"
+	case doc.ActionBack:
+		return "goes back"
+	case doc.ActionQuit:
+		return "quits"
+	}
+	return ""
+}
+
+// startsOrStops reports whether a binding starts, stops or toggles a timer
+// or a stopwatch: its command tells the widget whether it runs.
+func startsOrStops(b *doc.Binding) bool {
+	return b.Action == doc.ActionWidget && (b.Verb == "start" || b.Verb == "stop" || b.Verb == "toggle")
+}
+
+// eventRace tells why b cannot join the bindings before it on its event,
+// "" when it can. The bindings of an event return their commands in one
+// tea.Batch, whose commands Bubble Tea runs each in a goroutine of its
+// own: their messages come in any order. So an event leaves its screen by
+// one binding at most (two would show one screen or the other by chance,
+// or draw another screen before quitting), and starts, stops or toggles a
+// timer or a stopwatch by one binding at most (it would run or not by
+// chance). Every other command that answers at once gives the same end in
+// any order (see TestEventWithSeveralBindings). The editor asks the same
+// before it adds a binding.
+func eventRace(before []*doc.Binding, b *doc.Binding) string {
+	if b.Event == nil {
+		return ""
+	}
+	for _, o := range before {
+		if o.Event == nil || !fireTogether(*o.Event, *b.Event) {
+			continue
+		}
+		same := "on the same event"
+		if *o.Event != *b.Event {
+			same = "on a came-to-rest of the same block, which fires with it,"
+		}
+		if leaves(b) != "" && leaves(o) != "" {
+			return fmt.Sprintf("the event binding %s %s, and %s %s %s: an event may leave its screen by one binding only, since Bubble Tea runs their commands in any order", strconvQuote(b.Name), leaves(b), strconvQuote(o.Name), same, leaves(o))
+		}
+		if startsOrStops(b) && startsOrStops(o) && b.Target == o.Target {
+			return fmt.Sprintf("the event binding %s and %s %s both start or stop one widget: an event may do that by one binding only, since Bubble Tea runs their commands in any order", strconvQuote(b.Name), strconvQuote(o.Name), same)
+		}
+	}
+	return ""
+}
+
+// fireTogether reports whether two events can fire in one message, their
+// bindings' commands then going out in one batch: the same event, or a
+// block's came-to-rest anywhere and its came-to-rest at home or away (at
+// home and away never fire together).
+func fireTogether(a, b doc.Event) bool {
+	if a.Path != b.Path || a.Name != b.Name {
+		return false
+	}
+	return a.At == b.At || a.Name == doc.EventRest && (a.At == "" || b.At == "")
+}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NumberInput from './NumberInput.svelte';
   import { SIZE_PRESETS, type Editor } from '../lib/editor.svelte';
   import { MOD } from '../lib/files';
   import Terminal from './Terminal.svelte';
@@ -76,23 +77,9 @@
         >
       {/each}
       <span class="custom" class:on={custom}>
-        <input
-          type="number"
-          min="1"
-          max="1000"
-          aria-label="Columns"
-          value={editor.size.w}
-          onchange={(e) => editor.setSize(+e.currentTarget.value || 1, editor.size.h)}
-        />
+        <NumberInput label="Columns" value={editor.size.w} rule={{ what: 'The terminal width', min: 1, max: 1000, whole: true }} onvalue={(v) => editor.setSize(v, editor.size.h)} />
         <span>×</span>
-        <input
-          type="number"
-          min="1"
-          max="1000"
-          aria-label="Rows"
-          value={editor.size.h}
-          onchange={(e) => editor.setSize(editor.size.w, +e.currentTarget.value || 1)}
-        />
+        <NumberInput label="Rows" value={editor.size.h} rule={{ what: 'The terminal height', min: 1, max: 1000, whole: true }} onvalue={(v) => editor.setSize(editor.size.w, v)} />
       </span>
     </div>
 
@@ -111,7 +98,7 @@
       onclick={() => (editor.play ? editor.stopPlay() : editor.startPlay())}>{editor.play ? '■ Stop' : '▶ Play'}</button
     >
 
-    <button class="export" class:on={editor.exportOpen} onclick={() => (editor.exportOpen = !editor.exportOpen)} title="Show the Go code ({MOD}E)">
+    <button class="export" class:on={editor.exportOpen} onclick={() => editor.toggleExport()} title="Show the Go code ({MOD}E)">
       Export Go
     </button>
   </header>
@@ -287,7 +274,7 @@
     border-left: 1px solid var(--line);
   }
 
-  .custom input {
+  .custom :global(input) {
     width: 40px;
     padding: 2px 4px;
     text-align: center;
@@ -295,7 +282,7 @@
     background: none;
   }
 
-  .custom.on input {
+  .custom.on :global(input) {
     color: var(--text);
   }
 

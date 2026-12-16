@@ -57,10 +57,24 @@ type formState struct {
 	// blurred: the screen's keyboard is elsewhere, and the focused field is
 	// blurred (see keepBlurred).
 	blurred bool
+	// touched: a key or a paste reached it since it started (see
+	// startsAgain).
+	touched bool
 	hold    *formHold
 	// sized, width and height are the size the layout gave it (see setSize).
 	sized         bool
 	width, height int
+}
+
+// startsAgain reports whether "Start again" makes a new form: always from a
+// key, but from an event (the form's own completed or aborted, or another
+// form's) only when a key or a paste reached the form since it started, or
+// it has not ended. A form with nothing to fill in completes as it shows:
+// started again on its completion, it would complete again at once, for
+// ever, with no time passing and no input. The generated code does the
+// same.
+func startsAgain(t *formState, b *doc.Binding) bool {
+	return b == nil || b.Event == nil || t.touched || t.form.State == huh.StateNormal
 }
 
 // setSize gives the form the size the layout gives it (-1: none on that
@@ -477,6 +491,10 @@ func registerForm(r *Registry) {
 		focusedFn:      func(t *T) bool { return !t.blurred },
 		focusSrc:       [3]string{"\x00.Focus()", "\x00.Blur()", "!\x00.blurred"},
 		update: func(t *T, msg tea.Msg) tea.Cmd {
+			switch msg.(type) {
+			case tea.KeyPressMsg, tea.PasteMsg:
+				t.touched = true
+			}
 			if m, ok := msg.(pickerDirMsg); ok && m.err == nil {
 				// The sample files a picker of the form read, as its readDirMsg
 				// gives them; the form then takes the message like any other.
@@ -531,17 +549,31 @@ func registerForm(r *Registry) {
 		},
 		verbList: []*verbImpl{{
 			spec: VerbSpec{Name: "reset", Label: "Start again", Help: "A new form as designed, its values at their initial ones, on its first group."},
-			code: func(p Props, _ *doc.Binding) ([]string, string) {
-				return []string{
+			code: func(p Props, b *doc.Binding) ([]string, string) {
+				again := []string{
 					"// A new form as designed, blurred as this one is if the keyboard is",
 					"// elsewhere.",
 					"blurred := \x00.blurred",
 					"\x00 = " + declTok(formKey(p.node, "ctor")) + "()",
 					"if blurred {\n\t\x00.Blur()\n}",
-				}, "\x00.Init()"
+				}
+				if b == nil || b.Event == nil {
+					return again, "\x00.Init()"
+				}
+				// See startsAgain.
+				return append(append([]string{
+					"// A form that completed (or was aborted) with no key or paste since it",
+					"// started has nothing to fill in: it completes as it shows, and starting",
+					"// it again from an event would start it again for ever.",
+					"var startedAgain tea.Cmd",
+					"if \x00.touched || \x00.form.State == huh.StateNormal {",
+				}, again...), "startedAgain = \x00.Init()", "}"), "startedAgain"
 			},
-			run: func(l live, p Props, _ *doc.Binding) tea.Cmd {
+			run: func(l live, p Props, b *doc.Binding) tea.Cmd {
 				t := valueOf[T](l)
+				if !startsAgain(t, b) {
+					return nil
+				}
 				blurred := t.blurred
 				*t = newFormState(r, p, t.files)
 				if blurred {
@@ -794,9 +826,11 @@ func planForm(reg *Registry, p Props) *formPlan {
 	}
 	code, fn := huhTheme(p.String("theme"))
 	dark := p.Bool("dark")
-	plan.calls = append(plan.calls, fmt.Sprintf("WithTheme(huh.ThemeFunc(func(bool) *huh.Styles { return %s(%t) }))", code, dark))
+	// The theme made once (see formTheme in codegen_form.go).
+	plan.calls = append(plan.calls, fmt.Sprintf("WithTheme(%s(%s(%t)))", declTok("formTheme"), code, dark))
 	plan.apply = append(plan.apply, func(f *huh.Form) *huh.Form {
-		return f.WithTheme(huh.ThemeFunc(func(bool) *huh.Styles { return fn(dark) }))
+		styles := fn(dark)
+		return f.WithTheme(huh.ThemeFunc(func(bool) *huh.Styles { return styles }))
 	})
 	cols, rows := p.Int("columns"), p.Int("rows")
 	switch p.String("layout") {
