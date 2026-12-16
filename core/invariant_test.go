@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -672,10 +673,21 @@ func TestEaselBehaviour(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		t.Chdir(dir)
+		// Not t.Chdir: the runs below are parallel subtests.
+		wd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chdir(dir); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chdir(wd) })
 	}
-	synctest.Test(t, func(t *testing.T) {
-		for _, r := range easel_runs {
+	// The runs play side by side, each on a fake clock of its own.
+	for _, r := range easel_runs {
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
 			p := &easel_program{t: t}
 			began := time.Now()
 			until := func(d time.Duration) {
@@ -688,7 +700,7 @@ func TestEaselBehaviour(t *testing.T) {
 			// included: the model as made must draw what the core does.
 			if got := m.View().Content; got != r.first {
 				t.Errorf("%s: the first frame, before any message, differs from the core:\ngot  %q\nwant %q", r.name, got, r.first)
-				continue
+				return
 			}
 			queue := p.expand(m.Init(), nil)
 			done := false
@@ -781,8 +793,9 @@ func TestEaselBehaviour(t *testing.T) {
 					<-ch
 				}
 			}
-		}
-	})
+			})
+		})
+	}
 }
 `
 	formatted, err := format.Source([]byte(harnessFile(t, harness)))
@@ -948,9 +961,14 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 	// (testdata/easel_sessions.json) instead of holding them in its code,
 	// which the build cache would keep for every export. Frames and the
 	// Go of messages are kept once each.
-	out := &sessionData{}
+	out := &sessionData{Runs: make([]sessionRun, len(runs))}
+	// The runs play side by side, each on a fake clock of its own: what
+	// they share is kept under mu.
+	var mu sync.Mutex
 	frameAt := map[string]int{}
 	frame := func(v string) int {
+		mu.Lock()
+		defer mu.Unlock()
 		i, ok := frameAt[v]
 		if !ok {
 			out.Frames = append(out.Frames, v)
@@ -961,12 +979,23 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 	}
 	var msgs []string
 	msgAt := map[string]int{}
+	msgOf := func(code string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		i, ok := msgAt[code]
+		if !ok {
+			msgs = append(msgs, code)
+			i = len(msgs)
+			msgAt[code] = i
+		}
+		return i
+	}
 	consts := map[string]string{}
 	for _, s := range ex.Screens {
 		consts[s.ID] = s.Const
 	}
-	synctest.Test(t, func(t *testing.T) {
-		for _, r := range runs {
+	play := func(t *testing.T, ri int, r run) {
+		{
 			app, err := NewApp(reg, d, r.start, WithFiles(samples))
 			if err != nil {
 				t.Fatal(err)
@@ -978,8 +1007,8 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 			if err != nil {
 				t.Fatal(err)
 			}
-			out.Runs = append(out.Runs, sessionRun{Name: r.name, Start: consts[r.start], First: frame(first.View) - 1})
-			steps := &out.Runs[len(out.Runs)-1].Steps
+			out.Runs[ri] = sessionRun{Name: r.name, Start: consts[r.start], First: frame(first.View) - 1}
+			steps := &out.Runs[ri].Steps
 			stopped := false
 			ending := false
 			watch := watchForms(app, r.forms)
@@ -1022,13 +1051,7 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 				st := sessionStep{Typ: typeName(app, ex, msg), At: at, Time: app.Now()}
 				if code != "" {
 					st.Typ, st.At = "", 0
-					i, ok := msgAt[code]
-					if !ok {
-						msgs = append(msgs, code)
-						i = len(msgs)
-						msgAt[code] = i
-					}
-					st.Msg = i
+					st.Msg = msgOf(code)
 				}
 				if held >= 0 {
 					st.At, st.Held, st.Ready = 0, held+1, ready
@@ -1174,6 +1197,14 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 				queue[j].wait = 0
 			}
 			drain()
+		}
+	}
+	t.Run("sessions", func(t *testing.T) {
+		for ri, r := range runs {
+			t.Run(r.name, func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) { play(t, ri, r) })
+			})
 		}
 	})
 	return out, msgs

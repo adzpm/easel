@@ -64,29 +64,32 @@ func TestInvariantSeeds(t *testing.T) {
 		t.Logf("replies: %d, held past an input: %d", r, h)
 		c, a, e, v := forms.completed.Load(), forms.aborted.Load(), forms.errors.Load(), forms.visits.Load()
 		t.Logf("forms: %d completed, %d aborted, %d checks failed, %d fields focused", c, a, e, v)
-		// What each seed reaches on average, at least: about half of what
-		// the sessions reach, so that a sweep reaching much less fails.
+		// What each seed reaches on average, at least: about half of the
+		// lowest rate among the parts of 20 seeds of a CI run (run
+		// 49673416405; the lowest and the mean rate a seed in comments),
+		// so that a sweep reaching much less fails.
 		reached := []struct {
 			what    string
 			count   int64
 			perSeed float64
 		}{
-			{"held commands delivered", f, 1000},
-			{"springs started", st, 90},
-			{"springs retargeted in flight", re, 15},
-			{"springs came to rest", rs, 22},
-			{"came-to-rest events fired", ev, 10},
-			{"replies", r, 25},
-			{"replies held past an input", h, 18},
-			{"forms completed", c, 0.5},
-			{"forms aborted", a, 1},
-			{"form checks failed", e, 0.8},
-			{"form fields focused", v, 7},
-			// What the long waits are for (see motionStats).
-			{"slowest springs came to rest", sl, 0.05},
-			{"timers timed out", to, 30},
-			{"came-to-rest events at home after a long flight", lh, 3},
-			{"came-to-rest events away after a long flight", la, 0.05},
+			{"held commands delivered", f, 1200},     // 2396, 3096
+			{"springs started", st, 95},              // 190, 206
+			{"springs retargeted in flight", re, 16}, // 33, 42
+			{"springs came to rest", rs, 22},         // 44, 59
+			{"came-to-rest events fired", ev, 14},    // 27, 33
+			{"replies", r, 16},                       // 32, 48
+			{"replies held past an input", h, 12},    // 24, 36
+			{"forms completed", c, 0.8},              // 1.65, 4.7
+			{"forms aborted", a, 1.1},                // 2.2, 3.0
+			{"form checks failed", e, 1},             // 1.95, 3.1
+			{"form fields focused", v, 7},            // 13.7, 19.9
+			// What the long waits are for (see motionStats): each part
+			// reached each of them at least 6 times.
+			{"slowest springs came to rest", sl, 0.15},                   // 0.35, 0.72
+			{"timers timed out", to, 33},                                 // 66, 81
+			{"came-to-rest events at home after a long flight", lh, 3.3}, // 6.65, 10.1
+			{"came-to-rest events away after a long flight", la, 0.15},   // 0.30, 0.53
 		}
 
 		part := struct {
