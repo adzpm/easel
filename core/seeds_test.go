@@ -92,8 +92,8 @@ func TestInvariantSeeds(t *testing.T) {
 			{"form fields focused", v, 7, 0},                // 15, 20
 			{"timers timed out", to, 33, 0},                 // 70, 79
 			// The rarest: every part reaches it at least once, all parts
-			// together about half of what they reach (139 over 240).
-			{"slowest springs came to rest", sl, 0.05, 0.25},
+			// together about half of what they reach (about one a seed).
+			{"slowest springs came to rest", sl, 0.05, 0.5},
 			// What happens inside the rare long waits only: a part without
 			// them reaches none.
 			{"timers timed out inside a long wait", wt, 16, 0},     // 33, 40
@@ -339,11 +339,11 @@ func withMotion(g *randomDoc, d *doc.Document) {
 		title := &doc.Node{ID: g.id(), Kind: "text", Props: map[string]any{"text": "★ " + g.text(2, 1)},
 			Motion: &doc.Motion{Prop: doc.MoveX, From: intRef(-4 - r.IntN(20)), Frequency: 12, Damping: 1}}
 		card := &doc.Node{ID: g.id(), Kind: "instance", Props: map[string]any{"component": chip.ID}}
-		// A spring at the slowest frequency, which f5 sends away and its
-		// rest away brings back: it takes seconds, which the sessions'
-		// long waits give it.
+		// A spring at the slowest frequency, which f5 sends a few cells away
+		// and its rest away brings back: it takes seconds, which the
+		// sessions' long waits give it.
 		slow := &doc.Node{ID: g.id(), Kind: "text", Props: map[string]any{"text": "≈ " + g.text(1, 1)},
-			Motion: &doc.Motion{Prop: doc.MoveX, Frequency: MinFrequency, Damping: []float64{0.7, 1, 1.5}[r.IntN(3)]}}
+			Motion: &doc.Motion{Prop: doc.MoveX, Frequency: MinFrequency, Damping: []float64{0.7, 1, 1}[r.IntN(3)]}}
 		s.Root.Children = append([]*doc.Node{title, side, card, slow}, s.Root.Children...)
 		panel := &doc.Node{ID: g.id(), Kind: "container", Props: map[string]any{"hidden": true, "anchor": []string{"right", "bottom", "top"}[r.IntN(3)], "border": "rounded"},
 			Motion: &doc.Motion{Prop: []string{doc.MoveX, doc.MoveY}[r.IntN(2)], From: intRef(20 + r.IntN(40)), Frequency: 12, Damping: 1}}
@@ -357,7 +357,7 @@ func withMotion(g *randomDoc, d *doc.Document) {
 			{ID: g.id(), Name: "Panel away", Keys: []string{"f8"}, Action: doc.ActionAnimate, Target: panel.ID, Verb: doc.AnimateTo, Value: &away},
 			{ID: g.id(), Name: "Panel gone", Event: &doc.Event{Path: panel.ID, Name: doc.EventRest, At: doc.RestAway}, Action: doc.ActionOverlay, Target: panel.ID},
 			{ID: g.id(), Name: "Card away", Keys: []string{"f9"}, Action: doc.ActionAnimate, Target: card.ID + "/" + chip.Root.ID, Verb: doc.AnimateToggle, Value: intRef(12)},
-			{ID: g.id(), Name: "Drift", Keys: []string{"f5"}, Action: doc.ActionAnimate, Target: slow.ID, Verb: doc.AnimateTo, Value: intRef(6 + r.IntN(5))},
+			{ID: g.id(), Name: "Drift", Keys: []string{"f5"}, Action: doc.ActionAnimate, Target: slow.ID, Verb: doc.AnimateTo, Value: intRef(3 + r.IntN(3))},
 			{ID: g.id(), Name: "Drifted", Event: &doc.Event{Path: slow.ID, Name: doc.EventRest, At: doc.RestAway}, Action: doc.ActionAnimate, Target: slow.ID, Verb: doc.AnimateBack},
 			{ID: g.id(), Name: "Home again", Event: &doc.Event{Path: slow.ID, Name: doc.EventRest, At: doc.RestHome}, Action: doc.ActionNone},
 		}
