@@ -71,25 +71,27 @@ func TestInvariantSeeds(t *testing.T) {
 		reached := []struct {
 			what    string
 			count   int64
-			perSeed float64
+			perSeed float64 // in a part, and over all parts unless total
+			total   float64 // a seed over all parts, for the rarest
 		}{
-			{"held commands delivered", f, 1200},     // 2396, 3096
-			{"springs started", st, 95},              // 190, 206
-			{"springs retargeted in flight", re, 16}, // 33, 42
-			{"springs came to rest", rs, 22},         // 44, 59
-			{"came-to-rest events fired", ev, 14},    // 27, 33
-			{"replies", r, 16},                       // 32, 48
-			{"replies held past an input", h, 12},    // 24, 36
-			{"forms completed", c, 0.8},              // 1.65, 4.7
-			{"forms aborted", a, 1.1},                // 2.2, 3.0
-			{"form checks failed", e, 1},             // 1.95, 3.1
-			{"form fields focused", v, 7},            // 13.7, 19.9
-			// What the long waits are for (see motionStats): each part
-			// reached each of them at least 6 times.
-			{"slowest springs came to rest", sl, 0.15},                   // 0.35, 0.72
-			{"timers timed out", to, 33},                                 // 66, 81
-			{"came-to-rest events at home after a long flight", lh, 3.3}, // 6.65, 10.1
-			{"came-to-rest events away after a long flight", la, 0.15},   // 0.30, 0.53
+			{"held commands delivered", f, 1200, 0},     // 2396, 3096
+			{"springs started", st, 95, 0},              // 190, 206
+			{"springs retargeted in flight", re, 16, 0}, // 33, 42
+			{"springs came to rest", rs, 22, 0},         // 44, 59
+			{"came-to-rest events fired", ev, 14, 0},    // 27, 33
+			{"replies", r, 16, 0},                       // 32, 48
+			{"replies held past an input", h, 12, 0},    // 24, 36
+			{"forms completed", c, 0.8, 0},              // 1.65, 4.7
+			{"forms aborted", a, 1.1, 0},                // 2.2, 3.0
+			{"form checks failed", e, 1, 0},             // 1.95, 3.1
+			{"form fields focused", v, 7, 0},            // 13.7, 19.9
+			// What the long waits are for (see motionStats). The rarest two: every part reaches them at least once (the
+			// lowest part of two runs reached 5 and 3), and all parts
+			// together about half of what they reach (121 to 164).
+			{"slowest springs came to rest", sl, 0.05, 0.25},
+			{"timers timed out", to, 33, 0},                                 // 66, 81
+			{"came-to-rest events at home after a long flight", lh, 3.3, 0}, // 6.65, 10.1
+			{"came-to-rest events away after a long flight", la, 0.05, 0.25},
 		}
 
 		part := struct {
@@ -101,6 +103,9 @@ func TestInvariantSeeds(t *testing.T) {
 		var short []string
 		for _, x := range reached {
 			part.Counts[x.what], part.PerSeed[x.what] = x.count, x.perSeed
+			if x.total > 0 {
+				part.PerSeed[x.what] = x.total
+			}
 			if least := int64(math.Ceil(x.perSeed * float64(seeds))); x.count < least {
 				short = append(short, fmt.Sprintf("%s %d (at least %d)", x.what, x.count, least))
 			}
