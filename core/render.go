@@ -264,6 +264,7 @@ func RenderValid(reg *Registry, d *doc.Document, req RenderRequest) (*RenderResu
 		a.files = a.samples()
 		st := a.newScreen(s)
 		st.start(a.files)
+		c.warnRestarts(s, st)
 		st.send(tea.WindowSizeMsg{Width: req.Width, Height: req.Height})
 		if req.Select != "" && a.showGroups(st.model, req.Select) && st.sized {
 			// The form shows another group: lay it out again.
@@ -601,6 +602,28 @@ func moveFrame(b *box) int {
 		return b.border.H() + b.padding.H()
 	}
 	return b.border.V() + b.padding.V()
+}
+
+// warnRestarts says, on the binding, when an event's "Start again" does
+// nothing: its form completed (or was aborted) as it started, with nothing
+// to fill in, and is not started again from an event (see startsAgain).
+func (c *RenderContext) warnRestarts(s *doc.Screen, st *screenState) {
+	for _, b := range s.Keys {
+		if b.Event == nil || b.Action != doc.ActionWidget || b.Verb != "reset" {
+			continue
+		}
+		n, insts := resolveWidget(c.reg, c.a.doc, s, b.Target)
+		if n == nil || n.Kind != "form" {
+			continue
+		}
+		l := st.model.widgetOn(insts, n)
+		if l == nil {
+			continue
+		}
+		if t := valueOf[formState](l); !startsAgain(t, b) {
+			c.warn(b.ID, "This form has nothing to fill in: it completes as soon as it shows, so Start again from an event does nothing here (a key still starts it again).")
+		}
+	}
 }
 
 // wrappedLines is how many lines a block's content takes once Lip Gloss

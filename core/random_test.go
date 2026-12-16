@@ -475,53 +475,7 @@ func (g *randomDoc) doc(screens int) *doc.Document {
 		d.Screens = append(d.Screens, s)
 	}
 	g.bindings(d)
-	noEndlessRestart(d)
 	return d
-}
-
-// noEndlessRestart makes the "completed" event binding of a form whose
-// fields are all notes do nothing when it would start that form again:
-// such a form completes as it starts (Huh moves past a group of notes),
-// so starting it again on "completed" loops for ever, in the program as in
-// the core, which stops after maxFollowUps messages. Nothing else of the
-// document changes, and no number is drawn.
-func noEndlessRestart(d *doc.Document) {
-	notesOnly := map[string]bool{}
-	var walk func(n *doc.Node)
-	walk = func(n *doc.Node) {
-		if n.Kind == "form" {
-			only := true
-			for _, grp := range n.Children {
-				for _, f := range grp.Children {
-					only = only && f.Kind == "formnote"
-				}
-			}
-			notesOnly[n.ID] = only
-		}
-		for _, c := range n.Children {
-			walk(c)
-		}
-	}
-	for _, s := range d.Screens {
-		walk(s.Root)
-		for _, o := range s.Overlays {
-			walk(o)
-		}
-	}
-	for _, c := range d.Components {
-		walk(c.Root)
-	}
-	for _, s := range d.Screens {
-		for _, b := range s.Keys {
-			if b.Event == nil || b.Event.Name != "completed" || b.Action != doc.ActionWidget || b.Target != b.Event.Path {
-				continue
-			}
-			parts := strings.Split(b.Event.Path, "/")
-			if notesOnly[parts[len(parts)-1]] {
-				b.Action, b.Target, b.Verb, b.Value = doc.ActionNone, "", "", nil
-			}
-		}
-	}
 }
 
 // keyPool are keystrokes for random bindings.

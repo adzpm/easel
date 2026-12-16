@@ -136,6 +136,11 @@
 
   /** The widget that keeps one of the binding's keys while it has the keyboard, as a hint. */
   function hint(b: Binding): string {
+    // What the core says about the binding itself (an event's Start again on
+    // a form with nothing to fill in).
+    const r = editor.result;
+    const said = 'ok' in r ? (r.ok.warnings ?? []).find((w) => w.id === b.id) : undefined;
+    if (said) return said.message;
     if (b.event) return '';
     for (const k of b.keys ?? []) {
       const typed = k === 'space' || [...k].length === 1;

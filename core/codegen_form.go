@@ -93,6 +93,7 @@ type %[1]s struct {
 	keys    *huh.KeyMap
 	values  *%[3]s
 	blurred bool // the screen's keyboard is elsewhere
+	touched bool // a key or a paste reached it since it started
 %[5]s	// The size the layout gave it (see setSize).
 	sized         bool
 	width, height int
@@ -159,7 +160,11 @@ func (f *%[1]s) setSize(width, height int) {
 
 // Update passes a message to the form, the way Huh's documentation shows for
 // a form inside a Bubble Tea model.
-func (f %[1]s) Update(msg tea.Msg) (%[1]s, tea.Cmd) {%[4]s
+func (f %[1]s) Update(msg tea.Msg) (%[1]s, tea.Cmd) {
+	switch msg.(type) {
+	case tea.KeyPressMsg, tea.PasteMsg:
+		f.touched = true
+	}%[4]s
 	// A key the focused field takes itself, as its help says (esc ends a
 	// select's filter and closes an open file picker), goes to the field:
 	// the abort key is off while Huh reads it, or Huh would abort the form.
