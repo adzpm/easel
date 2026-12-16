@@ -794,9 +794,11 @@ func planForm(reg *Registry, p Props) *formPlan {
 	}
 	code, fn := huhTheme(p.String("theme"))
 	dark := p.Bool("dark")
-	plan.calls = append(plan.calls, fmt.Sprintf("WithTheme(huh.ThemeFunc(func(bool) *huh.Styles { return %s(%t) }))", code, dark))
+	// The theme made once (see formTheme in codegen_form.go).
+	plan.calls = append(plan.calls, fmt.Sprintf("WithTheme(%s(%s(%t)))", declTok("formTheme"), code, dark))
 	plan.apply = append(plan.apply, func(f *huh.Form) *huh.Form {
-		return f.WithTheme(huh.ThemeFunc(func(bool) *huh.Styles { return fn(dark) }))
+		styles := fn(dark)
+		return f.WithTheme(huh.ThemeFunc(func(bool) *huh.Styles { return styles }))
 	})
 	cols, rows := p.Int("columns"), p.Int("rows")
 	switch p.String("layout") {

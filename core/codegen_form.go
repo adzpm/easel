@@ -29,6 +29,16 @@ func formDecls(reg *Registry, p Props) []decl {
 	what := formName(n)
 	out := []decl{
 		{key: "formKeeps", name: "formKeeps", shared: true},
+		{key: "formTheme", name: "formTheme", shared: true, code: func(name string) string {
+			return fmt.Sprintf(`// %[1]s is a form's Huh theme, made once. Huh v2.0.3 asks the form's
+// theme for its styles each time a field draws or takes a message, and a
+// theme function such as huh.ThemeCharm makes all of them again each time:
+// every message to a form would pay for it.
+func %[1]s(styles *huh.Styles) huh.Theme {
+	return huh.ThemeFunc(func(bool) *huh.Styles { return styles })
+}
+`, name)
+		}},
 		{key: "formDrops", name: "formDrops", shared: true, code: func(name string) string {
 			return fmt.Sprintf(`// %[1]s reports whether a form drops a message instead of passing it to
 // Huh: a key that would toggle the option under a multi-select's cursor

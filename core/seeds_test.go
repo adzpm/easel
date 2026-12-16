@@ -139,9 +139,16 @@ func TestInvariantSeeds(t *testing.T) {
 					}
 					// About one step in sixty lets a long time pass, 1 to 3 s:
 					// the slowest springs and the timers' timeouts come to rest
-					// and fire inside a session (counted, with minimums).
+					// and fire inside a session (counted, with minimums). On a
+					// screen with a timer or stopwatch ticking every 10 ms,
+					// which a second would tick a hundred times (each tick a
+					// frame on both sides, the sweep's slowest seeds), it lets
+					// 400 ms pass, as the other time steps do at most.
 					if r.IntN(60) == 0 {
 						evs[j] = Event{Type: "time", Ms: 1000 + r.IntN(2001)}
+						if ticksFast(d, s) {
+							evs[j].Ms = 400
+						}
 						continue
 					}
 					switch r.IntN(10) {
@@ -355,3 +362,28 @@ func withMotion(g *randomDoc, d *doc.Document) {
 }
 
 func intRef(n int) *int { return &n }
+
+// ticksFast reports whether a screen holds, through its components too, a
+// timer or a stopwatch that ticks more often than every 100 ms.
+func ticksFast(d *doc.Document, s *doc.Screen) bool {
+	fast := false
+	var walk func(n *doc.Node)
+	walk = func(n *doc.Node) {
+		if (n.Kind == "timer" || n.Kind == "stopwatch") && (props{node: n, kind: Builtin.Kind(n.Kind)}).Int("interval") < 100 {
+			fast = true
+		}
+		if n.Kind == "instance" {
+			if c := d.Component(instanceRef(n)); c != nil {
+				walk(c.Root)
+			}
+		}
+		for _, ch := range n.Children {
+			walk(ch)
+		}
+	}
+	walk(s.Root)
+	for _, o := range s.Overlays {
+		walk(o)
+	}
+	return fast
+}
