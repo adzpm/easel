@@ -84,11 +84,12 @@ func TestInvariantSeeds(t *testing.T) {
 			{"springs came to rest", rs, 22, 0},             // 50, 59
 			{"came-to-rest events fired", ev, 20, 0},        // 42, 52
 			{"events that ran several bindings", sv, 11, 0}, // 22, 30
-			// Runs played again with an event's bindings' messages last
-			// binding first: the events, and the messages that went before
-			// one of an earlier binding (4 seeds: 11 and 14 a seed).
-			{"several bindings played last binding first", rv, 4, 0},
-			{"messages of a later binding delivered first", ro, 4, 0},
+			// The run played again with an event's bindings' messages last
+			// binding first (one a seed): the events that ran several, and
+			// the messages that went before one of an earlier binding
+			// (seeds 52001, 52004 and 52009: 4.7 and 2.7 a seed).
+			{"several bindings played last binding first", rv, 2, 0},
+			{"messages of a later binding delivered first", ro, 1, 0},
 			{"replies", r, 16, 0},                    // 37, 48
 			{"replies held past an input", h, 12, 0}, // 27, 36
 			{"forms completed", c, 0.6, 0},           // 1.25, 4.9
@@ -152,6 +153,7 @@ func TestInvariantSeeds(t *testing.T) {
 			withMotion(g, d)
 			withSeveralBindings(rand.New(rand.NewPCG(seed, seed*31+7)), d)
 			var runs []run
+			paired := false
 			for _, s := range d.Screens {
 				evs := g.events(d, s, 40)
 				long := map[int]bool{}
@@ -191,17 +193,18 @@ func TestInvariantSeeds(t *testing.T) {
 				}
 				// Replies arrive up to three inputs late, as they can in Bubble
 				// Tea, where commands run in goroutines.
-				runs = append(runs, run{name: s.Name + " sweep", start: s.ID, events: evs, hold: holdSome(seed*131 + uint64(len(runs))), stats: &stats, forms: &forms, motion: &moves, nodraw: drawSome(seed*17 + uint64(len(runs))), longWaits: long})
-			}
-			// A run whose events ran several bindings plays again with each
-			// batch's commands last to first, on both sides, and must end
-			// each event on the same frame (see reversedRun; counted).
-			for _, r := range runs[:len(runs):len(runs)] {
-				if _, n := settle(t, Builtin, d, r, false); n > 0 {
-					moves.reversed.Add(int64(n))
-					rr := reversedRun(r)
-					rr.reordered = &moves.reordered
-					runs = append(runs, rr)
+				sr := run{name: s.Name + " sweep", start: s.ID, events: evs, hold: holdSome(seed*131 + uint64(len(runs))), stats: &stats, forms: &forms, motion: &moves, nodraw: drawSome(seed*17 + uint64(len(runs))), longWaits: long}
+				runs = append(runs, sr)
+				// On the first screen where an event has two bindings whose
+				// messages answer at once, the run plays again in order and
+				// with those messages last binding first, on both sides, and
+				// the two must end each event on the same frame (counted;
+				// one screen a seed keeps the sweep's time).
+				if !paired && bindingsAnswerTogether(s) {
+					paired = true
+					both := inBothOrders(sr)
+					both[1].several, both[1].reordered = &moves.reversed, &moves.reordered
+					runs = append(runs, both...)
 				}
 			}
 			checkRunsLint(t, Builtin, d, runs, seed%uint64(every) == 0)
@@ -402,7 +405,7 @@ func intRef(n int) *int { return &n }
 // more bindings on the same event, with other actions: an event's bindings
 // run in document order, on both sides. Some of them reset a stopwatch or
 // start a form again, whose messages answer at once, for runs played again
-// with an event's bindings' messages last binding first (see reversedRun);
+// with an event's bindings' messages last binding first (see inBothOrders);
 // none leaves the screen or starts or stops a timer, which an event does
 // by one binding only (see eventRace). It draws from r, its own, so that
 // the rest of a seed's document stays as it was.
@@ -473,4 +476,22 @@ func ticksFast(d *doc.Document, s *doc.Screen) bool {
 		walk(o)
 	}
 	return fast
+}
+
+// bindingsAnswerTogether reports whether an event of a screen has two
+// bindings whose commands answer at once (see TestEventBindingsInAnyOrder):
+// the order Bubble Tea delivers their messages in may matter there.
+func bindingsAnswerTogether(s *doc.Screen) bool {
+	n := map[doc.Event]int{}
+	for _, b := range s.Keys {
+		if b.Event == nil {
+			continue
+		}
+		if leaves(b) != "" || b.Action == doc.ActionWidget && (startsOrStops(b) || b.Verb == "reset") {
+			if n[*b.Event]++; n[*b.Event] == 2 {
+				return true
+			}
+		}
+	}
+	return false
 }

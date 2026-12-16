@@ -71,7 +71,7 @@ func TestEventWithSeveralBindings(t *testing.T) {
 // timer's and a stopwatch's start, stop and toggle, a stopwatch's reset,
 // a form's Start again), on one event, the frame once their messages are
 // all handled is the same in order and last to first, in the core and in
-// the export (reversedRun). The pairs that would race are refused: two
+// the export (inBothOrders). The pairs that would race are refused: two
 // bindings that leave the screen, two that start or stop one timer or
 // stopwatch.
 func TestEventBindingsInAnyOrder(t *testing.T) {
@@ -155,7 +155,7 @@ func TestEventBindingsInAnyOrder(t *testing.T) {
 			}
 			hubKeys = append(hubKeys, fmt.Sprintf(`{"id":"zk%d","name":"To %s","keys":[%q],"action":"screen","target":%q}`, len(hubKeys), id, key, id))
 			r := run{name: a.name + " and " + b.name, start: "z", events: seq(resize(60, 16), keys(key), wait(300), keys("enter"), wait(700), keys("enter"), wait(2500))}
-			runs = append(runs, r, reversedRun(r))
+			runs = append(runs, inBothOrders(r)...)
 		}
 	}
 	if refused != 18 || len(screens) != 48 {
@@ -234,5 +234,5 @@ func TestOneLeavingBindingAmongThree(t *testing.T) {
 	if testing.Short() {
 		return
 	}
-	checkInvariant(t, d, r, reversedRun(r))
+	checkInvariant(t, d, inBothOrders(r)...)
 }

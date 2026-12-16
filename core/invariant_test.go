@@ -265,11 +265,14 @@ type run struct {
 	// long waits (see TestInvariantSeeds).
 	longWaits map[int]bool
 	// reverse delivers the messages of the bindings of an event that runs
-	// several last binding first, on both sides (see reversedRun), and
-	// reordered, when set, counts the messages it delivered before one that
-	// came earlier in order.
-	reverse   bool
-	reordered *atomic.Int64
+	// several last binding first, on both sides (see inBothOrders), and
+	// order, when set, collects the frame after each event, to compare
+	// with the run's twin in the other order; reordered, when set, counts
+	// the messages it delivered before one that came earlier in order, and
+	// several the events that ran several bindings.
+	reverse            bool
+	order              *orderCheck
+	reordered, several *atomic.Int64
 }
 
 // drawSome skips a frame in four, at random.
@@ -407,12 +410,12 @@ func checkRunsLint(t *testing.T, reg *Registry, d *doc.Document, runs []run, lin
 		t.Fatal(err)
 	}
 	done = stepTimer(t, "sessions in the core")
+	sessions, msgs, made := simulate(t, reg, d, ex, runs, samples)
 	for _, r := range runs {
-		if r.reverse {
-			checkOrder(t, reg, d, r)
+		if r.reverse && r.order != nil {
+			compareOrders(t, r.name, r.events, r.order.frames[0], r.order.frames[1])
 		}
 	}
-	sessions, msgs, made := simulate(t, reg, d, ex, runs, samples)
 	sessionsJSON, err := json.Marshal(sessions)
 	if err != nil {
 		t.Fatal(err)
@@ -1088,6 +1091,7 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 			// one at place at among those the program still has; held is the
 			// place of a held command that came due among those the program
 			// held (-1 for none), and ready those held that are due by then.
+			last := first.View // the frame last drawn
 			deliver := func(msg tea.Msg, code string, at, held int, ready []int) {
 				st := sessionStep{Typ: typeName(app, ex, msg), At: at, Time: app.Now()}
 				if code != "" {
@@ -1118,6 +1122,9 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 				if r.motion != nil {
 					r.motion.several.Add(int64(app.a.several - severalBefore))
 				}
+				if r.several != nil {
+					r.several.Add(int64(app.a.several - severalBefore))
+				}
 				if app.Crash != "" {
 					st.Crash = true
 					stopped = true
@@ -1141,7 +1148,26 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 					t.Fatal(err)
 				}
 				st.Want = frame(res.View)
+				last = res.View
 				add(cmd)
+			}
+			// settled keeps the frame once an event's messages are all
+			// handled, for a run compared with its twin in the other order.
+			settled := func() {
+				if r.order == nil {
+					return
+				}
+				f := last
+				if app.Quit {
+					f = "quit"
+				} else if app.Crash != "" {
+					f = "crash: " + app.Crash
+				}
+				side := 0
+				if r.reverse {
+					side = 1
+				}
+				r.order.frames[side] = append(r.order.frames[side], f)
 			}
 			// drain delivers the messages that are due, in order.
 			drain := func() {
@@ -1231,6 +1257,7 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 					inWait = r.longWaits[i]
 					advance(app.Wait(ev))
 					inWait = false
+					settled()
 					continue
 				}
 				msgs, err := app.Msgs(ev)
@@ -1250,6 +1277,7 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 					deliver(msg, codes[i], 0, -1, nil)
 					drain()
 				}
+				settled()
 			}
 			// At the end, what is still held arrives, and what it leads to
 			// (a form's move to the next field gives the move to the next
@@ -1581,7 +1609,7 @@ type motionStats struct {
 	waitTimeouts, waitRests atomic.Int64
 	// several counts the events that ran more than one binding, reversed
 	// those of them in runs played again last binding first (see
-	// reversedRun), and reordered the messages such a run delivered before
+	// inBothOrders), and reordered the messages such a run delivered before
 	// one that came earlier in order.
 	several, reversed, reordered atomic.Int64
 }

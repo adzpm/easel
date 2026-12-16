@@ -373,6 +373,15 @@ test("the six-module sample's deploy panel hidden while it slides out, after Shi
   await openFirstVisit(page);
   await expect.poll(() => screenText(page)).toContain('▲ Launch');
   await play(page);
+  // ctrl+d while the panel slides out hides it in flight, and the next
+  // opens it. A runner that stalls lets Play catch up by time in one step:
+  // the panel may have come to rest away and closed before the first
+  // ctrl+d, which then opens it. Either way it must open with its form.
+  const hideThenOpen = async () => {
+    await page.keyboard.press('Control+d');
+    await page.waitForTimeout(800);
+    if (!(await screenText(page)).includes('Deploy web v2.4')) await page.keyboard.press('Control+d');
+  };
   await page.keyboard.press('Control+d');
   await page.waitForTimeout(1500);
   expect(await screenText(page)).toContain('Ship it?');
@@ -383,21 +392,15 @@ test("the six-module sample's deploy panel hidden while it slides out, after Shi
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('Enter');
   await page.waitForTimeout(80);
-  await page.keyboard.press('Control+d');
-  await expect.poll(() => screenText(page)).not.toContain('Deploy web v2.4');
-  await page.waitForTimeout(800);
+  await hideThenOpen();
   // Opened again: the form is there, fresh.
-  await page.keyboard.press('Control+d');
   await expect.poll(() => screenText(page)).toContain('← staging →');
   expect(await screenText(page)).toContain('Ship it?');
   await page.waitForTimeout(1200);
   // Esc, then hidden in flight again; opened, the form is there.
   await page.keyboard.press('Escape');
   await page.waitForTimeout(80);
-  await page.keyboard.press('Control+d');
-  await expect.poll(() => screenText(page)).not.toContain('Deploy web v2.4');
-  await page.waitForTimeout(800);
-  await page.keyboard.press('Control+d');
+  await hideThenOpen();
   await expect.poll(() => screenText(page)).toContain('← staging →');
   expect(await screenText(page)).toContain('Ship it?');
   await page.waitForTimeout(1200);

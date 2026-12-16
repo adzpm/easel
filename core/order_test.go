@@ -10,21 +10,31 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Bubble Tea runs the commands of a batch each in a goroutine of its own,
-// so their messages come in any order; the core's executor and the
-// generated test run them in order. A run that reverses them (reversedRun)
-// is played on both sides with each batch's commands last to first, and
-// the core's frame once each event's messages are all handled must be the
-// one of the run in order: what the program ends on does not depend on the
-// order Bubble Tea delivers a batch in. The commands that answer at once,
-// which are what a batch's order changes, are those of show a screen, back
-// and quit, a timer's or a stopwatch's start, stop and toggle, a
-// stopwatch's reset and a form's Start again (see TestEventWithSeveralBindings).
+// Bubble Tea runs the commands of an event's bindings, one batch, each in
+// a goroutine of its own, so their messages come in any order; the core's
+// executor and the generated test run them in order. A run played with
+// those messages last binding first (inBothOrders), on both sides, must
+// end each event on the frame its twin in order ends on: what the program
+// ends on does not depend on the order Bubble Tea delivers them in. The
+// commands that answer at once, which are what the order changes, are
+// those of show a screen, back and quit, a timer's or a stopwatch's start,
+// stop and toggle, a stopwatch's reset and a form's Start again (see
+// TestEventBindingsInAnyOrder).
 
-// reversedRun is r with each batch's commands run last to first, on both
-// sides, and its frames compared with r's in checkRunsLint.
-func reversedRun(r run) run {
-	return run{name: r.name + " reversed", start: r.start, events: r.events, reverse: true}
+// orderCheck holds the frames after each event of a run played in order
+// (frames[0]) and of its twin played last binding first (frames[1]).
+type orderCheck struct{ frames [2][]string }
+
+// inBothOrders is r twice, without held replies or skipped frames: in
+// order, and with the messages of an event's bindings delivered last
+// binding first, on both sides; checkRunsLint requires them to end each
+// event on the same frame.
+func inBothOrders(r run) []run {
+	oc := &orderCheck{}
+	return []run{
+		{name: r.name + " in order", start: r.start, events: r.events, order: oc},
+		{name: r.name + " reversed", start: r.start, events: r.events, reverse: true, order: oc},
+	}
 }
 
 // settle plays a run's events in the core, each batch's commands in order
@@ -69,12 +79,20 @@ func settle(t *testing.T, reg *Registry, d *doc.Document, r run, reverse bool) (
 	return frames, several
 }
 
-// checkOrder requires a run played with each batch's commands last to
-// first to end each event on the frame it ends on in order.
+// checkOrder requires a run played in the core with the messages of an
+// event's bindings last binding first to end each event on the frame it
+// ends on in order (in a test that does not build the export).
 func checkOrder(t *testing.T, reg *Registry, d *doc.Document, r run) {
 	t.Helper()
 	inOrder, _ := settle(t, reg, d, r, false)
 	reversed, _ := settle(t, reg, d, r, true)
+	compareOrders(t, r.name, r.events, inOrder, reversed)
+}
+
+// compareOrders requires the frames after each event of a run in order and
+// last binding first to be the same.
+func compareOrders(t *testing.T, name string, events []Event, inOrder, reversed []string) {
+	t.Helper()
 	for i := range max(len(inOrder), len(reversed)) {
 		var a, b string
 		if i < len(inOrder) {
@@ -91,7 +109,7 @@ func checkOrder(t *testing.T, reg *Registry, d *doc.Document, r run) {
 					diff = append(diff, fmt.Sprintf("line %d:\n  in order      %q\n  last to first %q", j+1, at(al, j), at(bl, j)))
 				}
 			}
-			t.Errorf("%s: after event %d (%v) the frame depends on the order of a batch's messages:\n%s", r.name, i+1, r.events[i], strings.Join(diff, "\n"))
+			t.Errorf("%s: after event %d (%v) the frame depends on the order of the messages of an event's bindings:\n%s", name, i+1, events[i], strings.Join(diff, "\n"))
 			return
 		}
 	}
