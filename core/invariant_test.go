@@ -398,7 +398,7 @@ func checkRunsLint(t *testing.T, reg *Registry, d *doc.Document, runs []run, lin
 		t.Fatal(err)
 	}
 	done = stepTimer(t, "sessions in the core")
-	sessions, msgs := simulate(t, reg, d, ex, runs, samples)
+	sessions, msgs, made := simulate(t, reg, d, ex, runs, samples)
 	sessionsJSON, err := json.Marshal(sessions)
 	if err != nil {
 		t.Fatal(err)
@@ -409,6 +409,11 @@ func checkRunsLint(t *testing.T, reg *Registry, d *doc.Document, runs []run, lin
 	if err := os.WriteFile(filepath.Join(dir, "testdata", "easel_sessions.json"), sessionsJSON, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	var counts []string
+	for _, n := range made {
+		counts = append(counts, strconv.Itoa(n))
+	}
+	shape := strings.Join(counts, ", ")
 	var msgCode strings.Builder
 	for _, c := range msgs {
 		fmt.Fprintf(&msgCode, "\tfunc(a app) tea.Msg { return %s },\n", c)
@@ -503,6 +508,9 @@ type easel_run struct {
 	steps []easel_step
 }
 
+// easel_shape is how many steps each run has, as the test was generated.
+var easel_shape = []int{` + shape + `}
+
 // easel_runs are the sessions the core played, read from
 // testdata/easel_sessions.json: as data, the test compiles to little,
 // which the build cache keeps for every export. A message and a frame are
@@ -526,8 +534,21 @@ var easel_runs = func() []easel_run {
 			}
 		}
 	}
-	if err := json.Unmarshal(data, &in); err != nil {
-		panic(err)
+	// Every field of the file is one this test reads, and it holds the
+	// runs and steps this test was generated with: a file this test cannot
+	// read whole fails it instead of passing with nothing compared.
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		panic(fmt.Sprintf("testdata/easel_sessions.json: %v", err))
+	}
+	if len(in.Runs) == 0 || len(in.Runs) != len(easel_shape) {
+		panic(fmt.Sprintf("testdata/easel_sessions.json holds %d runs, the test was generated with %d", len(in.Runs), len(easel_shape)))
+	}
+	for i, r := range in.Runs {
+		if len(r.Steps) != easel_shape[i] {
+			panic(fmt.Sprintf("testdata/easel_sessions.json: run %q holds %d steps, the test was generated with %d", r.Name, len(r.Steps), easel_shape[i]))
+		}
 	}
 	var out []easel_run
 	for _, r := range in.Runs {
@@ -891,7 +912,7 @@ func usesGlamour(ex *Export) bool {
 
 // harnessPackages are the packages the generated test can use, by name.
 var harnessPackages = map[string]string{
-	"fmt": "fmt", "json": "encoding/json", "os": "os", "path": "path", "reflect": "reflect", "runtime": "runtime", "testing": "testing",
+	"bytes": "bytes", "fmt": "fmt", "json": "encoding/json", "os": "os", "path": "path", "reflect": "reflect", "runtime": "runtime", "testing": "testing",
 	"synctest": "testing/synctest", "time": "time", "unsafe": "unsafe", "tea": "charm.land/bubbletea/v2", "regexp2": "github.com/dlclark/regexp2",
 	"spinner": "charm.land/bubbles/v2/spinner", "timer": "charm.land/bubbles/v2/timer", "stopwatch": "charm.land/bubbles/v2/stopwatch",
 }
@@ -956,12 +977,15 @@ func typeName(app *App, ex *Export, msg tea.Msg) string {
 // each event's message, every message the commands lead to, with the frame
 // after each; when time passes, every held command that comes due, at its
 // time. It returns the steps.
-func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []run, samples string) (*sessionData, []string) {
+func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []run, samples string) (*sessionData, []string, []int) {
 	// The sessions as data: the generated test reads them from a file
 	// (testdata/easel_sessions.json) instead of holding them in its code,
 	// which the build cache would keep for every export. Frames and the
 	// Go of messages are kept once each.
 	out := &sessionData{Runs: make([]sessionRun, len(runs))}
+	// How many steps each run made, counted as they are made: the shape the
+	// generated test checks the file against.
+	made := make([]int, len(runs))
 	// The runs play side by side, each on a fake clock of its own: what
 	// they share is kept under mu.
 	var mu sync.Mutex
@@ -1056,6 +1080,7 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 				if held >= 0 {
 					st.At, st.Held, st.Ready = 0, held+1, ready
 				}
+				made[ri]++
 				defer func() { *steps = append(*steps, st) }()
 				if _, quit := msg.(tea.QuitMsg); quit {
 					app.Send(msg)
@@ -1207,7 +1232,7 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 			})
 		}
 	})
-	return out, msgs
+	return out, msgs, made
 }
 
 // sessionData are the sessions the core played, for the generated test
