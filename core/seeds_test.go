@@ -87,9 +87,10 @@ func TestInvariantSeeds(t *testing.T) {
 			// The run played again with an event's bindings' messages last
 			// binding first (one a seed): the events that ran several, and
 			// the messages that went before one of an earlier binding
-			// (seeds 52001, 52004 and 52009: 4.7 and 2.7 a seed).
-			{"several bindings played last binding first", rv, 2, 0},
-			{"messages of a later binding delivered first", ro, 1, 0},
+			// (runs 49734136252 and 49736417743, 32 parts: lowest 1.93
+			// and 0.73 a seed, mean 4.0 and 2.2).
+			{"several bindings played last binding first", rv, 1, 0},
+			{"messages of a later binding delivered first", ro, 0.35, 0},
 			{"replies", r, 16, 0},                    // 37, 48
 			{"replies held past an input", h, 12, 0}, // 27, 36
 			{"forms completed", c, 0.6, 0},           // 1.25, 4.9
