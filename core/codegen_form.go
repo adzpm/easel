@@ -33,7 +33,8 @@ func formDecls(reg *Registry, p Props) []decl {
 			return fmt.Sprintf(`// %[1]s is a form's Huh theme, made once. Huh v2.0.3 asks the form's
 // theme for its styles each time a field draws or takes a message, and a
 // theme function such as huh.ThemeCharm makes all of them again each time:
-// every message to a form would pay for it.
+// every message to a form would pay for it (charmbracelet/huh#878). Drop
+// this once Huh keeps them.
 func %[1]s(styles *huh.Styles) huh.Theme {
 	return huh.ThemeFunc(func(bool) *huh.Styles { return styles })
 }

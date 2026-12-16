@@ -496,7 +496,6 @@ func (r *Registry) checkKeys(d *doc.Document) []string {
 			errs = append(errs, fmt.Sprintf("%s has more than %d key bindings", where, MaxBindings))
 			return
 		}
-		events := map[doc.Event]bool{}
 		for _, b := range bs {
 			if b.Action == doc.ActionWidget && s != nil {
 				what := "the binding " + strconvQuote(b.Name)
@@ -532,10 +531,7 @@ func (r *Registry) checkKeys(d *doc.Document) []string {
 					errs = append(errs, fmt.Sprintf("%s: %s is about a block that is not on the screen", where, what))
 				case n.Motion == nil:
 					errs = append(errs, fmt.Sprintf("%s: %s: %s has no motion to come to rest", where, what, nodeLabel(r.Kind(n.Kind), n)))
-				case events[*b.Event]:
-					errs = append(errs, fmt.Sprintf("%s: %s: that event already has a binding", where, what))
 				}
-				events[*b.Event] = true
 				continue
 			}
 			if b.Event != nil {
@@ -546,10 +542,7 @@ func (r *Registry) checkKeys(d *doc.Document) []string {
 					errs = append(errs, fmt.Sprintf("%s: %s is about a widget that is not on the screen", where, what))
 				case r.Kind(n.Kind).Widget.event(b.Event.Name) == nil:
 					errs = append(errs, fmt.Sprintf("%s: %s: a %s has no event %q", where, what, strings.ToLower(r.Kind(n.Kind).Label), b.Event.Name))
-				case events[*b.Event]:
-					errs = append(errs, fmt.Sprintf("%s: %s: that event already has a binding", where, what))
 				}
-				events[*b.Event] = true
 				continue
 			}
 			what := "the key binding " + strconvQuote(b.Name)

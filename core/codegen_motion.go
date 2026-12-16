@@ -340,7 +340,15 @@ func (e *Emitter) motionMethods(b *strings.Builder, t string, movers []smover, r
 		}
 	}
 	steps = append(steps, "for _, s := range m.ownSprings() {\n\t\ts."+e.gen.useMotion("Step")+"()\n\t}")
-	var events []string
+	// The bindings of one event (a spring come to rest, where) run under one
+	// check, in document order.
+	type restGroup struct {
+		cond     string
+		comments []string
+		bodies   []string
+	}
+	var groups []*restGroup
+	byCond := map[string]*restGroup{}
 	for _, r := range rest {
 		cond, ok := rested[r.expr]
 		if !ok {
@@ -368,7 +376,26 @@ func (e *Emitter) motionMethods(b *strings.Builder, t string, movers []smover, r
 		default:
 			body = r.stmts
 		}
-		events = append(events, "// "+r.comment+"\n\tif "+cond+" {\n\t\t"+strings.ReplaceAll(body, "\n", "\n\t\t")+"\n\t}")
+		g := byCond[cond]
+		if g == nil {
+			g = &restGroup{cond: cond}
+			byCond[cond] = g
+			groups = append(groups, g)
+		}
+		g.comments = append(g.comments, "// "+r.comment)
+		g.bodies = append(g.bodies, body)
+	}
+	var events []string
+	for _, g := range groups {
+		body := g.bodies[0]
+		if len(g.bodies) > 1 {
+			var blocks []string
+			for _, bd := range g.bodies {
+				blocks = append(blocks, ownScope(bd))
+			}
+			body = strings.Join(blocks, "\n")
+		}
+		events = append(events, strings.Join(g.comments, "\n\t")+"\n\tif "+g.cond+" {\n\t\t"+strings.ReplaceAll(body, "\n", "\n\t\t")+"\n\t}")
 	}
 	fmt.Fprintf(b, "// frame moves each spring of the screen by a frame and asks for the next\n// while one still moves; the event bindings of those that came to rest\n// follow. A frame of a loop the screen left is dropped.\nfunc (m %[1]s) frame(msg frameMsg) (%[1]s, tea.Cmd) {\n\tif msg.screen != %[2]s || msg.loop != m.loop || !m.framing {\n\t\treturn m, nil\n\t}\n\t%[3]s\n\tvar cmds []tea.Cmd\n\tif m.moving() {\n\t\tcmds = append(cmds, nextFrame(%[2]s, m.loop))\n\t} else {\n\t\tm.framing = false\n\t}\n",
 		t, e.screenConst, strings.Join(steps, "\n\t"))

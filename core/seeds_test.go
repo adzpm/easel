@@ -58,8 +58,12 @@ func TestInvariantSeeds(t *testing.T) {
 	t.Cleanup(func() {
 		f, st, re, rs, ev := moves.frames.Load(), moves.started.Load(), moves.retargeted.Load(), moves.rested.Load(), moves.events.Load()
 		t.Logf("springs: %d held commands delivered, %d started, %d retargeted in flight, %d came to rest, %d came-to-rest events fired", f, st, re, rs, ev)
-		ss, sl, to, lh, la := moves.slowStarted.Load(), moves.slowRested.Load(), moves.timeouts.Load(), moves.longHome.Load(), moves.longAway.Load()
-		t.Logf("long waits: %d of the slowest springs started, %d came to rest, %d timers timed out, %d came-to-rest events at home and %d away after a flight of more than a second", ss, sl, to, lh, la)
+		ss, sl, to := moves.slowStarted.Load(), moves.slowRested.Load(), moves.timeouts.Load()
+		wt, wr := moves.waitTimeouts.Load(), moves.waitRests.Load()
+		t.Logf("inside waits of a second or more: %d timers timed out, %d springs came to rest", wt, wr)
+		sv := moves.several.Load()
+		t.Logf("%d events ran several bindings", sv)
+		t.Logf("%d of the slowest springs started, %d came to rest; %d timers timed out", ss, sl, to)
 		r, h := stats.replies.Load(), stats.held.Load()
 		t.Logf("replies: %d, held past an input: %d", r, h)
 		c, a, e, v := forms.completed.Load(), forms.aborted.Load(), forms.errors.Load(), forms.visits.Load()
@@ -74,6 +78,7 @@ func TestInvariantSeeds(t *testing.T) {
 			perSeed float64 // in a part, and over all parts unless total
 			total   float64 // a seed over all parts, for the rarest
 		}{
+			{"events that ran several bindings", sv, 0.5, 0},
 			{"held commands delivered", f, 1200, 0},     // 2396, 3096
 			{"springs started", st, 95, 0},              // 190, 206
 			{"springs retargeted in flight", re, 16, 0}, // 33, 42
@@ -89,9 +94,11 @@ func TestInvariantSeeds(t *testing.T) {
 			// lowest part of two runs reached 5 and 3), and all parts
 			// together about half of what they reach (121 to 164).
 			{"slowest springs came to rest", sl, 0.05, 0.25},
-			{"timers timed out", to, 33, 0},                                 // 66, 81
-			{"came-to-rest events at home after a long flight", lh, 3.3, 0}, // 6.65, 10.1
-			{"came-to-rest events away after a long flight", la, 0.05, 0.25},
+			{"timers timed out", to, 33, 0}, // 66, 81 (most between the long waits)
+			// What happens inside the long waits only: a part without them
+			// fails.
+			{"timers timed out inside a long wait", wt, 12, 0},     // 40 a seed in a local part
+			{"springs came to rest inside a long wait", wr, 10, 0}, // 33
 		}
 
 		part := struct {
@@ -105,6 +112,11 @@ func TestInvariantSeeds(t *testing.T) {
 			part.Counts[x.what], part.PerSeed[x.what] = x.count, x.perSeed
 			if x.total > 0 {
 				part.PerSeed[x.what] = x.total
+			}
+			// The rarest (less than one a seed) mean something over a
+			// part of the sweep (20 seeds), not over a handful.
+			if x.perSeed < 1 && seeds < 20 {
+				continue
 			}
 			if least := int64(math.Ceil(x.perSeed * float64(seeds))); x.count < least {
 				short = append(short, fmt.Sprintf("%s %d (at least %d)", x.what, x.count, least))
@@ -134,9 +146,11 @@ func TestInvariantSeeds(t *testing.T) {
 			withFilteredLists(g, d)
 			withForms(g, d)
 			withMotion(g, d)
+			withSeveralBindings(rand.New(rand.NewPCG(seed, seed*31+7)), d)
 			var runs []run
 			for _, s := range d.Screens {
 				evs := g.events(d, s, 40)
+				long := map[int]bool{}
 				r := g.r
 				for j := range evs {
 					if j == 0 {
@@ -154,6 +168,7 @@ func TestInvariantSeeds(t *testing.T) {
 						if ticksFast(d, s) {
 							evs[j].Ms = 400
 						}
+						long[j] = true
 						continue
 					}
 					switch r.IntN(10) {
@@ -172,7 +187,7 @@ func TestInvariantSeeds(t *testing.T) {
 				}
 				// Replies arrive up to three inputs late, as they can in Bubble
 				// Tea, where commands run in goroutines.
-				runs = append(runs, run{name: s.Name + " sweep", start: s.ID, events: evs, hold: holdSome(seed*131 + uint64(len(runs))), stats: &stats, forms: &forms, motion: &moves, nodraw: drawSome(seed*17 + uint64(len(runs)))})
+				runs = append(runs, run{name: s.Name + " sweep", start: s.ID, events: evs, hold: holdSome(seed*131 + uint64(len(runs))), stats: &stats, forms: &forms, motion: &moves, nodraw: drawSome(seed*17 + uint64(len(runs))), longWaits: long})
 			}
 			checkRunsLint(t, Builtin, d, runs, seed%uint64(every) == 0)
 		})
@@ -367,6 +382,37 @@ func withMotion(g *randomDoc, d *doc.Document) {
 }
 
 func intRef(n int) *int { return &n }
+
+// withSeveralBindings gives about one event binding in three one or two
+// more bindings on the same event, with other actions: an event's bindings
+// run in document order, on both sides. It draws from r, its own, so that
+// the rest of a seed's document stays as it was.
+func withSeveralBindings(r *rand.Rand, d *doc.Document) {
+	for _, s := range d.Screens {
+		var more []*doc.Binding
+		for _, b := range s.Keys {
+			if b.Event == nil || r.IntN(3) != 0 {
+				continue
+			}
+			for i := range 1 + r.IntN(2) {
+				ev := *b.Event
+				x := &doc.Binding{ID: fmt.Sprintf("%s_%d", b.ID, i+2), Name: fmt.Sprintf("%s %d", b.Name, i+2), Event: &ev, Action: doc.ActionNone}
+				switch r.IntN(4) {
+				case 1:
+					x.Action = doc.ActionFocusNext
+				case 2:
+					x.Action = doc.ActionFocusPrev
+				case 3:
+					if len(s.Overlays) > 0 {
+						x.Action, x.Target = doc.ActionOverlay, s.Overlays[r.IntN(len(s.Overlays))].ID
+					}
+				}
+				more = append(more, x)
+			}
+		}
+		s.Keys = append(s.Keys, more...)
+	}
+}
 
 // ticksFast reports whether a screen holds, through its components too, a
 // timer or a stopwatch that ticks more often than every 100 ms.

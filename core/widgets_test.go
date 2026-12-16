@@ -373,7 +373,7 @@ func TestEventBindingsAreChecked(t *testing.T) {
 		`{"id":"b","event":{"path":"nope","name":"chosen"},"action":"quit"}`:                                                              "not on the screen",
 		`{"id":"b","event":{"path":"l","name":"timeout"},"action":"quit"}`:                                                                "no event",
 		`{"id":"b","event":{"path":"x","name":"chosen"},"action":"quit"}`:                                                                 "not on the screen",
-		`{"id":"b","event":{"path":"l","name":"chosen"},"action":"quit"},{"id":"c","event":{"path":"l","name":"chosen"},"action":"back"}`: "already has a binding",
+		`{"id":"b","event":{"path":"l","name":"chosen"},"action":"quit"},{"id":"c","event":{"path":"l","name":"chosen"},"action":"back"}`: "", // an event may have several bindings
 		`{"id":"b","keys":["enter"],"event":{"path":"l","name":"chosen"},"action":"quit"}`:                                                "has keys",
 	} {
 		d, err := doc.Parse([]byte(strings.Replace(base, "%s", keys, 1)))

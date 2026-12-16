@@ -971,8 +971,12 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 	for _, typ := range msgTypes {
 		var lines []string
 		for _, ev := range byType[typ] {
-			lines = append(lines, "// "+e.eventSentence(ev)+"\n"+fill(ev.ev.guard(""), stopExprOf(mi, e.gen, ev.insts, ev.node), "")+" {\n"+
-				e.actionReturn(s, ev.b.b, handlerName[ev.b.b], "", "", toggle)+"\n}")
+			if !firstOfEvent(byType[typ], ev) {
+				continue
+			}
+			group := sameEvent(byType[typ], ev)
+			lines = append(lines, "// "+e.eventSentences(group)+"\n"+fill(ev.ev.guard(""), stopExprOf(mi, e.gen, ev.insts, ev.node), "")+" {\n"+
+				e.actionsReturn(s, group, handlerName, "", "", toggle)+"\n}")
 		}
 		cases = append(cases, "case "+typ+":\n"+strings.Join(lines, "\n"))
 	}
@@ -987,10 +991,17 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 	var before, edges []string
 	was := map[string]string{}
 	locals := map[string]bool{"m": true, "msg": true, "cmd": true, "next": true}
+	var edgeEvs []eventBinding
 	for _, ev := range evs {
-		if ev.ev.trigger != onEdge || !wired(ev.b.b) {
+		if ev.ev.trigger == onEdge && wired(ev.b.b) {
+			edgeEvs = append(edgeEvs, ev)
+		}
+	}
+	for _, ev := range edgeEvs {
+		if !firstOfEvent(edgeEvs, ev) {
 			continue
 		}
+		group := sameEvent(edgeEvs, ev)
 		expr := stopExprOf(mi, e.gen, ev.insts, ev.node)
 		state := fill(ev.ev.stateCode, expr, "")
 		v, ok := was[state]
@@ -1000,10 +1011,10 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 			before = append(before, v+" := "+state)
 		}
 		args := ""
-		if ev.b.b.Action == doc.ActionNone && ev.ev.argCode != "" {
+		if ev.ev.argCode != "" {
 			args = fill(ev.ev.argCode, expr, "")
 		}
-		edges = append(edges, "// "+e.eventSentence(ev)+"\nif "+ev.ev.edgeCode(v, state)+" {\n"+e.actionReturn(s, ev.b.b, handlerName[ev.b.b], args, "cmd", toggle)+"\n}")
+		edges = append(edges, "// "+e.eventSentences(group)+"\nif "+ev.ev.edgeCode(v, state)+" {\n"+e.actionsReturn(s, group, handlerName, args, "cmd", toggle)+"\n}")
 	}
 	switch {
 	case len(edges) > 0:
@@ -1086,18 +1097,27 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 		}
 		// The events a key fires while their widget has the keyboard (enter
 		// chooses a list's item): the widget keeps those keys.
+		var keyEvs []eventBinding
 		for _, ev := range evs {
-			if ev.ev.trigger != onKey || ev.stop < 0 {
+			if ev.ev.trigger == onKey && ev.stop >= 0 {
+				keyEvs = append(keyEvs, ev)
+			}
+		}
+		for _, ev := range keyEvs {
+			if !firstOfEvent(keyEvs, ev) {
 				continue
 			}
+			group := sameEvent(keyEvs, ev)
 			param, args := "", ""
-			if ev.b.b.Action == doc.ActionNone && ev.ev.param != "" {
-				param, args = ev.ev.param, ev.ev.param
+			for _, g := range group {
+				if g.b.b.Action == doc.ActionNone && ev.ev.param != "" {
+					param, args = ev.ev.param, ev.ev.param
+				}
 			}
 			body = append(body, fmt.Sprintf("// %s\nif m.focus == %d && key.Matches(msg, %s.%s) {\n%s {\n%s\n}\n}",
-				e.eventSentence(ev), ev.stop, keys.name, keys.field[ev.b.b],
+				e.eventSentences(group), ev.stop, keys.name, keys.field[ev.b.b],
 				fill(ev.ev.guard(param), stopExprOf(mi, e.gen, ev.insts, ev.node), ""),
-				e.actionReturn(s, ev.b.b, handlerName[ev.b.b], args, "", toggle)))
+				e.actionsReturn(s, group, handlerName, args, "", toggle)))
 		}
 		// takesKey is asked here before the screen's bindings, and by the app
 		// before its own.
@@ -1135,16 +1155,25 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 				c += "\n\t\tcmd = " + e.gen.replyCall(st.node, e.gen.replyAddr(e.base+"."+strings.TrimPrefix(stopExpr(st), "m."), ""), stopExpr(st), "cmd")
 			}
 			// The events that follow an update (a file picker's selection).
+			var afterEvs []eventBinding
 			for _, ev := range evs {
-				if ev.ev.trigger != onAfter || ev.stop != i {
+				if ev.ev.trigger == onAfter && ev.stop == i {
+					afterEvs = append(afterEvs, ev)
+				}
+			}
+			for _, ev := range afterEvs {
+				if !firstOfEvent(afterEvs, ev) {
 					continue
 				}
+				group := sameEvent(afterEvs, ev)
 				param, args := "", ""
-				if ev.b.b.Action == doc.ActionNone && ev.ev.param != "" {
-					param, args = ev.ev.param, ev.ev.param
+				for _, g := range group {
+					if g.b.b.Action == doc.ActionNone && ev.ev.param != "" {
+						param, args = ev.ev.param, ev.ev.param
+					}
 				}
-				c += "\n// " + e.eventSentence(ev) + "\n" + fill(ev.ev.guard(param), stopExpr(st), "") + " {\n" +
-					e.actionReturn(s, ev.b.b, handlerName[ev.b.b], args, "cmd", toggle) + "\n}"
+				c += "\n// " + e.eventSentences(group) + "\n" + fill(ev.ev.guard(param), stopExpr(st), "") + " {\n" +
+					e.actionsReturn(s, group, handlerName, args, "cmd", toggle) + "\n}"
 			}
 			cs = append(cs, c)
 		}
@@ -1286,7 +1315,7 @@ func (e *Emitter) screen(s *doc.Screen, info ExportScreen, km *keyMaps, screens 
 				continue
 			}
 			rest = append(rest, restCode{at: ev.b.b.Event.At, expr: motionExpr(mi, e.gen, ev.insts, ev.node),
-				comment: e.eventSentence(ev), stmts: e.actionNext(s, ev.b.b, handlerName[ev.b.b], toggle)})
+				comment: e.eventSentence(ev), stmts: e.actionNext(s, ev.b.b, handlerName[ev.b.b], "", toggle)})
 		}
 		e.motionMethods(&b, t, allMovers, rest, e.resumeCode(mi, "m"))
 		sg.animates = true
@@ -1863,7 +1892,7 @@ func (e *Emitter) actionReturn(s *doc.Screen, b *doc.Binding, handler, args, pri
 // actionNext writes the statements that run a binding's action on a
 // screen model and set next to its command, without returning: the events
 // of springs that came to rest in one frame each run theirs.
-func (e *Emitter) actionNext(s *doc.Screen, b *doc.Binding, handler string, toggle map[*doc.Node]string) string {
+func (e *Emitter) actionNext(s *doc.Screen, b *doc.Binding, handler, args string, toggle map[*doc.Node]string) string {
 	switch b.Action {
 	case doc.ActionFocusNext, doc.ActionFocusPrev:
 		if len(e.gen.a.focusOrder(s)) == 0 {
@@ -1908,9 +1937,92 @@ func (e *Emitter) actionNext(s *doc.Screen, b *doc.Binding, handler string, togg
 		stmts, cmd := e.animateStmts(s, b)
 		return strings.Join(append(stmts, "next = "+cmd), "\n")
 	case doc.ActionNone:
-		return "m, next = m." + handler + "()"
+		return "m, next = m." + handler + "(" + args + ")"
 	}
 	return ""
+}
+
+// sameEvent are the bindings of evs on the event of ev, in document order:
+// an event may have several, which run together, in that order.
+func sameEvent(evs []eventBinding, ev eventBinding) []eventBinding {
+	var out []eventBinding
+	for _, x := range evs {
+		if *x.b.b.Event == *ev.b.b.Event {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// firstOfEvent reports whether ev is the first binding of its event in evs:
+// the code that fires an event is written there, for all of its bindings.
+func firstOfEvent(evs []eventBinding, ev eventBinding) bool {
+	return sameEvent(evs, ev)[0].b.b == ev.b.b
+}
+
+// eventSentences is eventSentence for the bindings of one event.
+func (e *Emitter) eventSentences(group []eventBinding) string {
+	if len(group) == 1 {
+		return e.eventSentence(group[0])
+	}
+	var names []string
+	for _, ev := range group {
+		names = append(names, strconv.Quote(ev.b.b.Name))
+	}
+	return upperFirst(e.eventWhat(group[0])) + ": the event bindings " + strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1] + ", in this order."
+}
+
+// actionsReturn is actionReturn for the bindings of one event: each
+// binding's action in turn, then their commands together, in that order
+// (after prior's).
+func (e *Emitter) actionsReturn(s *doc.Screen, group []eventBinding, handlerName map[*doc.Binding]string, args, prior string, toggle map[*doc.Node]string) string {
+	if len(group) == 1 {
+		a := ""
+		if group[0].b.b.Action == doc.ActionNone {
+			a = args
+		}
+		return e.actionReturn(s, group[0].b.b, handlerName[group[0].b.b], a, prior, toggle)
+	}
+	lines := []string{"var cmds []tea.Cmd"}
+	if prior != "" {
+		lines = []string{"cmds := []tea.Cmd{" + prior + "}"}
+	}
+	for _, ev := range group {
+		a := ""
+		if ev.b.b.Action == doc.ActionNone {
+			a = args
+		}
+		body := nextToCmds(e.actionNext(s, ev.b.b, handlerName[ev.b.b], a, toggle))
+		lines = append(lines, "// "+strconv.Quote(ev.b.b.Name)+":\n"+ownScope(body))
+	}
+	return strings.Join(append(lines, "return m, tea.Batch(cmds...)"), "\n")
+}
+
+// ownScope puts statements that declare names in a block of their own, so
+// that the actions of one event's bindings, one after the other, do not
+// declare a name twice.
+func ownScope(stmts string) string {
+	if strings.Contains(stmts, ":=") || strings.Contains(stmts, "var ") {
+		return "{\n" + stmts + "\n}"
+	}
+	return stmts
+}
+
+// nextToCmds turns the statements of actionNext, which set next, into
+// statements that append the command to cmds.
+func nextToCmds(stmts string) string {
+	lines := strings.Split(stmts, "\n")
+	last := lines[len(lines)-1]
+	switch {
+	case stmts == "" || strings.HasPrefix(last, "//"):
+		return stmts
+	case strings.HasPrefix(last, "next = "):
+		lines[len(lines)-1] = "cmds = append(cmds, " + strings.TrimPrefix(last, "next = ") + ")"
+		return strings.Join(lines, "\n")
+	case strings.HasPrefix(last, "m, next = "):
+		return "var next tea.Cmd\n" + stmts + "\ncmds = append(cmds, next)"
+	}
+	return stmts
 }
 
 // usesAction reports whether a binding of the document, at app or screen

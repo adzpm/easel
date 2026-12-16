@@ -1429,7 +1429,8 @@ export class Editor {
 
   /**
    * Adds an event binding on a screen: the first event of its widgets
-   * that has none yet.
+   * that has none yet, or, when each has one, the first event (an event
+   * may have several bindings: they run in order).
    */
   addEvent(scope: string) {
     const r = this.design;
@@ -1437,13 +1438,17 @@ export class Editor {
     if (!s || !('ok' in r)) return;
     const taken = (s.keys ?? []).filter((b) => b.event).map((b) => b.event!.path + ' ' + b.event!.name);
     let free: { path: string; name: string; label: string } | undefined;
+    let first: typeof free;
     for (const src of r.ok.events ?? []) {
       for (const ev of this.kind(src.kind)?.widget?.events ?? []) {
+        first ??= { path: src.path, name: ev.name, label: ev.label };
         if (!free && !taken.includes(src.path + ' ' + ev.name)) free = { path: src.path, name: ev.name, label: ev.label };
       }
+      if (src.motion) first ??= { path: src.path, name: 'rest', label: 'Came to rest' };
       if (!free && src.motion && !taken.includes(src.path + ' rest')) free = { path: src.path, name: 'rest', label: 'Came to rest' };
     }
-    if (!free) return this.say('Every event of the widgets on this screen has a binding', 'error');
+    free ??= first;
+    if (!free) return this.say('No widget on this screen has an event, and no block has motion', 'error');
     let id = '';
     const event = { path: free.path, name: free.name };
     this.edit(

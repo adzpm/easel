@@ -268,25 +268,36 @@ test('an overlay that left away, closed by its rest, comes home when opened agai
   }
 });
 
-test("the six-module sample's deploy panel opened a second time holds its form again", async ({ page }) => {
+test("the six-module sample's deploy panel: a choice made while it slides in is kept, it leaves when shipped or on Esc, and opens fresh each time", async ({ page }) => {
   await openFirstVisit(page);
   await expect.poll(() => screenText(page)).toContain('▲ Launch');
   await play(page);
+  // Opened, production chosen while it slides in: still production once
+  // it has come to rest.
   await page.keyboard.press('Control+d');
-  await expect.poll(() => screenText(page)).toContain('Environment');
-  await page.waitForTimeout(600);
-  // Ship it: production, then accept.
+  await page.waitForTimeout(80);
   await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(1500);
+  expect(await screenText(page)).toContain('← production →');
+  // Shipped: it slides out and closes once at rest.
   await page.keyboard.press('Enter');
   await page.waitForTimeout(100);
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('Enter');
-  // It slides out and closes once at rest.
   await expect.poll(() => screenText(page), { timeout: 6000 }).not.toContain('Deploy web v2.4');
-  await page.waitForTimeout(2000);
+  await page.waitForTimeout(1500);
+  // Opened again: a fresh form.
   await page.keyboard.press('Control+d');
-  await expect.poll(() => screenText(page)).toContain('Deploy web v2.4');
-  await expect.poll(() => screenText(page)).toContain('Environment');
+  await expect.poll(() => screenText(page)).toContain('← staging →');
+  await page.waitForTimeout(1200);
+  // Esc: it goes away as shipping does, and closes (no empty panel left).
+  await page.keyboard.press('Escape');
+  await expect.poll(() => screenText(page), { timeout: 6000 }).not.toContain('Deploy web v2.4');
+  await page.waitForTimeout(1500);
+  expect(await screenText(page)).not.toContain('Deploy web v2.4');
+  // A third opening: fresh again.
+  await page.keyboard.press('Control+d');
+  await expect.poll(() => screenText(page)).toContain('← staging →');
 });
 
 test('the bindings panel at 1440x900: each row ends inside the panel, cut with an ellipsis, its whole text as its title', async ({ page }) => {
@@ -402,4 +413,19 @@ test('a number field stores once, as it is left, into the block it was typed for
   await page.keyboard.press('Enter');
   await expect.poll(() => screenText(page)).not.toBe(before);
   expect(warnings.filter((w) => /derived_inert|warn/i.test(w))).toEqual([]);
+});
+
+test('+ Event on an event that already has a binding adds another, listed after it', async ({ page }) => {
+  const list: Node = { id: 'l', kind: 'itemlist', name: 'Fruit', props: { items: [{ title: 'apple' }] } };
+  const keys = [{ id: 'e1', name: 'First', event: { path: 'l', name: 'chosen' }, action: 'none' }];
+  await openEditor(page, docOf([list], keys));
+  await page.locator('.viewport').click({ position: { x: 12, y: 12 } });
+  await page.getByRole('button', { name: '+ Event' }).click();
+  await expect
+    .poll(async () => ((await stored(page)).screens[0].keys ?? []).map((k: Node) => `${(k.event as Node).path} ${(k.event as Node).name}`))
+    .toEqual(['l chosen', 'l chosen']);
+  const rows = page.getByRole('list', { name: 'Screen keys' }).locator('.binding .row');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText('First');
+  await expect(page.getByRole('status')).toHaveCount(0);
 });

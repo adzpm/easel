@@ -191,14 +191,34 @@ func (s *screenState) frame(msg frameMsg) tea.Cmd {
 	} else {
 		s.framing = false
 	}
+	// An event may have several bindings: each event (a spring come to
+	// rest, where) runs its bindings in document order, the events in the
+	// order of their first binding, as the generated frame checks them.
+	var order []doc.Event
+	seen := map[doc.Event]bool{}
 	for _, e := range s.events {
-		if e.ev.trigger != onRest || !rested[e.b.b.Event.Path] {
+		if e.ev.trigger == onRest && !seen[*e.b.b.Event] {
+			seen[*e.b.b.Event] = true
+			order = append(order, *e.b.b.Event)
+		}
+	}
+	for _, ev := range order {
+		if !rested[ev.Path] {
 			continue
 		}
-		at := e.b.b.Event.At
-		home := s.springAt(e.b.b.Event.Path).AtHome()
-		if at == "" || at == doc.RestHome && home || at == doc.RestAway && !home {
-			cmds = append(cmds, s.run(e.b.b))
+		home := s.springAt(ev.Path).AtHome()
+		if !(ev.At == "" || ev.At == doc.RestHome && home || ev.At == doc.RestAway && !home) {
+			continue
+		}
+		n := 0
+		for _, e := range s.events {
+			if e.ev.trigger == onRest && *e.b.b.Event == ev {
+				cmds = append(cmds, s.run(e.b.b))
+				n++
+			}
+		}
+		if n > 1 {
+			s.a.several++
 		}
 	}
 	return tea.Batch(cmds...)

@@ -29,6 +29,9 @@ import (
 // analysis holds what both the runtime and the generator derive from a
 // document: which components keep state and which models are sized.
 type analysis struct {
+	// several counts the events that ran more than one binding, for the
+	// tests (see motionStats).
+	several   int
 	reg       *Registry
 	doc       *doc.Document
 	stateful  map[string]bool    // component ID -> it has widgets
@@ -770,7 +773,7 @@ func (s *screenState) send(msg tea.Msg) tea.Cmd {
 		}
 		after := e.ev.state(s.model.widgetOn(e.insts, e.node))
 		if e.ev.edge(before[i], after) {
-			return tea.Batch(cmd, s.run(e.b.b))
+			return tea.Batch(cmd, s.runEvent(e))
 		}
 		i++
 	}
@@ -817,7 +820,7 @@ func (s *screenState) handle(msg tea.Msg) tea.Cmd {
 		// widgets do not take it.
 		for _, e := range evs {
 			if e.ev.fires(s.model.widgetOn(e.insts, e.node), msg) {
-				return s.run(e.b.b)
+				return s.runEvent(e)
 			}
 		}
 		return nil
@@ -908,6 +911,27 @@ func (s *screenState) run(b *doc.Binding) tea.Cmd {
 	return nil
 }
 
+// runEvent runs the bindings of the event e fired, in document order: one
+// event may have several. Their commands go together, in that order, after
+// all of their actions ran (a binding that quits or shows another screen
+// does so through its command: the bindings after it still run their
+// actions on this screen, and the program quits, or shows the other
+// screen, as their commands run). The generated code does the same.
+func (s *screenState) runEvent(e eventBinding) tea.Cmd {
+	var cmds []tea.Cmd
+	n := 0
+	for _, x := range s.events {
+		if *x.b.b.Event == *e.b.b.Event {
+			cmds = append(cmds, s.run(x.b.b))
+			n++
+		}
+	}
+	if n > 1 {
+		s.a.several++
+	}
+	return tea.Batch(cmds...)
+}
+
 // keyPress mirrors the generated keyPress: the key that closes the overlay
 // holding the keyboard, then the events of the widget that has the keyboard
 // (enter chooses an item), then the screen's bindings unless that widget
@@ -924,7 +948,7 @@ func (s *screenState) keyPress(k tea.KeyPressMsg) tea.Cmd {
 	}
 	for _, e := range s.events {
 		if e.ev.trigger == onKey && e.stop >= 0 && e.stop == s.focus && key.Matches(k, e.b.k) && e.ev.fires(s.model.widget(s.stops[e.stop]), k) {
-			return s.run(e.b.b)
+			return s.runEvent(e)
 		}
 	}
 	if !s.takesKey(k) {
@@ -975,7 +999,7 @@ func (s *screenState) updateFocused(msg tea.Msg) tea.Cmd {
 	cmd := route(st.kind, s.screen.ID, st.path, w, w.update(msg))
 	for _, e := range s.events {
 		if e.ev.trigger == onAfter && e.stop == s.focus && e.ev.fires(w, msg) {
-			return tea.Batch(cmd, s.run(e.b.b))
+			return tea.Batch(cmd, s.runEvent(e))
 		}
 	}
 	return cmd

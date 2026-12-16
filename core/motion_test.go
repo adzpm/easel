@@ -29,7 +29,16 @@ var launchRuns = []run{
 	{name: "rollout", start: "s_home", events: seq(resize(80, 24), keys("+"), wait(40), keys("+", "+"), wait(500), keys("-"), wait(17), keys("ctrl+r"), ticks(20))},
 	{name: "screens mid-flight", start: "s_home", events: seq(resize(80, 24), wait(50), keys("f1"), wait(100), keys("esc"), wait(30), keys("f2", "f1"), wait(300), keys("esc"), wait(1500))},
 	{name: "overlay closed mid-flight", start: "s_home", events: seq(resize(70, 20), keys("ctrl+d"), wait(60), keys("ctrl+d"), wait(400), keys("ctrl+d"), wait(100), resize(40, 12), wait(800))},
+	// A choice made while the panel slides in is kept; shipped, the panel
+	// leaves and starts its form again; Esc sends it away too; each
+	// opening shows a fresh form.
+	{name: "deploy twice", start: "s_home", events: deployTwice},
 }
+
+// deployTwice opens the deploy panel, chooses production while it slides
+// in, ships, opens it again, aborts it with Esc, and opens it a third time.
+var deployTwice = seq(resize(100, 30), keys("ctrl+d"), wait(100), keys("right"), wait(1500),
+	keys("enter", "left", "enter"), wait(2500), keys("ctrl+d"), wait(1500), keys("esc"), wait(2500), keys("ctrl+d"), wait(1500))
 
 // TestBehaviourLaunch holds the six-module sample to the invariant through
 // its springs and frames.
@@ -309,7 +318,7 @@ func TestCameToRestFiresOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		watch := watchMotion(app, &st)
+		watch := watchMotion(app, &st, nil)
 		app.Start()
 		for _, ev := range seq(resize(60, 10), keys("f2"), wait(3000), keys("f2"), wait(3000), keys("f2"), wait(100), keys("f2"), wait(3000)) {
 			if err := app.Apply(ev); err != nil {
@@ -714,5 +723,39 @@ func TestOwnSpring(t *testing.T) {
 	cmd.Env = exportEnv(t, "GOWORK=off", "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// TestDeployPanelKeepsAChoice: in the six-module sample, a choice made
+// while the deploy panel slides in is kept (the form starts again when the
+// panel has left, not when it arrives); shipped, the panel leaves and the
+// next opening shows a fresh form; Esc sends it away and closes it as
+// shipping does; the third opening is fresh again.
+func TestDeployPanelKeepsAChoice(t *testing.T) {
+	d := loadSamples(t)["launch"]
+	env := func(app *App) string {
+		st := app.byID["s_home"]
+		n, insts := resolveWidget(Builtin, d, st.screen, "n_form")
+		f := valueOf[formState](st.model.widgetOn(insts, n))
+		return fmt.Sprint(*f.values[0].(*string))
+	}
+	shown := func(app *App) bool { return !app.byID["s_home"].hidden["n_deploy"] }
+	var seen []string
+	steps := map[int]string{}
+	for i, ev := range deployTwice {
+		if ev.Type == "time" && ev.Ms >= 1500 {
+			steps[i] = "rested"
+		}
+	}
+	playOn(t, d, "s_home", deployTwice, func(i int, app *App) {
+		if steps[i] != "" {
+			seen = append(seen, fmt.Sprintf("%s/%t", env(app), shown(app)))
+		}
+	})
+	// After the slide in with production chosen; shipped and gone; opened
+	// again, fresh; aborted and gone; opened a third time, fresh.
+	want := []string{"production/true", "staging/false", "staging/true", "staging/false", "staging/true"}
+	if strings.Join(seen, " ") != strings.Join(want, " ") {
+		t.Fatalf("form value / panel shown at each rest: %v, want %v", seen, want)
 	}
 }

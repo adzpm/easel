@@ -8,7 +8,8 @@ import (
 // TestSelfAnsweringChainsSettle: designs whose event bindings answer
 // themselves with no time passing and no input. A form with nothing to
 // fill in completes as it shows; "Start again" on its own completion (or a
-// second such form's, each starting the other again) would start it again
+// second such form's, each starting the other again, or several bindings
+// of one completion starting it again) would start it again
 // for ever: the exported program spun at 135% CPU, and Play stopped after
 // 1000 messages. Neither side starts such a form again from an event (see
 // startsAgain), so both settle, and the program matches the core frame by
@@ -25,12 +26,16 @@ func TestSelfAnsweringChainsSettle(t *testing.T) {
 		{"id":"own","name":"Own","root":{"id":"r1","kind":"container","children":[`+notes("f")+`]},
 		 "keys":[{"id":"e1","name":"Again","event":{"path":"f","name":"completed"},"action":"widget","target":"f","verb":"reset"},
 		         {"id":"k1","name":"Key again","keys":["f2"],"action":"widget","target":"f","verb":"reset"}]},
+		{"id":"twice","name":"Twice","root":{"id":"r3","kind":"container","children":[`+notes("c")+`]},
+		 "keys":[{"id":"e4","name":"Again","event":{"path":"c","name":"completed"},"action":"widget","target":"c","verb":"reset"},
+		         {"id":"e5","name":"Again too","event":{"path":"c","name":"completed"},"action":"widget","target":"c","verb":"reset"},
+		         {"id":"e6","name":"And next","event":{"path":"c","name":"completed"},"action":"focusNext"}]},
 		{"id":"each","name":"Each other","root":{"id":"r2","kind":"container","children":[`+notes("a")+`,`+notes("b")+`]},
 		 "keys":[{"id":"e2","name":"A done","event":{"path":"a","name":"completed"},"action":"widget","target":"b","verb":"reset"},
 		         {"id":"e3","name":"B done","event":{"path":"b","name":"completed"},"action":"widget","target":"a","verb":"reset"}]}]}`)
 	// The core settles: a chain the executor had to cut off would be
 	// truncated.
-	for _, s := range []string{"own", "each"} {
+	for _, s := range []string{"own", "twice", "each"} {
 		app, err := NewApp(Builtin, d, s)
 		if err != nil {
 			t.Fatal(err)
@@ -42,7 +47,7 @@ func TestSelfAnsweringChainsSettle(t *testing.T) {
 		}
 	}
 	// The editor says so on the bindings whose Start again does nothing.
-	for screen, ids := range map[string][]string{"own": {"e1"}, "each": {"e2", "e3"}} {
+	for screen, ids := range map[string][]string{"own": {"e1"}, "twice": {"e4", "e5"}, "each": {"e2", "e3"}} {
 		r, err := Render(Builtin, d, RenderRequest{Screen: screen, Width: 80, Height: 24})
 		if err != nil {
 			t.Fatal(err)
@@ -64,5 +69,6 @@ func TestSelfAnsweringChainsSettle(t *testing.T) {
 	}
 	checkInvariant(t, d,
 		run{name: "own keys", start: "own", events: seq(resize(60, 20), keys("enter", "enter", "f2", "enter"), wait(100), keys("f2"))},
+		run{name: "twice", start: "twice", events: seq(resize(60, 20), keys("enter", "enter"), wait(100))},
 		run{name: "each keys", start: "each", events: seq(resize(60, 20), keys("tab", "enter", "enter"), wait(100))})
 }

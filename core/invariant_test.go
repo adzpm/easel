@@ -261,6 +261,9 @@ type run struct {
 	nodraw func() bool
 	// motion, when set, counts what the run's springs went through.
 	motion *motionStats
+	// longWaits are the places of the events that are the sweep's rare
+	// long waits (see TestInvariantSeeds).
+	longWaits map[int]bool
 }
 
 // drawSome skips a frame in four, at random.
@@ -1036,7 +1039,9 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 			stopped := false
 			ending := false
 			watch := watchForms(app, r.forms)
-			mwatch := watchMotion(app, r.motion)
+			// inWait is set while one of the sweep's long waits passes.
+			inWait := false
+			mwatch := watchMotion(app, r.motion, &inWait)
 			// The messages the commands gave, in the order they were given:
 			// wait is how many more inputs pass before a held reply arrives.
 			type pending struct {
@@ -1090,10 +1095,17 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 				}
 				if r.motion != nil && st.Typ == "timer.TimeoutMsg" {
 					r.motion.timeouts.Add(1)
+					if inWait {
+						r.motion.waitTimeouts.Add(1)
+					}
 				}
+				severalBefore := app.a.several
 				cmd := app.Send(msg)
 				watch()
 				mwatch()
+				if r.motion != nil {
+					r.motion.several.Add(int64(app.a.several - severalBefore))
+				}
 				if app.Crash != "" {
 					st.Crash = true
 					stopped = true
@@ -1184,7 +1196,7 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 			}
 			add(app.Init())
 			drain()
-			for _, ev := range r.events {
+			for i, ev := range r.events {
 				if stopped {
 					break
 				}
@@ -1192,7 +1204,9 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 					if _, err := app.Msgs(ev); err != nil {
 						t.Fatalf("%s: %v", r.name, err)
 					}
+					inWait = r.longWaits[i]
 					advance(app.Wait(ev))
+					inWait = false
 					continue
 				}
 				msgs, err := app.Msgs(ev)
@@ -1535,25 +1549,27 @@ func replyCaseLiteral(code string) bool {
 // flight, motions that came to rest and "came to rest" events fired.
 type motionStats struct {
 	frames, started, retargeted, rested, events atomic.Int64
-	// What long waits are for: springs of the slowest settings (frequency
-	// 3 or less) that came to rest inside a session, timers that timed
-	// out, and came-to-rest events at home and away after a flight of
-	// more than a second.
-	slowStarted, slowRested, timeouts, longHome, longAway atomic.Int64
+	// Springs of the slowest settings (frequency 3 or less) started and
+	// come to rest inside a session, and timers that timed out.
+	slowStarted, slowRested, timeouts atomic.Int64
+	// What happens inside the sweep's rare long waits: timers that time
+	// out, springs that come to rest.
+	waitTimeouts, waitRests atomic.Int64
+	// several counts the events that ran more than one binding.
+	several atomic.Int64
 }
 
 // springSeen is what a watch last saw of a spring.
 type springSeen struct {
 	moving bool
 	target float64
-	since  time.Duration // when its flight started, on the app's clock
 }
 
 // watchMotion returns a function that, called after each message, counts
 // in st what the app's springs went through since the last call: a spring
 // that starts moving, one given another target while it moves, one that
 // came to rest, and the "came to rest" event bindings that fired with it.
-func watchMotion(app *App, st *motionStats) func() {
+func watchMotion(app *App, st *motionStats, inWait *bool) func() {
 	seen := map[*motion.Motion]springSeen{}
 	return func() {
 		if st == nil {
@@ -1566,11 +1582,9 @@ func watchMotion(app *App, st *motionStats) func() {
 				if !ok {
 					was = springSeen{target: now.target}
 				}
-				now.since = was.since
 				switch {
 				case now.moving && !was.moving:
 					st.started.Add(1)
-					now.since = app.Now()
 					if mv.node.Motion.Frequency <= 3 {
 						st.slowStarted.Add(1)
 					}
@@ -1578,10 +1592,12 @@ func watchMotion(app *App, st *motionStats) func() {
 					st.retargeted.Add(1)
 				case !now.moving && was.moving:
 					st.rested.Add(1)
+					if inWait != nil && *inWait {
+						st.waitRests.Add(1)
+					}
 					if mv.node.Motion.Frequency <= 3 {
 						st.slowRested.Add(1)
 					}
-					long := app.Now()-was.since > time.Second
 					for _, e := range s.events {
 						if e.ev.trigger != onRest || e.b.b.Event.Path != mv.path {
 							continue
@@ -1589,12 +1605,6 @@ func watchMotion(app *App, st *motionStats) func() {
 						at, home := e.b.b.Event.At, mv.spring.AtHome()
 						if at == "" || at == doc.RestHome && home || at == doc.RestAway && !home {
 							st.events.Add(1)
-							switch {
-							case long && home:
-								st.longHome.Add(1)
-							case long:
-								st.longAway.Add(1)
-							}
 						}
 					}
 				}
