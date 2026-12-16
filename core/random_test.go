@@ -582,6 +582,12 @@ func (g *randomDoc) bindings(d *doc.Document) {
 				}
 				b := g.restBinding(d, s, actions)
 				b.Event = &doc.Event{Path: path, Name: doc.EventRest, At: where}
+				// Anywhere fires with at home and with away: a second
+				// binding that would race the first does nothing built in
+				// (see eventRace).
+				if eventRace(s.Keys, b) != "" {
+					b.Action, b.Target, b.Verb, b.Value = doc.ActionNone, "", "", nil
+				}
 				at := g.m().IntN(len(s.Keys) + 1)
 				s.Keys = append(s.Keys[:at], append([]*doc.Binding{b}, s.Keys[at:]...)...)
 			}
