@@ -646,7 +646,7 @@ func TestMotionAtRestDrawsTheDesign(t *testing.T) {
 }
 
 // TestOwnSpringRecipe applies the recipe for a spring of your own (the
-// README's, and the comment on ownSprings) to the six-module sample's
+// docs/EXPORT.md's, and the comment on ownSprings) to the six-module sample's
 // export, word for word: a field, a line in the constructor, the field
 // listed in ownSprings. Once the designed springs have come to rest, the
 // spring given a target and m.animate() reaches it, frame by frame, and the

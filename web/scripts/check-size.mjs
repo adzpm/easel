@@ -37,7 +37,7 @@ export const budget = { raw: 14.6 * MiB, gzip: 3.5 * MiB };
 // core, only for a design that has a Markdown block. The six-module sample
 // a first visit opens has two: since stage 4 a first visit loads it too,
 // the core first (the canvas draws, Markdown blocks show their source),
-// then the renderer (the README's known limits give the times). Stage 3
+// then the renderer (docs/KNOWN-LIMITS.md gives the times). Stage 3
 // measures 29.35 MiB raw, 6.71 MiB gzip.
 export const glamourBudget = { raw: 29.6 * MiB, gzip: 6.8 * MiB };
 
