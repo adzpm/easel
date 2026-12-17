@@ -40,11 +40,11 @@ unzip launch.zip && cd launch && go run .
 - **[Layout](docs/LAYOUT.md)**: rows and columns, text, lists, tables, trees,
   dividers, overlays and your own components, drawn by the real Lip Gloss and
   sized to hug, a fixed number of cells, or fill.
-- **Widgets and forms**: the Bubbles widgets, Huh forms with their checks,
+- **[Widgets and forms](docs/INTERACTIONS.md)**: the Bubbles widgets, Huh forms with their checks,
   and Markdown rendered by Glamour.
 - **[Interactions](docs/INTERACTIONS.md)**: key and event bindings, the
   focus order, and Harmonica springs that move a block.
-- **Play**: run a screen on the canvas, type into it, and watch its timers
+- **[Play](docs/INTERACTIONS.md)**: run a screen on the canvas, type into it, and watch its timers
   and springs.
 - **[Export Go](docs/EXPORT.md)**: a Bubble Tea project, one file per
   screen, gofmt-clean and lint-clean, that `go run .` starts as is.
@@ -96,7 +96,7 @@ go run ./cmd/easel export -o /tmp/mail core/testdata/samples/mail.json
 
 ## Documentation
 
-| | |
+| Page | What it covers |
 |---|---|
 | [How it works](docs/HOW-IT-WORKS.md) | what you build, and the core, the canvas and the generator behind it |
 | [The layout model](docs/LAYOUT.md) | each kind of block and the Lip Gloss it becomes |
