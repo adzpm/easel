@@ -1,0 +1,32 @@
+# Run it locally
+
+You need Go 1.27 and Node 24 or newer.
+
+```sh
+cd web
+npm ci
+npm run wasm     # build the Go core and the Markdown renderer to web/public/core/*.<hash>.wasm.gz
+npm run dev      # http://localhost:5173
+```
+
+Tests and checks:
+
+```sh
+go test ./...                    # core, codegen, the invariant
+EASEL_SHARD=2/4 go test ./core   # the second of four parts of the core's tests, as CI runs them
+golangci-lint run ./...
+cd web
+npm run check && npm run lint && npm test
+npm run build && npm run test:e2e   # browser tests, headless Chromium
+npm run perf                        # the editor on designs of 5000 to 19500 blocks
+npm run size                        # the size budgets of both wasm binaries
+```
+
+CI runs the core's tests with the race detector in four parts side by side: each test belongs to one part by a hash of its name, and the heavy tests (`splitTests` in `core/shard_test.go`) give each of their cases to one part and skip the others' as "runs in another shard"; a large document's sessions are split between a few cases. A last job (`cmd/shardcheck`) reads every part's `go test -json` output and fails unless every test `go test -list` lists ran in exactly one part and every case in exactly one, so a test the split does not see fails CI. Everything else in Go (vet, lint, the other packages with the race detector, the fuzzing) is one job; a change of documentation alone (Markdown at the top of the repository, `docs/`) runs none of them.
+
+The command-line tool renders and exports without the browser:
+
+```sh
+go run ./cmd/easel render -size 100x30 core/testdata/samples/mail.json
+go run ./cmd/easel export -o /tmp/mail core/testdata/samples/mail.json
+```
