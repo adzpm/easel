@@ -9,6 +9,7 @@
   <a href="docs"><img src="https://img.shields.io/badge/docs-read-EEEEFB?labelColor=1A1AC8&amp;style=flat-square" alt="Documentation"></a>
   <a href="https://github.com/adzpm/easel/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/adzpm/easel/ci.yml?label=ci&amp;labelColor=1A1AC8&amp;style=flat-square&amp;branch=main" alt="Build status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/adzpm/easel?color=EEEEFB&amp;label=license&amp;labelColor=1A1AC8&amp;style=flat-square" alt="License"></a>
+  <a href="https://adzpm.github.io/easel/"><img src="https://img.shields.io/badge/site-adzpm.github.io%2Feasel-EEEEFB?labelColor=1A1AC8&amp;style=flat-square" alt="site: adzpm.github.io/easel"></a>
 </p>
 
 easel lays out terminal screens in the browser with all six charm modules:
