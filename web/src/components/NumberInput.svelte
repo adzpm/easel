@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
-  import { fromAction } from 'svelte/attachments';
+  import { onDestroy, untrack } from 'svelte';
   import { readNumber, refusals, type NumberRule } from '../lib/numbers';
 
   /**
@@ -97,10 +96,15 @@
     typed(String(n));
   }
 
+  // An attachment, so that it runs again when autofocus turns on after the
+  // field is on the page. Only autofocus is tracked: focusing runs begin,
+  // which reads the value and the rule.
   function focus(el: HTMLInputElement) {
     if (autofocus) {
-      el.focus();
-      el.select();
+      untrack(() => {
+        el.focus();
+        el.select();
+      });
     }
   }
 </script>
@@ -116,7 +120,7 @@
   aria-label={label}
   aria-invalid={invalid}
   value={text}
-  {@attach fromAction(focus)}
+  {@attach focus}
   onfocus={begin}
   oninput={(e) => typed(e.currentTarget.value)}
   onblur={() => started && leave()}
