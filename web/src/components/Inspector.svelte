@@ -166,12 +166,12 @@
 
     <div class="groups">
       {#if parts.length}
-        {@const word = parts.length === 1 ? parts[0].label + 's' : 'Fields'}
+        {const word = $derived(parts.length === 1 ? parts[0].label + 's' : 'Fields')}
         <section class="group parts" aria-label={word}>
           <h3 class="section-title">{word}</h3>
           <ol class="part-list">
             {#each place.node.children ?? [] as c (c.id)}
-              {@const ck = editor.kind(c.kind)}
+              {const ck = $derived(editor.kind(c.kind))}
               <li>
                 <button class="ghost part" onclick={() => editor.select(c.id)}
                   ><span class="icon mono" aria-hidden="true">{ck?.icon}</span>{nodeLabel(editor.doc, c, ck)}<span class="dim">{ck?.label}</span></button
@@ -216,11 +216,11 @@
         </p>
       {/if}
       {#each groups as g (g.name)}
-        {@const flags = g.name === 'Style' ? g.specs.filter((s) => s.type === 'bool') : []}
+        {const flags = $derived(g.name === 'Style' ? g.specs.filter((s) => s.type === 'bool') : [])}
         <section class="group">
           <h3 class="section-title">{g.name}</h3>
           {#each g.specs.filter((s) => !flags.includes(s)) as spec, i (spec.name)}
-            <div class="row" class:wide={spec.type === 'text' || spec.type === 'sides' || spec.type === 'list'} title={spec.help}>
+            <div class={['row', { wide: spec.type === 'text' || spec.type === 'sides' || spec.type === 'list' }]} title={spec.help}>
               <label for="prop-{spec.name}">{spec.label}</label>
               <div class="control">
                 <Field
@@ -275,7 +275,7 @@
             <h3 class="section-title">Focus order</h3>
             <ol class="focus-order">
               {#each focusOrder as f, i (f.path)}
-                <li data-focus={f.path} class:hidden={f.hidden} class:current={playing === f.path} aria-current={playing === f.path ? 'true' : undefined}>
+                <li data-focus={f.path} class={{ hidden: f.hidden, current: playing === f.path }} aria-current={playing === f.path ? 'true' : undefined}>
                   <span class="n mono">{i + 1}</span>
                   <span class="flabel" title={f.overlay ? `In the overlay ${f.overlay}${f.hidden ? ', hidden at start: it takes the keyboard once shown' : ''}` : undefined}
                     >{f.label}{#if f.overlay}<span class="in">&nbsp;· {f.overlay}{f.hidden ? ' (hidden)' : ''}</span>{/if}</span
@@ -320,8 +320,7 @@
           <label for="doc-module">Go module</label>
           <input
             id="doc-module"
-            class="mono"
-            class:invalid={!!moduleError}
+            class={['mono', { invalid: !!moduleError }]}
             placeholder="from the name"
             value={editor.doc.module ?? ''}
             spellcheck="false"

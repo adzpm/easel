@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import NumberInput from './NumberInput.svelte';
   import { SIZE_PRESETS, type Editor } from '../lib/editor.svelte';
   import { MOD } from '../lib/files';
@@ -36,13 +37,13 @@
   <header class="bar">
     <nav class="tabs" aria-label="Screens">
       {#each editor.doc.screens as s (s.id)}
-        {@const current = editor.target.type === 'screen' && editor.target.id === s.id}
+        {const current = $derived(editor.target.type === 'screen' && editor.target.id === s.id)}
         {#if editor.renaming === s.id}
           <input
             class="tab-input"
             value={s.name}
             aria-label="Screen name"
-            use:focusSelect
+            {@attach fromAction(focusSelect)}
             onkeydown={(e) => {
               if (e.key === 'Enter') commitScreenName(s.id, e.currentTarget.value);
               if (e.key === 'Escape') editor.renaming = null;
@@ -52,8 +53,7 @@
           />
         {:else}
           <button
-            class="tab"
-            class:current
+            class={['tab', { current }]}
             data-screen={s.id}
             onclick={() => editor.show({ type: 'screen', id: s.id })}
             ondblclick={() => (editor.renaming = s.id)}
@@ -70,13 +70,12 @@
     <div class="sizes" role="group" aria-label="Terminal size">
       {#each SIZE_PRESETS as p (p.label)}
         <button
-          class="seg"
-          class:on={editor.size.w === p.w && editor.size.h === p.h}
+          class={['seg', { on: editor.size.w === p.w && editor.size.h === p.h }]}
           onclick={() => editor.setSize(p.w, p.h)}
           title="Preview at {p.w} columns by {p.h} rows">{p.label}</button
         >
       {/each}
-      <span class="custom" class:on={custom}>
+      <span class={['custom', { on: custom }]}>
         <NumberInput label="Columns" value={editor.size.w} rule={{ what: 'The terminal width', min: 1, max: 1000, whole: true }} onvalue={(v) => editor.setSize(v, editor.size.h)} />
         <span>×</span>
         <NumberInput label="Rows" value={editor.size.h} rule={{ what: 'The terminal height', min: 1, max: 1000, whole: true }} onvalue={(v) => editor.setSize(editor.size.w, v)} />
@@ -90,15 +89,14 @@
     </div>
 
     <button
-      class="play"
-      class:on={!!editor.play}
+      class={['play', { on: !!editor.play }]}
       aria-pressed={!!editor.play}
       disabled={editor.target.type !== 'screen'}
       title={editor.play ? 'Back to the design ({MOD}.)' : 'Run the screen: type into it, press its keys ({MOD}.)'}
       onclick={() => (editor.play ? editor.stopPlay() : editor.startPlay())}>{editor.play ? '■ Stop' : '▶ Play'}</button
     >
 
-    <button class="export" class:on={editor.exportOpen} onclick={() => editor.toggleExport()} title="Show the Go code ({MOD}E)">
+    <button class={['export', { on: editor.exportOpen }]} onclick={() => editor.toggleExport()} title="Show the Go code ({MOD}E)">
       Export Go
     </button>
   </header>
@@ -138,7 +136,7 @@
       <ExportSheet {editor} />
     {/if}
     {#if editor.status}
-      <div class="status {editor.status.tone}" class:visible={statusVisible} role="status" aria-live="polite">{editor.status.text}</div>
+      <div class={['status', editor.status.tone, { visible: statusVisible }]} role="status" aria-live="polite">{editor.status.text}</div>
     {/if}
     {#if editor.markdown?.state === 'loading'}
       <div class="module-note" role="status" data-testid="markdown-loading">Loading the Markdown renderer…</div>

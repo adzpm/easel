@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import type { ListItem, PropSpec, PropValue, Size, SizeMode } from '../lib/types';
   import { docColor, PALETTE, validColor } from '../lib/colors';
   import ListField from './ListField.svelte';
@@ -48,7 +49,7 @@
 {#if spec.type === 'list'}
   <ListField {spec} value={value as ListItem[]} onchange={(v, typing) => onchange(v, typing)} {columns} />
 {:else if spec.type === 'string'}
-  <input {id} type="text" value={value as string} spellcheck="false" use:focus oninput={(e) => onchange(e.currentTarget.value, 'text')} />
+  <input {id} type="text" value={value as string} spellcheck="false" {@attach fromAction(focus)} oninput={(e) => onchange(e.currentTarget.value, 'text')} />
 {:else if spec.type === 'text'}
   <textarea
     {id}
@@ -56,7 +57,7 @@
     rows={Math.min(8, Math.max(2, String(value).split('\n').length))}
     value={value as string}
     spellcheck="false"
-    use:focus
+    {@attach fromAction(focus)}
     oninput={(e) => onchange(e.currentTarget.value, 'text')}
   ></textarea>
 {:else if spec.type === 'int'}
@@ -73,7 +74,7 @@
 {:else if spec.type === 'enum' && segmented}
   <div class="seg" role="radiogroup" aria-label={spec.label}>
     {#each spec.options ?? [] as o (o.value)}
-      <button role="radio" aria-checked={value === o.value} class:on={value === o.value} onclick={() => onchange(o.value)}>{o.label}</button>
+      <button role="radio" aria-checked={value === o.value} class={{ on: value === o.value }} onclick={() => onchange(o.value)}>{o.label}</button>
     {/each}
   </div>
 {:else if spec.type === 'enum'}
@@ -91,8 +92,7 @@
 {:else if spec.type === 'color'}
   <div class="color">
     <button
-      class="swatch"
-      class:empty={!docColor(color)}
+      class={['swatch', { empty: !docColor(color) }]}
       style:--c={docColor(color) ?? 'transparent'}
       aria-label="Pick a color"
       aria-expanded={paletteOpen}
@@ -101,8 +101,7 @@
     <input
       {id}
       type="text"
-      class="mono"
-      class:invalid={!validColor(colorDraft)}
+      class={['mono', { invalid: !validColor(colorDraft) }]}
       placeholder={spec.help?.startsWith('Empty inherits') ? 'inherit' : spec.help?.startsWith('Empty keeps') ? 'default' : 'none'}
       value={colorDraft}
       spellcheck="false"
@@ -118,7 +117,7 @@
   {#if paletteOpen}
     <div class="palette" role="listbox" aria-label="Colors">
       {#each quickColors as c, i (i)}
-        {@const v = i < 16 ? String(i) : c}
+        {const v = $derived(i < 16 ? String(i) : c)}
         <button
           class="chip"
           role="option"
@@ -160,7 +159,7 @@
     {#each [0, 1, 2, 3] as i (i)}
       <button
         aria-pressed={edges[i]}
-        class:on={edges[i]}
+        class={{ on: edges[i] }}
         title={sideNames[i]}
         onclick={() => {
           const next = [...edges];
@@ -177,7 +176,7 @@
         <button
           role="radio"
           aria-checked={size.mode === m}
-          class:on={size.mode === m}
+          class={{ on: size.mode === m }}
           onclick={() => onchange(m === 'fixed' ? { mode: 'fixed', value: size.value ?? 20 } : { mode: m })}
           >{m === 'hug' ? 'Hug' : m === 'fixed' ? 'Fixed' : 'Fill'}</button
         >

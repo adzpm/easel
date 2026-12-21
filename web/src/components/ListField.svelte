@@ -66,13 +66,13 @@
   const noun = $derived((spec.item ?? 'Item').toLowerCase());
 </script>
 
-<div class="list" class:grid={!!spec.follows} class:scroll={!!spec.follows && fields.length > 5} role="group" aria-label={spec.label} style="--cols: {fields.length}">
+<div class={['list', { grid: !!spec.follows, scroll: !!spec.follows && fields.length > 5 }]} role="group" aria-label={spec.label} style="--cols: {fields.length}">
   <!-- Column titles, over the cells they name, once a list has items of
        more than one field (an option's label, value and whether it is
        selected). -->
   {#if fields.length > 1 && items.length > 0}
     <div class="item head" aria-hidden="true">
-      {#each fields as f, j (f.name)}<span class={f.type} class:first={j === 0 && !spec.follows}>{f.label}</span>{/each}
+      {#each fields as f, j (f.name)}<span class={[f.type, { first: j === 0 && !spec.follows }]}>{f.label}</span>{/each}
     </div>
   {/if}
   {#each items as item, i (i)}
@@ -97,7 +97,7 @@
         {:else}
           <input
             type="text"
-            class:first={j === 0 && !spec.follows}
+            class={{ first: j === 0 && !spec.follows }}
             title={String(item[f.name] ?? '')}
             aria-label="{f.label} {i + 1}"
             placeholder={spec.follows ? '' : f.label}
