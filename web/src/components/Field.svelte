@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { fromAction } from 'svelte/attachments';
+  import { untrack } from 'svelte';
   import type { ListItem, PropSpec, PropValue, Size, SizeMode } from '../lib/types';
   import { docColor, PALETTE, validColor } from '../lib/colors';
   import ListField from './ListField.svelte';
@@ -26,10 +26,15 @@
   const id = $derived('prop-' + spec.name);
   let paletteOpen = $state(false);
 
+  // An attachment, so that it runs again when autofocus turns on after the
+  // field is on the page (a double-click on the canvas: its first click has
+  // already shown the field). Only autofocus is tracked.
   function focus(el: HTMLElement) {
     if (autofocus) {
-      el.focus();
-      if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) el.select();
+      untrack(() => {
+        el.focus();
+        if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) el.select();
+      });
     }
   }
 
@@ -49,7 +54,7 @@
 {#if spec.type === 'list'}
   <ListField {spec} value={value as ListItem[]} onchange={(v, typing) => onchange(v, typing)} {columns} />
 {:else if spec.type === 'string'}
-  <input {id} type="text" value={value as string} spellcheck="false" {@attach fromAction(focus)} oninput={(e) => onchange(e.currentTarget.value, 'text')} />
+  <input {id} type="text" value={value as string} spellcheck="false" {@attach focus} oninput={(e) => onchange(e.currentTarget.value, 'text')} />
 {:else if spec.type === 'text'}
   <textarea
     {id}
@@ -57,7 +62,7 @@
     rows={Math.min(8, Math.max(2, String(value).split('\n').length))}
     value={value as string}
     spellcheck="false"
-    {@attach fromAction(focus)}
+    {@attach focus}
     oninput={(e) => onchange(e.currentTarget.value, 'text')}
   ></textarea>
 {:else if spec.type === 'int'}
