@@ -13,6 +13,9 @@ env:
   # 0.35.0 were hijacked. Trivy v0.77.0 and trivy-action v0.36.0 are
   # post-incident immutable releases; v0.36.0 pins setup-trivy v0.2.6 by SHA.
   TRIVY_VERSION: "v0.77.0"
+  # The modules every exported project requires (core/exportdeps), which
+  # Trivy does not find by their file name.
+  TRIVY_FILE_PATTERNS: 'gomod:core/exportdeps/require\.txt'
 
 permissions:
   contents: read
