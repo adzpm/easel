@@ -1,6 +1,6 @@
 # Run it locally
 
-You need Go 1.27 and Node 24 or newer.
+You need Go 1.27 and Node 26 or newer.
 
 ```sh
 cd web

@@ -15,6 +15,9 @@ import (
 	"sort"
 	"strings"
 
+	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/semver"
+
 	"github.com/adzpm/easel/core"
 )
 
@@ -61,6 +64,9 @@ func run() error {
 		}
 	}
 	if err := goCmd(dir, "mod", "tidy"); err != nil {
+		return err
+	}
+	if err := matchRepository(dir); err != nil {
 		return err
 	}
 	mod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
@@ -257,6 +263,49 @@ func goSourcePackages() ([]string, error) {
 	})
 	sort.Strings(pkgs)
 	return pkgs, err
+}
+
+// matchRepository raises every module the export in dir requires to the
+// version the repository selects, when that is newer, and tidies again,
+// until none is left behind: the canvas renders with the repository's
+// modules (TestExportDepsMatchCore), so an export builds with the same, not
+// with the older ones its charm modules ask for.
+func matchRepository(dir string) error {
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Path}} {{.Version}}", "all").Output()
+	if err != nil {
+		return fmt.Errorf("go list -m all: %w", err)
+	}
+	repo := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if f := strings.Fields(line); len(f) == 2 {
+			repo[f[0]] = f[1]
+		}
+	}
+	for {
+		b, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+		if err != nil {
+			return err
+		}
+		f, err := modfile.ParseLax("go.mod", b, nil)
+		if err != nil {
+			return err
+		}
+		var raise []string
+		for _, r := range f.Require {
+			if v, ok := repo[r.Mod.Path]; ok && semver.Compare(v, r.Mod.Version) > 0 {
+				raise = append(raise, r.Mod.Path+"@"+v)
+			}
+		}
+		if len(raise) == 0 {
+			return nil
+		}
+		if err := goCmd(dir, append([]string{"get"}, raise...)...); err != nil {
+			return err
+		}
+		if err := goCmd(dir, "mod", "tidy"); err != nil {
+			return err
+		}
+	}
 }
 
 // moduleVersions returns module@version for the given modules as the
