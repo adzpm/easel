@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import { fromAction } from 'svelte/attachments';
   import { readNumber, refusals, type NumberRule } from '../lib/numbers';
 
   /**
@@ -115,7 +116,7 @@
   aria-label={label}
   aria-invalid={invalid}
   value={text}
-  use:focus
+  {@attach fromAction(focus)}
   onfocus={begin}
   oninput={(e) => typed(e.currentTarget.value)}
   onblur={() => started && leave()}

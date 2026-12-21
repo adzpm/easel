@@ -71,7 +71,7 @@
     <div class="body">
       <nav aria-label="Files">
         {#each files as f (f.path)}
-          <button class="file mono" class:on={f === file} onclick={() => (current = f.path)}>{f.path}</button>
+          <button class={['file mono', { on: f === file }]} onclick={() => (current = f.path)}>{f.path}</button>
         {/each}
         <p class="hint">
           Unzip and run <code>go run .</code>{#if generated.ok.screens.length > 1}, or <code>go run . -screen {generated.ok.screens[1].flag}</code>{/if}. Plain Bubble Tea

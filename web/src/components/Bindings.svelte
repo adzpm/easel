@@ -162,11 +162,11 @@
 
 <ul class="bindings" aria-label={scope === 'app' ? 'App keys' : 'Screen keys'}>
   {#each bindings as b (b.id)}
-    {@const open = editor.openBinding === b.id}
-    {@const why = hint(b)}
+    {const open = $derived(editor.openBinding === b.id)}
+    {const why = $derived(hint(b))}
     <!-- Why this binding cannot leave the screen: another of its event does. -->
-    {@const leaving = b.event ? editor.eventRace(scope, b.id, { action: 'quit' }) : ''}
-    <li class="binding" class:open data-binding={b.id}>
+    {const leaving = $derived(b.event ? editor.eventRace(scope, b.id, { action: 'quit' }) : '')}
+    <li class={['binding', { open }]} data-binding={b.id}>
       <button
         class="row"
         aria-expanded={open}
@@ -177,7 +177,7 @@
         <span class="bn">{b.name || (b.event ? 'Event' : 'Key')}</span>
         <span class="ks">
           {#if b.event}
-            {@const ev = eventOf(b)}
+            {const ev = $derived(eventOf(b))}
             <span class="chip ev" title={ev?.event.help}
               >{ev ? `${ev.label}: ${ev.event.label.toLowerCase()}${b.event.at ? ' ' + REST_AT.find((x) => x.value === b.event?.at)?.label : ''}` : '?'}</span
             >
@@ -246,8 +246,7 @@
               >
             {/each}
             <button
-              class="ghost add-key"
-              class:on={recording === b.id}
+              class={['ghost add-key', { on: recording === b.id }]}
               aria-label="Add a key to {name(b)}"
               title="Click, then press the key"
               onclick={() => (recording = recording === b.id ? null : b.id)}
@@ -318,7 +317,7 @@
               {/if}
             </div>
           {:else if b.action === 'widget' && verbOf(b)?.verb.value}
-            {@const vv = verbOf(b)!.verb.value!}
+            {const vv = $derived(verbOf(b)!.verb.value!)}
             <div class="line">
               <NumberInput
                 class="num mono"

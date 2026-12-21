@@ -16,7 +16,7 @@
     "size": "node scripts/check-size.mjs"
   },
   "dependencies": {
-    "svelte": "5.61.1"
+    "svelte": "5.63.0"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

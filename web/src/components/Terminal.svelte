@@ -399,8 +399,7 @@
       <!-- The canvas is a terminal: in Play mode it takes the keyboard like one. -->
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
       <div
-        class="stage"
-        class:playing
+        class={['stage', { playing }]}
         bind:this={stage}
         tabindex={playing ? 0 : -1}
         data-playing={playing ? '' : undefined}
@@ -450,7 +449,7 @@
         {#if indicator}
           <div class="drop-area" style={px(indicator.area)}></div>
           {#if indicator.line}
-            {@const l = indicator.line}
+            {const l = $derived(indicator.line)}
             <div
               class="drop-line"
               data-testid="drop-line"

@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { fromAction } from 'svelte/attachments';
   import type { DragItem, DropTarget, Editor } from '../lib/editor.svelte';
   import { canHold, findNode, isAncestor, nodeLabel } from '../lib/doc';
-  import { pressToDrag } from './drag';
+  import { pressToDrag, type PressToDrag } from './drag';
 
   let { editor }: { editor: Editor } = $props();
 
@@ -156,13 +157,20 @@
   <div class="tree" role="tree" aria-label="Layer tree" bind:this={list} bind:clientHeight={viewHeight} onscroll={(e) => (scrollTop = e.currentTarget.scrollTop)}>
     <div style="height: {first * ROW}px" aria-hidden="true"></div>
     {#each shown as { node, depth, size, pos } (node.id)}
-      {@const kind = editor.kind(node.kind)}
-      {@const hasKids = !!node.children?.length}
+      {const kind = $derived(editor.kind(node.kind))}
+      {const hasKids = $derived(!!node.children?.length)}
       {#if drop && drop.id === node.id && drop.pos === 'before'}
         <div class="line" style="--depth: {drop.depth}" aria-hidden="true"></div>
       {/if}
       <div
-        class="row"
+        class={[
+          'row',
+          {
+            selected: editor.selection === node.id,
+            'drop-inside': drop?.id === node.id && drop.pos === 'inside',
+            dragged: editor.drag?.item.type === 'move' && editor.drag.item.id === node.id,
+          },
+        ]}
         role="treeitem"
         aria-selected={editor.selection === node.id}
         aria-expanded={hasKids ? !editor.collapsed[node.id] : undefined}
@@ -172,16 +180,13 @@
         tabindex="-1"
         data-id={node.id}
         data-depth={depth}
-        class:selected={editor.selection === node.id}
-        class:drop-inside={drop?.id === node.id && drop.pos === 'inside'}
-        class:dragged={editor.drag?.item.type === 'move' && editor.drag.item.id === node.id}
         style="--depth: {depth}"
-        use:pressToDrag={{
+        {@attach fromAction(pressToDrag, (): PressToDrag => ({
           editor,
           item: { type: 'move', id: node.id },
           label: nodeLabel(editor.doc, node, kind),
           onClick: () => editor.select(node.id),
-        }}
+        }))}
         ondblclick={() => (editor.renaming = node.id)}
       >
         {#if hasKids}
@@ -203,7 +208,7 @@
             class="rename"
             value={node.name ?? ''}
             placeholder={nodeLabel(editor.doc, { ...node, name: undefined }, kind)}
-            use:focusSelect
+            {@attach fromAction(focusSelect)}
             onpointerdown={(e) => e.stopPropagation()}
             onkeydown={(e) => {
               if (e.key === 'Enter') commitRename(node.id, e.currentTarget.value);
@@ -213,7 +218,7 @@
             onblur={(e) => commitRename(node.id, e.currentTarget.value)}
           />
         {:else}
-          <span class="label" class:unnamed={!node.name}>{nodeLabel(editor.doc, node, kind)}</span>
+          <span class={['label', { unnamed: !node.name }]}>{nodeLabel(editor.doc, node, kind)}</span>
         {/if}
         {#if overlayIds.has(node.id)}<span class="tag">overlay</span>{/if}
         {#if depth === 0 && !overlayIds.has(node.id)}<span class="tag">root</span>{/if}

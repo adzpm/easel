@@ -230,7 +230,7 @@
 {#if editor?.recovery}
   <Recovery {editor} />
 {:else if editor}
-  <main class="app" class:dragging={!!editor.drag}>
+  <main class={['app', { dragging: !!editor.drag }]}>
     <Sidebar {editor} />
     <Workspace {editor} />
     <Inspector {editor} />

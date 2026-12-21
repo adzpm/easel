@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import type { Editor } from '../lib/editor.svelte';
   import { MOD, pickFile } from '../lib/files';
   import { instancesOf } from '../lib/doc';
   import Layers from './Layers.svelte';
-  import { pressToDrag } from './drag';
+  import { pressToDrag, type PressToDrag } from './drag';
 
   let { editor }: { editor: Editor } = $props();
 
@@ -60,7 +61,7 @@
           class="tile"
           data-kind={k.name}
           title="{k.description} Drag it onto the canvas, or click to add it to the selection."
-          use:pressToDrag={{ editor, item: { type: 'new', kind: k.name }, label: k.label, onClick: () => editor.add({ type: 'new', kind: k.name }) }}
+          {@attach fromAction(pressToDrag, (): PressToDrag => ({ editor, item: { type: 'new', kind: k.name }, label: k.label, onClick: () => editor.add({ type: 'new', kind: k.name }) }))}
         >
           <span class="glyph mono" aria-hidden="true">{k.icon}</span>
           <span>{k.label}</span>
@@ -77,13 +78,13 @@
     {:else}
       <ul>
         {#each components as c (c.id)}
-          {@const uses = instancesOf(editor.doc, c.id).length}
-          <li class:current={editor.target.type === 'component' && editor.target.id === c.id}>
+          {const uses = $derived(instancesOf(editor.doc, c.id).length)}
+          <li class={{ current: editor.target.type === 'component' && editor.target.id === c.id }}>
             <button
               class="comp"
               data-component={c.id}
               title="Drag to place it. Click to edit it: every copy follows."
-              use:pressToDrag={{ editor, item: { type: 'instance', component: c.id }, label: c.name, onClick: () => editor.show({ type: 'component', id: c.id }) }}
+              {@attach fromAction(pressToDrag, (): PressToDrag => ({ editor, item: { type: 'instance', component: c.id }, label: c.name, onClick: () => editor.show({ type: 'component', id: c.id }) }))}
             >
               <span class="glyph mono" aria-hidden="true">◇</span>
               <span class="name">{c.name}</span>
