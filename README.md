@@ -6,10 +6,13 @@
     <img src=".github/assets/banner-light.svg" width="830" alt="easel: Design terminal UIs in the browser, export Go">
   </picture>
   <br>
-  <a href="docs"><img src="https://img.shields.io/badge/docs-read-EEEEFB?labelColor=1A1AC8&amp;style=flat-square" alt="Documentation"></a>
-  <a href="https://github.com/adzpm/easel/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/adzpm/easel/ci.yml?label=ci&amp;labelColor=1A1AC8&amp;style=flat-square&amp;branch=main" alt="Build status"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/adzpm/easel?color=EEEEFB&amp;label=license&amp;labelColor=1A1AC8&amp;style=flat-square" alt="License"></a>
-  <a href="https://adzpm.github.io/easel/"><img src="https://img.shields.io/badge/site-adzpm.github.io%2Feasel-EEEEFB?labelColor=1A1AC8&amp;style=flat-square" alt="site: adzpm.github.io/easel"></a>
+  <a href="https://github.com/topics/go"><img src="https://img.shields.io/badge/Go-BE123C?style=flat" alt="Go"></a>
+  <a href="https://github.com/topics/webassembly"><img src="https://img.shields.io/badge/Wasm-BE123C?style=flat" alt="Wasm"></a>
+  <a href="https://github.com/topics/web"><img src="https://img.shields.io/badge/Web-BE123C?style=flat" alt="Web"></a>
+  <a href="docs"><img src="https://img.shields.io/badge/docs-1A1AC8?style=flat" alt="Documentation"></a>
+  <a href="https://github.com/adzpm/easel/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/adzpm/easel/ci.yml?label=ci&amp;labelColor=1A1AC8&amp;style=flat&amp;branch=main" alt="Build status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/adzpm/easel?color=EEEEFB&amp;label=license&amp;labelColor=1A1AC8&amp;style=flat" alt="License"></a>
+  <a href="https://adzpm.github.io/easel/"><img src="https://img.shields.io/badge/site-adzpm.github.io%2Feasel-EEEEFB?labelColor=1A1AC8&amp;style=flat" alt="site: adzpm.github.io/easel"></a>
 </p>
 
 easel lays out terminal screens in the browser with all six charm modules:
@@ -127,4 +130,4 @@ and a word on what you saw are enough.
 
 ---
 
-<a href="https://adz.pm"><img src=".github/assets/footer.svg" alt="adzpm · adz.pm"></a>
+[adz.pm](https://adz.pm)
