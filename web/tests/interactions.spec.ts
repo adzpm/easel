@@ -257,7 +257,7 @@ test('export a design with widgets and bindings: it vets and builds', async ({ p
   await expect(code).toContainText('input textinput.Model');
   await expect(code).toContainText('m.help.View(appKeys)');
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download .zip' }).click()]);
-  const dir = mkdtempSync(join(tmpdir(), 'easel-export-'));
+  const dir = mkdtempSync(join(tmpdir(), 'parfait-export-'));
   const zipPath = join(dir, 'export.zip');
   await download.saveAs(zipPath);
   execFileSync('unzip', ['-q', zipPath, '-d', dir]);

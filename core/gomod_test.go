@@ -52,7 +52,7 @@ func TestExportDepsMatchCore(t *testing.T) {
 // can import, drawn at random (with Bubble Tea, which every export
 // imports), and checks that go mod tidy changes nothing: the exports' files
 // are computed from what tidy keeps for each package alone, and this checks
-// that the sum holds for sets as well. EASEL_TIDY_SETS sets how many.
+// that the sum holds for sets as well. PARFAIT_TIDY_SETS sets how many.
 func TestGoModIsTidy(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs go mod tidy")
@@ -60,7 +60,7 @@ func TestGoModIsTidy(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("no go command")
 	}
-	n, _ := strconv.Atoi(os.Getenv("EASEL_TIDY_SETS"))
+	n, _ := strconv.Atoi(os.Getenv("PARFAIT_TIDY_SETS"))
 	if n == 0 {
 		n = 64
 	}

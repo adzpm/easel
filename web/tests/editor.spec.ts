@@ -11,7 +11,7 @@ test.beforeEach(async ({ page }) => {
 
 test('the starter screen renders on the canvas', async ({ page }) => {
   const text = await screenText(page);
-  expect(text).toContain('Hello from easel');
+  expect(text).toContain('Hello from parfait');
   expect(text).toContain('q quit');
   await expect(stage(page)).toHaveAttribute('data-cols', '80');
   await expect(stage(page)).toHaveAttribute('data-rows', '24');
@@ -44,7 +44,7 @@ test('nest a block in a new container', async ({ page }) => {
 });
 
 test('edit a property and see the canvas follow', async ({ page }) => {
-  await clickText(page, 'Hello from easel');
+  await clickText(page, 'Hello from parfait');
   await expect(page.locator('.inspector .name')).toHaveValue('Title');
   const field = page.locator('#prop-text');
   await field.click();
@@ -60,19 +60,19 @@ test('edit a property and see the canvas follow', async ({ page }) => {
   await page.keyboard.press('ControlOrMeta+Z');
   await page.keyboard.press('ControlOrMeta+Z');
   await page.keyboard.press('ControlOrMeta+Z');
-  await expect.poll(() => screenText(page)).toContain('Hello from easel');
+  await expect.poll(() => screenText(page)).toContain('Hello from parfait');
 });
 
 test('resize a block in whole cells with the handle', async ({ page }) => {
-  await clickText(page, 'Hello from easel');
+  await clickText(page, 'Hello from parfait');
   const handle = page.locator('[data-handle=e]');
   await expect(handle).toBeVisible();
   const { w } = await cellSize(page);
   const from = await center(handle);
   await drag(page, from, { x: from.x + 10 * w + 2, y: from.y });
   await expect(page.getByRole('radio', { name: 'Fixed' }).first()).toHaveAttribute('aria-checked', 'true');
-  await expect(page.locator('input[aria-label="Width in cells"]')).toHaveValue('26');
-  await expect(page.getByTestId('selection-size')).toContainText('26×1');
+  await expect(page.locator('input[aria-label="Width in cells"]')).toHaveValue('28');
+  await expect(page.getByTestId('selection-size')).toContainText('28×1');
   // The bottom handle sets a fixed height.
   const s = await center(page.locator('[data-handle=s]'));
   const { h } = await cellSize(page);
@@ -81,11 +81,11 @@ test('resize a block in whole cells with the handle', async ({ page }) => {
 });
 
 test('copy, paste, undo and redo with the keyboard', async ({ page }) => {
-  await clickText(page, 'Hello from easel');
+  await clickText(page, 'Hello from parfait');
   await page.keyboard.press('ControlOrMeta+C');
   await page.keyboard.press('ControlOrMeta+V');
   await expect(layer(page, 'Title')).toHaveCount(2);
-  expect((await screenText(page)).match(/Hello from easel/g)).toHaveLength(2);
+  expect((await screenText(page)).match(/Hello from parfait/g)).toHaveLength(2);
   await page.keyboard.press('ControlOrMeta+Z');
   await expect(layer(page, 'Title')).toHaveCount(1);
   await page.keyboard.press('ControlOrMeta+Shift+Z');
@@ -121,12 +121,12 @@ test('move through the layers with the arrow keys and rename', async ({ page }) 
 test('reorder and reparent by dragging in the layer tree', async ({ page }) => {
   await drag(page, await center(layer(page, 'Help')), { ...(await center(layer(page, 'Title'))), y: (await layer(page, 'Title').boundingBox())!.y + 3 });
   expect(await layerLabels(page)).toEqual(['App', 'Help', 'Title', 'Intro', 'Spacer']);
-  expect((await find(page, 'q quit')).row).toBeLessThan((await find(page, 'Hello from easel')).row);
+  expect((await find(page, 'q quit')).row).toBeLessThan((await find(page, 'Hello from parfait')).row);
 });
 
 test('move a block on the canvas by dragging it', async ({ page }) => {
   const help = await find(page, 'q quit');
-  const title = await find(page, 'Hello from easel');
+  const title = await find(page, 'Hello from parfait');
   // Dropped on the lower half of the title, it lands right after it.
   await drag(page, await cell(page, help.col + 1, help.row), await cell(page, title.col + 4, title.row));
   expect(await layerLabels(page)).toEqual(['App', 'Title', 'Help', 'Intro', 'Spacer']);
@@ -149,7 +149,7 @@ test('switch the preview size', async ({ page }) => {
 });
 
 test('make a component, place it, edit it and detach a copy', async ({ page }) => {
-  await clickText(page, 'Hello from easel');
+  await clickText(page, 'Hello from parfait');
   await page.keyboard.press('ControlOrMeta+Alt+KeyK');
   const comp = page.locator('.comp', { hasText: 'Title' });
   await expect(comp).toBeVisible();
@@ -174,7 +174,7 @@ test('make a component, place it, edit it and detach a copy', async ({ page }) =
 });
 
 test('wrap, unwrap and add an overlay', async ({ page }) => {
-  await clickText(page, 'Hello from easel');
+  await clickText(page, 'Hello from parfait');
   await page.keyboard.press('ControlOrMeta+G');
   await expect(layer(page, 'Column')).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('ControlOrMeta+Shift+G');
@@ -189,7 +189,7 @@ test('export the Go code: copy, download, and it builds', async ({ page }, testI
   await page.getByRole('button', { name: 'Export Go' }).click();
   const code = page.getByTestId('code');
   await expect(code).toContainText('func (m mainModel) View() string');
-  await expect(code).toContainText('"Hello from easel"');
+  await expect(code).toContainText('"Hello from parfait"');
   await page.getByRole('button', { name: 'Copy file' }).click();
   await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('package main');
@@ -198,7 +198,7 @@ test('export the Go code: copy, download, and it builds', async ({ page }, testI
 
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download .zip' }).click()]);
   expect(download.suggestedFilename()).toBe('my-app.zip');
-  const dir = mkdtempSync(join(tmpdir(), 'easel-export-'));
+  const dir = mkdtempSync(join(tmpdir(), 'parfait-export-'));
   const zipPath = join(dir, 'export.zip');
   await download.saveAs(zipPath);
   execFileSync('unzip', ['-q', zipPath, '-d', dir]);
@@ -218,20 +218,20 @@ test('export the Go code: copy, download, and it builds', async ({ page }, testI
 });
 
 test('save the design and open it again', async ({ page }) => {
-  await clickText(page, 'Hello from easel');
+  await clickText(page, 'Hello from parfait');
   await page.locator('#prop-text').fill('Saved title');
   await page.locator('#prop-text').blur();
   const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('ControlOrMeta+S')]);
-  expect(download.suggestedFilename()).toBe('my-app.easel.json');
-  const path = join(mkdtempSync(join(tmpdir(), 'easel-save-')), 'design.json');
+  expect(download.suggestedFilename()).toBe('my-app.parfait.json');
+  const path = join(mkdtempSync(join(tmpdir(), 'parfait-save-')), 'design.json');
   await download.saveAs(path);
   const doc = JSON.parse(readFileSync(path, 'utf8'));
-  expect(doc.format).toBe('easel');
+  expect(doc.format).toBe('parfait');
   doc.name = 'Reopened';
   writeFileSync(path, JSON.stringify(doc));
 
   await page.getByRole('button', { name: 'New', exact: true }).click();
-  await expect.poll(() => screenText(page)).toContain('Hello from easel');
+  await expect.poll(() => screenText(page)).toContain('Hello from parfait');
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('ControlOrMeta+O')]);
   await chooser.setFiles(path);
   await expect(page.getByLabel('Project name')).toHaveValue('Reopened');
@@ -239,7 +239,7 @@ test('save the design and open it again', async ({ page }) => {
 });
 
 test('the design survives a reload', async ({ page }) => {
-  await clickText(page, 'Hello from easel');
+  await clickText(page, 'Hello from parfait');
   await page.locator('#prop-text').fill('Kept');
   await page.waitForTimeout(400);
   await page.reload();
@@ -254,5 +254,5 @@ test('screens: add, rename and switch', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Settings' })).toHaveClass(/current/);
   expect((await screenText(page)).trim()).toBe('');
   await page.getByRole('button', { name: 'Main' }).click();
-  await expect.poll(() => screenText(page)).toContain('Hello from easel');
+  await expect.poll(() => screenText(page)).toContain('Hello from parfait');
 });

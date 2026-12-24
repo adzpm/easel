@@ -22,7 +22,7 @@ func TestSelfAnsweringChainsSettle(t *testing.T) {
 		return `{"id":"` + id + `","kind":"form","props":{},"children":[{"id":"` + id + `g","kind":"formgroup","children":[
 			{"id":"` + id + `1","kind":"formnote","props":{"title":"Welcome"}},{"id":"` + id + `2","kind":"formnote","props":{"title":"More","next":true}}]}]}`
 	}
-	d := mustDoc(t, `{"format":"easel","version":5,"name":"t","keys":[{"id":"k_quit","name":"Quit","keys":["ctrl+c"],"action":"quit"}],"screens":[
+	d := mustDoc(t, `{"format":"parfait","version":5,"name":"t","keys":[{"id":"k_quit","name":"Quit","keys":["ctrl+c"],"action":"quit"}],"screens":[
 		{"id":"own","name":"Own","root":{"id":"r1","kind":"container","children":[`+notes("f")+`]},
 		 "keys":[{"id":"e1","name":"Again","event":{"path":"f","name":"completed"},"action":"widget","target":"f","verb":"reset"},
 		         {"id":"k1","name":"Key again","keys":["f2"],"action":"widget","target":"f","verb":"reset"}]},

@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/parfait/core/doc"
 )
 
 var updateProps = flag.Bool("update-props", false, "rewrite testdata/samples/props.json")

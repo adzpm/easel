@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/parfait/core/doc"
 )
 
 // The code of forms: a type per form node, its values, its constructor and
@@ -325,7 +325,7 @@ func formCheck(name, what string, f *fieldPlan) string {
 
 // useFormKeeps declares, once, formKeeps: what a form that has the keyboard
 // keeps (see formKeeps in kinds_huh.go, which the core runs). It has a case
-// for every kind of field easel makes, whichever the document uses, so that
+// for every kind of field parfait makes, whichever the document uses, so that
 // a field added by hand keeps its keys.
 func (g *generator) useFormKeeps() {
 	if _, done := g.declNames["formKeeps"]; done {

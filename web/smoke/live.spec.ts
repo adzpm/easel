@@ -11,8 +11,8 @@ test('the published editor loads, renders, exports and plays', async ({ page }) 
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.addInitScript(() => {
-    if (sessionStorage.getItem('easel-smoke')) return;
-    sessionStorage.setItem('easel-smoke', '1');
+    if (sessionStorage.getItem('parfait-smoke')) return;
+    sessionStorage.setItem('parfait-smoke', '1');
     localStorage.clear();
   });
   const sha = process.env.SMOKE_SHA ?? '';
@@ -21,7 +21,7 @@ test('the published editor loads, renders, exports and plays', async ({ page }) 
       async () => {
         await page.goto('./?smoke=' + (sha || Date.now()));
         await expect(page.getByTestId('stage')).toBeVisible({ timeout: 60_000 });
-        const version = await page.evaluate(() => (window as unknown as { easelCore: { version: string } }).easelCore.version);
+        const version = await page.evaluate(() => (window as unknown as { parfaitCore: { version: string } }).parfaitCore.version);
         return !sha || sha.startsWith(version.replace(/-dirty$/, ''));
       },
       { timeout: 300_000, intervals: [5_000, 10_000, 20_000] },

@@ -1,14 +1,14 @@
 <script lang="ts">
   import type { Editor } from '../lib/editor.svelte';
   import NumberInput from './NumberInput.svelte';
-  import type { EaselNode, Kind, Motion, MoveProp, Size } from '../lib/types';
+  import type { ParfaitNode, Kind, Motion, MoveProp, Size } from '../lib/types';
 
   /**
    * A block's motion: absent from view until turned on, then one quiet
    * group with what moves, its values and its spring, and a replay of the
    * spring on the canvas.
    */
-  let { editor, node, kind }: { editor: Editor; node: EaselNode; kind: Kind } = $props();
+  let { editor, node, kind }: { editor: Editor; node: ParfaitNode; kind: Kind } = $props();
 
   const springs = $derived(editor.core.springs);
   const motion = $derived(node.motion);

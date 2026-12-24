@@ -18,7 +18,7 @@ import (
 	"charm.land/bubbles/v2/filepicker"
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/parfait/core/doc"
 )
 
 // File pickers and the file system.

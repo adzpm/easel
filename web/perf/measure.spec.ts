@@ -3,10 +3,10 @@ import { largeDoc } from './large';
 
 async function open(page: Page, doc: unknown) {
   await page.addInitScript((state) => {
-    if (sessionStorage.getItem('easel-test-init')) return;
-    sessionStorage.setItem('easel-test-init', '1');
+    if (sessionStorage.getItem('parfait-test-init')) return;
+    sessionStorage.setItem('parfait-test-init', '1');
     localStorage.clear();
-    localStorage.setItem('easel.document.v1', state);
+    localStorage.setItem('parfait.document.v1', state);
   }, JSON.stringify({ doc, target: { type: 'screen', id: 's_main' } }));
   await page.goto('/');
   await expect(page.getByTestId('stage')).toBeVisible({ timeout: 120_000 });
@@ -56,11 +56,11 @@ for (const blocks of [5000, 10000, 19500]) {
     // (measured in the page, from the key press to the frame after the
     // field took the key), and until the canvas shows it.
     await page.evaluate(() => {
-      const w = window as unknown as { easelKeys: number[] };
-      w.easelKeys = [];
+      const w = window as unknown as { parfaitKeys: number[] };
+      w.parfaitKeys = [];
       let down = 0;
       addEventListener('keydown', () => (down = performance.now()), true);
-      addEventListener('input', () => requestAnimationFrame(() => w.easelKeys.push(performance.now() - down)), true);
+      addEventListener('input', () => requestAnimationFrame(() => w.parfaitKeys.push(performance.now() - down)), true);
     });
     const keys: number[] = [];
     const canvas: number[] = [];
@@ -72,7 +72,7 @@ for (const blocks of [5000, 10000, 19500]) {
       await page.waitForFunction((t) => document.querySelector('[data-testid=screen-text]')?.textContent?.includes(t), typed, { polling: 'raf' });
       canvas.push(performance.now() - s);
     }
-    keys.push(...(await page.evaluate(() => (window as unknown as { easelKeys: number[] }).easelKeys)));
+    keys.push(...(await page.evaluate(() => (window as unknown as { parfaitKeys: number[] }).parfaitKeys)));
     // Duplicate a group of blocks: the second, reached with the arrow keys
     // (out to the first group, fold it, down to the next).
     await page.keyboard.press('Escape'); // leave the field
@@ -80,14 +80,14 @@ for (const blocks of [5000, 10000, 19500]) {
     await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('ArrowDown');
     await expect(page.locator('[role=treeitem][aria-selected=true]')).toHaveAttribute('data-id', 'g1');
-    const before = await page.evaluate(() => JSON.parse(localStorage.getItem('easel.document.v1')!).doc.screens[0].root.children.length);
+    const before = await page.evaluate(() => JSON.parse(localStorage.getItem('parfait.document.v1')!).doc.screens[0].root.children.length);
     const rowsBefore = await page.evaluate(() => document.querySelector('.tree')!.scrollHeight);
     const s = performance.now();
     await page.keyboard.press('ControlOrMeta+d');
     await page.waitForFunction((h) => document.querySelector('.tree')!.scrollHeight > h, rowsBefore, { polling: 'raf' });
     const dup = performance.now() - s;
     await page.waitForTimeout(500);
-    const after = await page.evaluate(() => JSON.parse(localStorage.getItem('easel.document.v1')!).doc.screens[0].root.children.length);
+    const after = await page.evaluate(() => JSON.parse(localStorage.getItem('parfait.document.v1')!).doc.screens[0].root.children.length);
     expect(after).toBe(before + 1);
     console.log(
       `PERF ${blocks} blocks: load ${load} ms, keystroke median ${median(keys).toFixed(0)} ms (max ${Math.max(...keys).toFixed(0)}), canvas after a key median ${median(canvas).toFixed(0)} ms, duplicate ${dup.toFixed(0)} ms`,

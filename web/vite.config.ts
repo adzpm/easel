@@ -8,11 +8,11 @@ import { existsSync, readdirSync } from 'node:fs';
 // load instead of mixing.
 const coreDir = new URL('./public/core/', import.meta.url);
 const coreFiles = existsSync(coreDir) ? readdirSync(coreDir) : [];
-const coreWasm = coreFiles.find((f) => /^easel\.[0-9a-f]{16}\.wasm\.gz$/.test(f)) ?? 'easel.missing.wasm.gz';
+const coreWasm = coreFiles.find((f) => /^parfait\.[0-9a-f]{16}\.wasm\.gz$/.test(f)) ?? 'parfait.missing.wasm.gz';
 const coreExec = coreFiles.find((f) => /^wasm_exec\.[0-9a-f]{16}\.js$/.test(f)) ?? 'wasm_exec.missing.js';
 const glamourWasm = coreFiles.find((f) => /^glamour\.[0-9a-f]{16}\.wasm\.gz$/.test(f)) ?? 'glamour.missing.wasm.gz';
 
-// The site is served from https://adzpm.github.io/easel/ on GitHub Pages,
+// The site is served from https://adzpm.github.io/parfait/ on GitHub Pages,
 // so production builds use a relative base that works under any path.
 export default defineConfig({
   base: './',

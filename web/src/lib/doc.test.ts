@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import * as D from './doc';
-import type { EaselDocument, EaselNode } from './types';
+import type { ParfaitDocument, ParfaitNode } from './types';
 
-function doc(): EaselDocument {
+function doc(): ParfaitDocument {
   return D.starterDocument();
 }
 
@@ -80,7 +80,7 @@ describe('document operations', () => {
 });
 
 describe('importing pasted blocks', () => {
-  function withNested(): EaselDocument {
+  function withNested(): ParfaitDocument {
     const d = doc();
     // Outer contains Inner; the title is an Outer.
     const inner = D.makeComponent(d, 'n_help', 'Inner')!;
@@ -119,7 +119,7 @@ describe('importing pasted blocks', () => {
 });
 
 describe('overlay placement', () => {
-  function withOverlay(): EaselDocument {
+  function withOverlay(): ParfaitDocument {
     const d = doc();
     d.screens[0].overlays = [{ id: 'n_ov', kind: 'text', props: { text: 'Hi', anchor: 'bottomRight', offsetX: -2 } }];
     return d;
@@ -145,7 +145,7 @@ describe('overlay placement', () => {
 });
 
 describe('key bindings', () => {
-  function withToggle(): EaselDocument {
+  function withToggle(): ParfaitDocument {
     const d = doc();
     d.screens[0].overlays = [{ id: 'n_ov', kind: 'text', props: { text: 'Hi', hidden: true } }];
     d.screens[0].keys = [{ id: 'k_t', name: 'Toggle', keys: ['?'], action: 'overlay', target: 'n_ov' }];
@@ -189,14 +189,14 @@ describe('key bindings', () => {
 describe('focus paths under structural edits', () => {
   const focusable = (k: string) => k === 'textinput' || k === 'textarea' || k === 'viewport';
   // The names of the widgets the focus order leads to, in order.
-  function order(d: EaselDocument): string[] {
+  function order(d: ParfaitDocument): string[] {
     const s = d.screens[0];
     const out: string[] = [];
     for (const path of s.focus ?? []) {
-      let roots: EaselNode[] = [s.root, ...(s.overlays ?? [])];
-      let node: EaselNode | null = null;
+      let roots: ParfaitNode[] = [s.root, ...(s.overlays ?? [])];
+      let node: ParfaitNode | null = null;
       for (const id of path.split('/')) {
-        const find = (ns: EaselNode[]): EaselNode | null => {
+        const find = (ns: ParfaitNode[]): ParfaitNode | null => {
           for (const n of ns) {
             if (n.id === id) return n;
             if (n.kind === 'instance') continue;
@@ -229,15 +229,15 @@ describe('focus paths under structural edits', () => {
       const d = D.starterDocument();
       const root = d.screens[0].root;
       let k = 0;
-      const widget = (): EaselNode => ({ id: 'w' + ++k, kind: ['textinput', 'textarea', 'viewport'][rnd(3)], name: 'W' + k });
+      const widget = (): ParfaitNode => ({ id: 'w' + ++k, kind: ['textinput', 'textarea', 'viewport'][rnd(3)], name: 'W' + k });
       root.children = [];
       for (let i = 0; i < 6; i++) {
-        const box: EaselNode = { id: 'b' + i, kind: 'container', name: 'B' + i, children: [widget(), widget()] };
+        const box: ParfaitNode = { id: 'b' + i, kind: 'container', name: 'B' + i, children: [widget(), widget()] };
         root.children.push(rnd(2) ? box : widget());
       }
       // A focus order that is not document order.
       const all: string[] = [];
-      const walk = (n: EaselNode) => {
+      const walk = (n: ParfaitNode) => {
         if (focusable(n.kind)) all.push(n.id);
         n.children?.forEach(walk);
       };
@@ -245,8 +245,8 @@ describe('focus paths under structural edits', () => {
       d.screens[0].focus = [...all].reverse();
       for (let step = 0; step < 12; step++) {
         const before = order(d);
-        const nodes: EaselNode[] = [];
-        const collect = (n: EaselNode) => {
+        const nodes: ParfaitNode[] = [];
+        const collect = (n: ParfaitNode) => {
           if (n !== root) nodes.push(n);
           if (n.kind !== 'instance') n.children?.forEach(collect);
         };
@@ -274,7 +274,7 @@ describe('focus paths under structural edits', () => {
 });
 
 describe('event bindings and following lists', () => {
-  function withList(): EaselDocument {
+  function withList(): ParfaitDocument {
     const d = doc();
     d.screens[0].root.children!.push({ id: 'n_list', kind: 'itemlist' });
     d.screens[0].keys = [{ id: 'k_open', name: 'Open', event: { path: 'n_list', name: 'chosen' }, action: 'quit' }];
@@ -303,7 +303,7 @@ describe('event bindings and following lists', () => {
   });
 
   it('rows drop the cells of a removed column', () => {
-    const n: EaselNode = {
+    const n: ParfaitNode = {
       id: 't',
       kind: 'datatable',
       props: {
@@ -323,7 +323,7 @@ describe('hasBackgrounds', () => {
   it('finds a background in screens, overlays and components', () => {
     const d = doc();
     expect(D.hasBackgrounds(d)).toBe(false);
-    const withBg: EaselNode = { id: 'bg', kind: 'container', props: { background: '#123456' } };
+    const withBg: ParfaitNode = { id: 'bg', kind: 'container', props: { background: '#123456' } };
     d.components = [{ id: 'c', name: 'C', root: { id: 'cr', kind: 'container', children: [withBg] } }];
     expect(D.hasBackgrounds(d)).toBe(true);
     d.components = [];

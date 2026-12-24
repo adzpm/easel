@@ -1,6 +1,6 @@
 // Loads the Go core (WebAssembly) and wraps its JSON API.
 
-import type { Box, EaselDocument, Export, ExternalRequest, Frame, Kind, PlayEvent, RenderResult, Springs } from './types';
+import type { Box, ParfaitDocument, Export, ExternalRequest, Frame, Kind, PlayEvent, RenderResult, Springs } from './types';
 
 interface CoreAPI {
   version: string;
@@ -30,15 +30,15 @@ interface GlamourAPI {
 
 declare global {
   interface Window {
-    easelCore?: CoreAPI;
-    easelCoreReady?: () => void;
-    easelGlamour?: GlamourAPI;
-    easelGlamourReady?: () => void;
+    parfaitCore?: CoreAPI;
+    parfaitCoreReady?: () => void;
+    parfaitGlamour?: GlamourAPI;
+    parfaitGlamourReady?: () => void;
     /** Milliseconds a WebAssembly program may take to say it is ready. */
-    easelReadyTimeout?: number;
+    parfaitReadyTimeout?: number;
     Go?: new () => GoRuntime;
     /** Tells the core's runtime the clock of the app Play runs (see PlayClock). */
-    easelPlayClock?: (ns: number) => void;
+    parfaitPlayClock?: (ns: number) => void;
   }
 }
 
@@ -80,7 +80,7 @@ export class CoreError extends Error {
  * A file of the site the editor could not load. updated is set when the
  * server no longer has it: its name holds a hash of its content, so a page
  * that stayed open across a deploy asks for files the deploy removed. The
- * editor then says easel was updated and asks for a reload, with the
+ * editor then says parfait was updated and asks for a reload, with the
  * project kept in this browser.
  */
 export class AssetError extends Error {
@@ -100,7 +100,7 @@ async function assetError(url: string, what: string, status?: number): Promise<A
       // offline: not an update
     }
   }
-  if (status === 404 || status === 410) return new AssetError(`${what} of this page is no longer on the server: easel was updated`, true);
+  if (status === 404 || status === 410) return new AssetError(`${what} of this page is no longer on the server: parfait was updated`, true);
   return new AssetError(`cannot load ${what}${status ? ` (${status})` : ': the network may be down'}`, false);
 }
 
@@ -125,7 +125,7 @@ interface GoRuntime {
  * The clock of the core's WebAssembly runtime. Outside Play it is the
  * browser's. While Play runs it is the running app's: Play moves the app's
  * clock with real time (catching up in one step when the browser was slow),
- * and the app tells the runtime each time it moves (easelPlayClock), so
+ * and the app tells the runtime each time it moves (parfaitPlayClock), so
  * that a command a widget makes to wait for time (a tea.Tick) starts from
  * the app's time, not from the moment the browser got round to it. The
  * app's clock never runs ahead of real time, so the runtime's clock only
@@ -152,7 +152,7 @@ class PlayClock {
       }
       go.mem!.setBigInt64(sp + 8, this.base + this.now, true);
     };
-    window.easelPlayClock = (ns: number) => {
+    window.parfaitPlayClock = (ns: number) => {
       this.now = BigInt(Math.round(ns));
     };
   }
@@ -230,7 +230,7 @@ async function runWasm(base: string, file: string, what: string, ready: (resolve
 
 /** How long a program may take to say it is ready (the browser tests shorten it). */
 function readyTimeout(): number {
-  return window.easelReadyTimeout ?? 20000;
+  return window.parfaitReadyTimeout ?? 20000;
 }
 
 /**
@@ -247,8 +247,8 @@ export class Glamour {
 
   /** Loads core/glamour.<hash>.wasm.gz. */
   static async load(base = import.meta.env.BASE_URL): Promise<Glamour> {
-    await runWasm(base, __GLAMOUR_WASM__, 'the Markdown renderer', (resolve) => (window.easelGlamourReady = resolve));
-    return new Glamour(window.easelGlamour!);
+    await runWasm(base, __GLAMOUR_WASM__, 'the Markdown renderer', (resolve) => (window.parfaitGlamourReady = resolve));
+    return new Glamour(window.parfaitGlamour!);
   }
 
   /** Renders what a frame missed: the content of each request, by its key. */
@@ -273,10 +273,10 @@ export class Core {
     this.byName = new Map(this.kinds.map((k) => [k.name, k]));
   }
 
-  /** Loads core/easel.<hash>.wasm.gz, decompressing it in the browser. */
+  /** Loads core/parfait.<hash>.wasm.gz, decompressing it in the browser. */
   static async load(base = import.meta.env.BASE_URL): Promise<Core> {
-    await runWasm(base, __CORE_WASM__, 'the easel core', (resolve) => (window.easelCoreReady = resolve), (go) => playClock.patch(go));
-    return new Core(window.easelCore!);
+    await runWasm(base, __CORE_WASM__, 'the parfait core', (resolve) => (window.parfaitCoreReady = resolve), (go) => playClock.patch(go));
+    return new Core(window.parfaitCore!);
   }
 
   kind(name: string): Kind | undefined {
@@ -289,7 +289,7 @@ export class Core {
     return out as T;
   }
 
-  render(doc: EaselDocument, target: { screen?: string; component?: string }, width: number, height: number, show?: string[]): RenderResult {
+  render(doc: ParfaitDocument, target: { screen?: string; component?: string }, width: number, height: number, show?: string[]): RenderResult {
     return readBoxes(this.call<RenderResult>((s) => this.api.render(s), { doc, ...target, width, height, show }));
   }
 
@@ -333,12 +333,12 @@ export class Core {
   }
 
   /** The document in the current version: earlier versions are migrated. Throws when the core rejects it. */
-  migrate(doc: unknown): EaselDocument {
-    return this.call<EaselDocument>((s) => this.api.migrate(s), doc);
+  migrate(doc: unknown): ParfaitDocument {
+    return this.call<ParfaitDocument>((s) => this.api.migrate(s), doc);
   }
 
   /** Starts running a screen of the design (Play mode). */
-  playStart(doc: EaselDocument, screen: string, width: number, height: number, external?: Record<string, string>): Frame {
+  playStart(doc: ParfaitDocument, screen: string, width: number, height: number, external?: Record<string, string>): Frame {
     playClock.start();
     let f: Frame;
     try {
@@ -363,7 +363,7 @@ export class Core {
     playClock.stop();
   }
 
-  generate(doc: EaselDocument): Export {
+  generate(doc: ParfaitDocument): Export {
     return this.call<Export>((s) => this.api.generate(s), doc);
   }
 
@@ -372,7 +372,7 @@ export class Core {
     return this.api.checkModule(path);
   }
 
-  validate(doc: EaselDocument): void {
+  validate(doc: ParfaitDocument): void {
     this.call((s) => this.api.validate(s), doc);
   }
 }

@@ -1,21 +1,21 @@
-# easel
+# parfait
 
 <p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
-    <img src=".github/assets/banner-light.svg" width="830" alt="easel: Design terminal UIs in the browser, export Go">
+    <img src=".github/assets/banner-light.svg" width="830" alt="parfait: Design terminal UIs in the browser, export Go">
   </picture>
   <br>
   <a href="https://github.com/topics/go"><img src="https://img.shields.io/badge/Go-BE123C?style=flat" alt="Go"></a>
   <a href="https://github.com/topics/webassembly"><img src="https://img.shields.io/badge/Wasm-BE123C?style=flat" alt="Wasm"></a>
   <a href="https://github.com/topics/web"><img src="https://img.shields.io/badge/Web-BE123C?style=flat" alt="Web"></a>
   <a href="docs"><img src="https://img.shields.io/badge/docs-1A1AC8?style=flat" alt="Documentation"></a>
-  <a href="https://github.com/adzpm/easel/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/adzpm/easel/ci.yml?label=ci&amp;labelColor=1A1AC8&amp;style=flat&amp;branch=main" alt="Build status"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/adzpm/easel?color=EEEEFB&amp;label=license&amp;labelColor=1A1AC8&amp;style=flat" alt="License"></a>
-  <a href="https://adzpm.github.io/easel/"><img src="https://img.shields.io/badge/site-adzpm.github.io%2Feasel-EEEEFB?labelColor=1A1AC8&amp;style=flat" alt="site: adzpm.github.io/easel"></a>
+  <a href="https://github.com/adzpm/parfait/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/adzpm/parfait/ci.yml?label=ci&amp;labelColor=1A1AC8&amp;style=flat&amp;branch=main" alt="Build status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/adzpm/parfait?color=EEEEFB&amp;label=license&amp;labelColor=1A1AC8&amp;style=flat" alt="License"></a>
+  <a href="https://adzpm.github.io/parfait/"><img src="https://img.shields.io/badge/site-adzpm.github.io%2Fparfait-EEEEFB?labelColor=1A1AC8&amp;style=flat" alt="site: adzpm.github.io/parfait"></a>
 </p>
 
-easel lays out terminal screens in the browser with all six charm modules:
+parfait lays out terminal screens in the browser with all six charm modules:
 [Bubble Tea](https://github.com/charmbracelet/bubbletea),
 [Huh](https://github.com/charmbracelet/huh),
 [Lip Gloss](https://github.com/charmbracelet/lipgloss),
@@ -23,18 +23,18 @@ easel lays out terminal screens in the browser with all six charm modules:
 [Bubbles](https://github.com/charmbracelet/bubbles) and
 [Harmonica](https://github.com/charmbracelet/harmonica). You draw a screen,
 run it on the canvas, and take away ready Go code for each screen: a Bubble
-Tea program per design, one file per screen, no easel dependency. The code is
+Tea program per design, one file per screen, no parfait dependency. The code is
 yours to keep.
 
 <p>
-  <img src="docs/screenshot.png" width="830" alt="easel with its six-module sample: a sidebar whose width a spring moves, its motion group open on the right; a Markdown viewer, a rollout bar and a deploy form that slides in">
+  <img src="docs/screenshot.png" width="830" alt="parfait with its six-module sample: a sidebar whose width a spring moves, its motion group open on the right; a Markdown viewer, a rollout bar and a deploy form that slides in">
 </p>
 
-Try it at **https://adzpm.github.io/easel/**: it runs in your browser, with
+Try it at **https://adzpm.github.io/parfait/**: it runs in your browser, with
 no server and no sign-in.
 
 ```sh
-# Open https://adzpm.github.io/easel/, press Export Go (⌘E), then Download .zip
+# Open https://adzpm.github.io/parfait/, press Export Go (⌘E), then Download .zip
 unzip launch.zip && cd launch && go run .
 ```
 
@@ -60,15 +60,15 @@ How the parts fit together: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
 
 **From the site to a running program:**
 
-1. Open **https://adzpm.github.io/easel/**. A first visit opens *Launch*, a design that uses all six modules.
+1. Open **https://adzpm.github.io/parfait/**. A first visit opens *Launch*, a design that uses all six modules.
 2. Press **▶ Play** (⌘.) and try it: f2 folds the sidebar away and back with its spring, ctrl+d slides the deploy panel in (fill its form in and it slides out, then closes), + and - move the rollout bar.
 3. Press **Export Go** (⌘E), then **Download .zip**.
 4. In a terminal, with Go 1.26 or newer: `unzip launch.zip && cd launch && go run .`
 
-There is no server: projects stay in your browser and save to a `.easel.json` file. The [known limits](docs/KNOWN-LIMITS.md) are listed in their own file.
+There is no server: projects stay in your browser and save to a `.parfait.json` file. The [known limits](docs/KNOWN-LIMITS.md) are listed in their own file.
 
 A design is a JSON document: [docs/DOCUMENT.md](docs/DOCUMENT.md) describes
-it, and what happens to a design made with an older easel.
+it, and what happens to a design made with an older parfait.
 
 ## Run it locally
 
@@ -84,8 +84,8 @@ npm run dev      # http://localhost:5173
 The command-line tool renders and exports without the browser:
 
 ```sh
-go run ./cmd/easel render -size 100x30 core/testdata/samples/mail.json
-go run ./cmd/easel export -o /tmp/mail core/testdata/samples/mail.json
+go run ./cmd/parfait render -size 100x30 core/testdata/samples/mail.json
+go run ./cmd/parfait export -o /tmp/mail core/testdata/samples/mail.json
 ```
 
 ## Roadmap
@@ -106,9 +106,9 @@ go run ./cmd/easel export -o /tmp/mail core/testdata/samples/mail.json
 | [Interactions](docs/INTERACTIONS.md) | keys, focus, events, forms, Markdown, Play and motion |
 | [The export](docs/EXPORT.md) | the files of an exported project and the code in them |
 | [The invariant](docs/INVARIANT.md) | the test that holds the export and the canvas together |
-| [The document](docs/DOCUMENT.md) | the JSON format, its versions, and updates of easel |
+| [The document](docs/DOCUMENT.md) | the JSON format, its versions, and updates of parfait |
 | [Large designs](docs/PERFORMANCE.md) | the editor and Play on thousands of blocks |
-| [Known limits](docs/KNOWN-LIMITS.md) | what easel does not do, and why |
+| [Known limits](docs/KNOWN-LIMITS.md) | what parfait does not do, and why |
 | [Development](docs/DEVELOPMENT.md) | building, the tests and how CI splits them |
 
 ## Contributing
@@ -120,8 +120,8 @@ checks the editor. Every check CI runs, and how it splits them:
 
 ## Feedback
 
-A screen easel cannot lay out, or an export that does not draw what the canvas
-does? [Open an issue](https://github.com/adzpm/easel/issues): the design file
+A screen parfait cannot lay out, or an export that does not draw what the canvas
+does? [Open an issue](https://github.com/adzpm/parfait/issues): the design file
 and a word on what you saw are enough.
 
 ## License

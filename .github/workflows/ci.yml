@@ -65,7 +65,7 @@ jobs:
 
   # The core's tests with the race detector, in four parts side by side: one
   # job took 33 minutes. Each test belongs to one part by a hash of its name
-  # (EASEL_SHARD, see core/shard_test.go), the heavy tests' cases each to
+  # (PARFAIT_SHARD, see core/shard_test.go), the heavy tests' cases each to
   # one part; "Every test, case and seed ran once" below proves it.
   core:
     name: Go core tests with the race detector (part ${{ matrix.part }} of 4)
@@ -122,8 +122,8 @@ jobs:
       - name: go test (includes the code export invariant, with go mod tidy and golangci-lint on the exports)
         shell: bash
         env:
-          EASEL_LINT: "1"
-          EASEL_SHARD: ${{ matrix.part }}/4
+          PARFAIT_LINT: "1"
+          PARFAIT_SHARD: ${{ matrix.part }}/4
         run: |
           go test -race -count=1 -timeout 14m -json -skip '^TestInvariantSeeds$' ./core \
             | tee "$RUNNER_TEMP/part.json" \
@@ -178,7 +178,7 @@ jobs:
         with:
           version: v2.16.0
       - name: go test (every package but the core)
-        run: go list ./... | grep -vx 'github.com/adzpm/easel/core' | xargs go test -race -count=1 -timeout 10m
+        run: go list ./... | grep -vx 'github.com/adzpm/parfait/core' | xargs go test -race -count=1 -timeout 10m
       # The core's fast measure against Lip Gloss's, over any bytes.
       - name: Fuzz the fast measure (60 s)
         run: go test -run '^$' -fuzz FuzzSize -fuzztime 60s ./core
@@ -229,18 +229,18 @@ jobs:
             ~/.cache/go-build
           key: ${{ steps.cache.outputs.cache-primary-key }}
       # New seeds on every run: a failing subtest is named after its seed,
-      # and EASEL_SEEDS=1 EASEL_SEED_BASE=<seed> replays it.
+      # and PARFAIT_SEEDS=1 PARFAIT_SEED_BASE=<seed> replays it.
       - name: Random documents and sessions held to the invariant
         env:
-          EASEL_SEEDS: "15"
-          EASEL_LINT: "1"
+          PARFAIT_SEEDS: "15"
+          PARFAIT_LINT: "1"
           PART: ${{ matrix.part }}
         run: |
           # The run's number only: a part run again replays its seeds, and
           # the parts of a run still follow each other.
-          export EASEL_SEED_BASE=$(( GITHUB_RUN_NUMBER * 1000 + (PART - 1) * 15 ))
-          export EASEL_SWEEP_STATS="$RUNNER_TEMP/sweep.json"
-          echo "seed base $EASEL_SEED_BASE"
+          export PARFAIT_SEED_BASE=$(( GITHUB_RUN_NUMBER * 1000 + (PART - 1) * 15 ))
+          export PARFAIT_SWEEP_STATS="$RUNNER_TEMP/sweep.json"
+          echo "seed base $PARFAIT_SEED_BASE"
           go test -count=1 -timeout 18m -run '^TestInvariantSeeds$' ./core
       - name: Keep what the part reached
         if: always()
@@ -324,16 +324,16 @@ jobs:
       # Glamour does.
       - name: The Markdown renderer draws what native Glamour draws
         run: |
-          (cd .. && EASEL_MARKDOWN_CORPUS="$RUNNER_TEMP/markdown.json" go test -count=1 -run '^TestWriteMarkdownCorpus$' ./core)
+          (cd .. && PARFAIT_MARKDOWN_CORPUS="$RUNNER_TEMP/markdown.json" go test -count=1 -run '^TestWriteMarkdownCorpus$' ./core)
           node scripts/glamour-native.mjs "$RUNNER_TEMP/markdown.json"
-      # The canvas and Play move springs in easel.wasm, the exported program
+      # The canvas and Play move springs in parfait.wasm, the exported program
       # natively, where the numbers can differ in their last bits: the real
       # core, under Node, must draw every frame of a session of many springs
       # as the native core does, and core/motion must give the same cells
       # and rests on a finer grid.
       - name: Springs draw in the browser what they draw natively
         run: |
-          (cd .. && EASEL_SPRING_CORPUS="$RUNNER_TEMP/springs.json" go test -count=1 -run '^TestWriteSpringCorpus$' ./core)
+          (cd .. && PARFAIT_SPRING_CORPUS="$RUNNER_TEMP/springs.json" go test -count=1 -run '^TestWriteSpringCorpus$' ./core)
           node scripts/springs-native.mjs "$RUNNER_TEMP/springs.json"
       - name: Type check
         run: npm run check

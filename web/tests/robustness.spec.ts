@@ -5,14 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cell, clickText, find, layer, layerLabels, nestedComponentsDoc, openEditor, openWithStored, screenText, stage } from './helpers';
 
-const KEY = 'easel.document.v1';
+const KEY = 'parfait.document.v1';
 
 function futureDoc(version: number) {
   return {
-    format: 'easel',
+    format: 'parfait',
     version,
     name: 'From the future',
-    screens: [{ id: 's_a', name: 'Main', root: { id: 'n_a', kind: 'text', props: { text: 'saved by a newer easel' } } }],
+    screens: [{ id: 's_a', name: 'Main', root: { id: 'n_a', kind: 'text', props: { text: 'saved by a newer parfait' } } }],
   };
 }
 
@@ -30,8 +30,8 @@ test('an unreadable saved project is kept, offered for download and never overwr
   // Starting over keeps a copy of the unreadable text.
   await page.getByRole('button', { name: 'Start a new project' }).click();
   await expect(stage(page)).toBeVisible();
-  await expect.poll(() => screenText(page)).toContain('Hello from easel');
-  const backups = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('easel.document.v1.unreadable.')).map((k) => localStorage.getItem(k)));
+  await expect.poll(() => screenText(page)).toContain('Hello from parfait');
+  const backups = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('parfait.document.v1.unreadable.')).map((k) => localStorage.getItem(k)));
   expect(backups).toEqual([raw]);
 });
 
@@ -39,28 +39,28 @@ test('the recovery download is a design that Open reads', async ({ page }) => {
   const raw = JSON.stringify({ doc: futureDoc(99), target: { type: 'screen', id: 's_a' }, size: { w: 80, h: 24 } });
   await openWithStored(page, raw);
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download the saved project' }).click()]);
-  const dir = mkdtempSync(join(tmpdir(), 'easel-rec-'));
+  const dir = mkdtempSync(join(tmpdir(), 'parfait-rec-'));
   const path = join(dir, download.suggestedFilename());
   await download.saveAs(path);
   const saved = JSON.parse(readFileSync(path, 'utf8'));
   expect(saved).toEqual(futureDoc(99)); // the document itself, not the storage wrapper
-  // Open reads it as a design and says why this easel cannot use it...
+  // Open reads it as a design and says why this parfait cannot use it...
   let [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Open a file…' }).click()]);
   await chooser.setFiles(path);
-  await expect(page.getByRole('alertdialog').getByRole('status')).toContainText('newer than this easel');
-  // ...and opens it once it is a version this easel reads.
+  await expect(page.getByRole('alertdialog').getByRole('status')).toContainText('newer than this parfait');
+  // ...and opens it once it is a version this parfait reads.
   writeFileSync(path, JSON.stringify({ ...saved, version: 1 }));
   [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Open a file…' }).click()]);
   await chooser.setFiles(path);
   await expect(stage(page)).toBeVisible();
-  await expect.poll(() => screenText(page)).toContain('saved by a newer easel');
+  await expect.poll(() => screenText(page)).toContain('saved by a newer parfait');
   await expect(page.getByLabel('Project name')).toHaveValue('From the future');
 });
 
-test('Open also reads the text easel keeps in browser storage', async ({ page }) => {
+test('Open also reads the text parfait keeps in browser storage', async ({ page }) => {
   await openEditor(page);
   const wrapper = JSON.stringify({ doc: { ...futureDoc(1), name: 'Wrapped' }, target: { type: 'screen', id: 's_a' }, size: { w: 80, h: 24 } });
-  const path = join(mkdtempSync(join(tmpdir(), 'easel-wrap-')), 'storage.json');
+  const path = join(mkdtempSync(join(tmpdir(), 'parfait-wrap-')), 'storage.json');
   writeFileSync(path, wrapper);
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('ControlOrMeta+O')]);
   await chooser.setFiles(path);
@@ -69,8 +69,8 @@ test('Open also reads the text easel keeps in browser storage', async ({ page })
 
 test('an edit past a limit is refused and the saved project stays openable', async ({ page }) => {
   await openEditor(page);
-  await clickText(page, 'Hello from easel');
-  // Each wrap nests the title one level deeper; easel handles 64 levels.
+  await clickText(page, 'Hello from parfait');
+  // Each wrap nests the title one level deeper; parfait handles 64 levels.
   for (let i = 0; i < 66; i++) await page.keyboard.press('ControlOrMeta+G');
   await expect(page.getByRole('status')).toContainText('The wrap was not made');
   await expect(page.getByRole('status')).toContainText('levels deep');
@@ -79,23 +79,23 @@ test('an edit past a limit is refused and the saved project stays openable', asy
   const depth = () =>
     page.evaluate(() => {
       const deepest = (n: { children?: unknown[] }): number => 1 + Math.max(0, ...(n.children ?? []).map((c) => deepest(c as { children?: unknown[] })));
-      const saved = localStorage.getItem('easel.document.v1');
+      const saved = localStorage.getItem('parfait.document.v1');
       return saved ? deepest(JSON.parse(saved).doc.screens[0].root) : 0;
     });
   await expect.poll(depth).toBe(64);
-  expect(await screenText(page)).toContain('Hello from easel');
+  expect(await screenText(page)).toContain('Hello from parfait');
   await page.reload();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
-  await expect.poll(() => screenText(page)).toContain('Hello from easel');
+  await expect.poll(() => screenText(page)).toContain('Hello from parfait');
 });
 
 test('opening an invalid file leaves the project as it was', async ({ page }) => {
   await openEditor(page);
-  const dir = mkdtempSync(join(tmpdir(), 'easel-bad-'));
+  const dir = mkdtempSync(join(tmpdir(), 'parfait-bad-'));
   const cases = [
     ['broken.json', '{ not json'],
     ['other.json', JSON.stringify({ format: 'figma', version: 1, name: 'x', screens: [] })],
-    ['badmodule.json', JSON.stringify({ format: 'easel', version: 1, name: 'x', module: 'a/../b', screens: [{ id: 's', name: 'S', root: { id: 'r', kind: 'text' } }] })],
+    ['badmodule.json', JSON.stringify({ format: 'parfait', version: 1, name: 'x', module: 'a/../b', screens: [{ id: 's', name: 'S', root: { id: 'r', kind: 'text' } }] })],
   ];
   for (const [name, text] of cases) {
     const path = join(dir, name);
@@ -104,7 +104,7 @@ test('opening an invalid file leaves the project as it was', async ({ page }) =>
     await chooser.setFiles(path);
     await expect(page.getByRole('status')).toContainText(`Cannot open ${name}`);
     await expect(page.getByLabel('Project name')).toHaveValue('My app');
-    expect(await screenText(page)).toContain('Hello from easel');
+    expect(await screenText(page)).toContain('Hello from parfait');
   }
 });
 
@@ -115,7 +115,7 @@ test('paste into another window brings the components the block uses', async ({ 
   // that save: a save landing after the second window opened would make
   // the second window stop saving, and the end of this test wait forever.
   await expect
-    .poll(() => a.evaluate(() => (JSON.parse(localStorage.getItem('easel.document.v1') ?? '{}').doc ?? {}).version))
+    .poll(() => a.evaluate(() => (JSON.parse(localStorage.getItem('parfait.document.v1') ?? '{}').doc ?? {}).version))
     .toBe(5);
   await clickText(a, 'outer part');
   await expect(a.locator('.inspector .kind')).toContainText('Instance');
@@ -139,7 +139,7 @@ test('paste into another window brings the components the block uses', async ({ 
 
 test('shortcuts leave a focused control alone', async ({ page }) => {
   await openEditor(page);
-  await clickText(page, 'Hello from easel');
+  await clickText(page, 'Hello from parfait');
   await page.getByRole('radio', { name: 'Center' }).first().click();
   await page.keyboard.press('Backspace');
   await page.keyboard.press('ArrowDown');
@@ -149,7 +149,7 @@ test('shortcuts leave a focused control alone', async ({ page }) => {
   await page.keyboard.press('ControlOrMeta+D');
   await expect(layer(page, 'Title')).toHaveCount(1);
   // Back on the canvas the keys work again.
-  await clickText(page, 'Hello from easel');
+  await clickText(page, 'Hello from parfait');
   await page.keyboard.press('Backspace');
   await expect(layer(page, 'Title')).toHaveCount(0);
 });
@@ -158,7 +158,7 @@ test('the Go module field rejects invalid paths and New clears it', async ({ pag
   await openEditor(page);
   // A click on the empty workspace clears the selection: the project shows.
   const box = (await stage(page).boundingBox())!;
-  await clickText(page, 'Hello from easel');
+  await clickText(page, 'Hello from parfait');
   await page.mouse.click(box.x + box.width / 2, box.y - 20);
   const field = page.getByLabel('Go module');
   await expect(field).toBeVisible();
@@ -193,7 +193,7 @@ test('screens and components: rename and delete', async ({ page }) => {
   await expect(tab).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Delete screen' })).toBeDisabled();
 
-  await clickText(page, 'Hello from easel');
+  await clickText(page, 'Hello from parfait');
   await page.keyboard.press('ControlOrMeta+Alt+KeyK');
   await page.locator('.comp', { hasText: 'Title' }).click();
   await page.locator('#comp-name').fill('Heading');
@@ -203,7 +203,7 @@ test('screens and components: rename and delete', async ({ page }) => {
   await page.getByRole('button', { name: 'Delete component' }).click();
   await expect(page.getByRole('status')).toContainText('used 1 time');
   await page.getByRole('button', { name: 'Back to screens' }).click();
-  await clickText(page, 'Hello from easel');
+  await clickText(page, 'Hello from parfait');
   await page.keyboard.press('ControlOrMeta+Alt+KeyB');
   await page.locator('.comp', { hasText: 'Heading' }).click();
   await page.getByRole('button', { name: 'Delete component' }).click();
@@ -240,7 +240,7 @@ test('export a project with components and overlays from the UI, and it builds',
   await page.getByRole('button', { name: 'overlays_screen.go' }).click();
   await expect(page.getByTestId('code')).toContainText('lipgloss.NewCompositor(');
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download .zip' }).click()]);
-  const dir = mkdtempSync(join(tmpdir(), 'easel-gallery-'));
+  const dir = mkdtempSync(join(tmpdir(), 'parfait-gallery-'));
   await download.saveAs(join(dir, 'g.zip'));
   execFileSync('unzip', ['-q', join(dir, 'g.zip'), '-d', dir]);
   try {
@@ -261,11 +261,11 @@ test('two tabs do not silently overwrite each other', async ({ page }) => {
   const other = await page.context().newPage();
   await other.goto('/');
   await expect(stage(other)).toBeVisible();
-  await clickText(page, 'Hello from easel');
+  await clickText(page, 'Hello from parfait');
   await page.locator('#prop-text').fill('From tab one');
   await expect(other.getByRole('alert')).toContainText('changed in another tab');
   // Tab two's edits are not saved while the warning is up...
-  await clickText(other, 'Hello from easel');
+  await clickText(other, 'Hello from parfait');
   await other.locator('#prop-text').fill('From tab two');
   await other.waitForTimeout(400);
   expect(await page.evaluate((k) => localStorage.getItem(k), KEY)).toContain('From tab one');
@@ -279,7 +279,7 @@ test('two tabs do not silently overwrite each other', async ({ page }) => {
 
 test('the last edit is saved even when the page closes at once', async ({ page }) => {
   await openEditor(page);
-  await clickText(page, 'Hello from easel');
+  await clickText(page, 'Hello from parfait');
   await page.locator('#prop-text').fill('Right before closing');
   await page.reload();
   await expect.poll(() => screenText(page)).toContain('Right before closing');
@@ -287,7 +287,7 @@ test('the last edit is saved even when the page closes at once', async ({ page }
 
 test('a message goes away with the next action', async ({ page }) => {
   await openEditor(page);
-  await clickText(page, 'Hello from easel');
+  await clickText(page, 'Hello from parfait');
   await page.keyboard.press('ControlOrMeta+C');
   await expect(page.getByRole('status')).toContainText('Copied');
   await page.keyboard.press('ArrowDown');
@@ -336,7 +336,7 @@ test('clearing the Go module goes back to the module made from the name', async 
 
 test('a stage 1 project in this browser opens, migrated, and its text is kept', async ({ page }) => {
   const v1 = {
-    format: 'easel',
+    format: 'parfait',
     version: 1,
     name: 'Old',
     screens: [{ id: 's_main', name: 'Main', root: { id: 'n_root', kind: 'text', props: { text: 'from stage one' } } }],
@@ -347,9 +347,9 @@ test('a stage 1 project in this browser opens, migrated, and its text is kept', 
   await page.getByRole('region', { name: 'App keys' }).getByRole('button', { name: /App keys/ }).click();
   const quit = page.getByRole('list', { name: 'App keys' }).locator('.binding').first();
   await expect(quit.getByRole('button', { name: 'Edit the binding Quit' })).toContainText('Quit');
-  expect(await page.evaluate(() => localStorage.getItem('easel.document.v1.before-version-1'))).toBe(raw);
+  expect(await page.evaluate(() => localStorage.getItem('parfait.document.v1.before-version-1'))).toBe(raw);
   await page.waitForTimeout(400);
-  const saved = JSON.parse((await page.evaluate(() => localStorage.getItem('easel.document.v1')))!);
+  const saved = JSON.parse((await page.evaluate(() => localStorage.getItem('parfait.document.v1')))!);
   expect(saved.doc.version).toBe(5);
 });
 
@@ -358,11 +358,28 @@ test('a project this browser cannot keep says so', async ({ page }) => {
   await page.evaluate(() => {
     const set = Storage.prototype.setItem;
     Storage.prototype.setItem = function (k: string, v: string) {
-      if (k === 'easel.document.v1') throw new DOMException('full', 'QuotaExceededError');
+      if (k === 'parfait.document.v1') throw new DOMException('full', 'QuotaExceededError');
       return set.call(this, k, v);
     };
   });
-  await clickText(page, 'Hello from easel');
+  await clickText(page, 'Hello from parfait');
   await page.locator('#prop-text').fill('Too big');
   await expect(page.getByRole('status')).toContainText('did not keep the project');
+});
+
+test('a project saved while parfait was called easel opens, and its old copy is left alone', async ({ page }) => {
+  const doc = { format: 'easel', version: 5, name: 'Kept', screens: [{ id: 's_a', name: 'Main', root: { id: 'n_a', kind: 'text', props: { text: 'saved under the former name' } } }] };
+  const raw = JSON.stringify({ doc, target: { type: 'screen', id: 's_a' }, size: { w: 80, h: 24 } });
+  await page.addInitScript((text) => {
+    if (sessionStorage.getItem('parfait-test-init')) return;
+    sessionStorage.setItem('parfait-test-init', '1');
+    localStorage.clear();
+    localStorage.setItem('easel.document.v1', text);
+  }, raw);
+  await page.goto('/');
+  await expect.poll(() => screenText(page)).toContain('saved under the former name');
+  // New saves under the new key; the former one keeps what it held.
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await expect.poll(() => page.evaluate((k) => localStorage.getItem(k) ?? '', KEY)).toContain('"format":"parfait"');
+  expect(await page.evaluate(() => localStorage.getItem('easel.document.v1'))).toBe(raw);
 });

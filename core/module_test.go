@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/parfait/core/doc"
 )
 
 func moduleDoc(name, module string) *doc.Document {

@@ -14,7 +14,7 @@ const clipboardText = "PASTED"
 // clipboardDoc has two screens, each with a form, a text input and a text
 // area; f1 and f2 show them. Every widget that has a screen's keyboard, and
 // the focused field of every form, takes a paste if one reaches it.
-const clipboardDoc = `{"format": "easel", "version": 3, "name": "Clipboard",
+const clipboardDoc = `{"format": "parfait", "version": 3, "name": "Clipboard",
  "keys": [
   {"id": "k_a", "keys": ["f1"], "action": "screen", "target": "s_a"},
   {"id": "k_b", "keys": ["f2"], "action": "screen", "target": "s_b"},
@@ -49,7 +49,7 @@ func TestClipboardPasteReachesOneWidget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a Go project")
 	}
-	if os.Getenv("EASEL_FAKE_CLIPBOARD") == "" {
+	if os.Getenv("PARFAIT_FAKE_CLIPBOARD") == "" {
 		bin := t.TempDir()
 		script := "#!/bin/sh\nprintf " + clipboardText + "\n"
 		for _, tool := range []string{"pbpaste", "xclip", "xsel"} {
@@ -64,7 +64,7 @@ func TestClipboardPasteReachesOneWidget(t *testing.T) {
 				env = append(env, e)
 			}
 		}
-		env = append(env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "EASEL_FAKE_CLIPBOARD="+bin)
+		env = append(env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "PARFAIT_FAKE_CLIPBOARD="+bin)
 		cmd.Env = env
 		out, err := cmd.CombinedOutput()
 		if err != nil || !strings.Contains(string(out), "PASS") {
@@ -73,7 +73,7 @@ func TestClipboardPasteReachesOneWidget(t *testing.T) {
 		return
 	}
 	// Only the fake clipboard may answer.
-	if p, err := exec.LookPath("pbpaste"); err == nil && filepath.Dir(p) != os.Getenv("EASEL_FAKE_CLIPBOARD") {
+	if p, err := exec.LookPath("pbpaste"); err == nil && filepath.Dir(p) != os.Getenv("PARFAIT_FAKE_CLIPBOARD") {
 		t.Fatalf("pbpaste is %s, not the fake one", p)
 	}
 	// The core leaves the paste commands out (the browser has no clipboard

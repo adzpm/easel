@@ -9,7 +9,7 @@ export function largeDoc(groups: number, per: number) {
     children.push({ id: `g${g}`, kind: 'container', name: `Group ${g}`, props: { direction: g % 2 ? 'row' : 'column' }, children: kids });
   }
   return {
-    format: 'easel',
+    format: 'parfait',
     version: 2,
     name: 'Large',
     screens: [{ id: 's_main', name: 'Main', root: { id: 'root', kind: 'container', props: { width: { mode: 'fill' }, height: { mode: 'fill' } }, children } }],

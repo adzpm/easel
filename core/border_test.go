@@ -11,7 +11,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/parfait/core/doc"
 )
 
 // borderCases are blocks of every kind with a border and a size a spring
@@ -69,7 +69,7 @@ func borderCases(t *testing.T) map[string]*doc.Document {
 					kids = (&randomDoc{r: rand.New(rand.NewPCG(1, 2)), reg: Builtin}).parts(k)
 				}
 				block := &doc.Node{ID: "b", Kind: k.Name, Props: props, Children: kids, Motion: &doc.Motion{Prop: axis, Frequency: 9, Damping: 0.35}}
-				d := &doc.Document{Format: "easel", Version: doc.Version, Name: "t", Screens: []*doc.Screen{{ID: "s", Name: "S",
+				d := &doc.Document{Format: "parfait", Version: doc.Version, Name: "t", Screens: []*doc.Screen{{ID: "s", Name: "S",
 					Root: &doc.Node{ID: "r", Kind: "container", Props: map[string]any{"width": map[string]any{"mode": "fill"}, "height": map[string]any{"mode": "fill"}}, Children: []*doc.Node{block}},
 					Keys: []*doc.Binding{
 						{ID: "k1", Name: "Fold", Keys: []string{"f2"}, Action: doc.ActionAnimate, Target: "b", Verb: doc.AnimateToggle, Value: intRef(0)},
@@ -168,7 +168,7 @@ func TestSizeSpringBorderExport(t *testing.T) {
 		t.Skip("builds Go projects")
 	}
 	// One document, a screen a case.
-	d := &doc.Document{Format: "easel", Version: doc.Version, Name: "t"}
+	d := &doc.Document{Format: "parfait", Version: doc.Version, Name: "t"}
 	var runs []run
 	cases := borderCases(t)
 	i := 0

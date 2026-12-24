@@ -17,13 +17,13 @@ import (
 	"testing"
 )
 
-// The package's tests in parts, for CI: EASEL_SHARD=i/N runs the i-th of N
+// The package's tests in parts, for CI: PARFAIT_SHARD=i/N runs the i-th of N
 // parts (1 to N). Each top-level test belongs to one part, by a hash of its
 // name; a test that splits its cases (splitTests) runs in every part, and
 // each of its cases in one, by a hash of the case's name. A case of another
 // part is skipped with shardSkip, so that every part lists every case and
 // cmd/shardcheck can tell from the parts' go test -json output that each
-// test and case ran exactly once. Without EASEL_SHARD, or with -run,
+// test and case ran exactly once. Without PARFAIT_SHARD, or with -run,
 // everything runs.
 var shard struct{ i, n int }
 
@@ -42,8 +42,8 @@ var splitTests = map[string]bool{
 
 func TestMain(m *testing.M) {
 	flag.Parse()
-	if err := setShard(os.Getenv("EASEL_SHARD")); err != nil {
-		fmt.Fprintln(os.Stderr, "EASEL_SHARD:", err)
+	if err := setShard(os.Getenv("PARFAIT_SHARD")); err != nil {
+		fmt.Fprintln(os.Stderr, "PARFAIT_SHARD:", err)
 		os.Exit(2)
 	}
 	code := m.Run()
@@ -51,7 +51,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// setShard reads EASEL_SHARD and keeps, with -run, the tests of its part.
+// setShard reads PARFAIT_SHARD and keeps, with -run, the tests of its part.
 func setShard(v string) error {
 	if v == "" {
 		return nil

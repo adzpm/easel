@@ -10,9 +10,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/adzpm/easel/core/doc"
-	bgjoin "github.com/adzpm/easel/core/fill"
-	"github.com/adzpm/easel/core/motion"
+	"github.com/adzpm/parfait/core/doc"
+	bgjoin "github.com/adzpm/parfait/core/fill"
+	"github.com/adzpm/parfait/core/motion"
 )
 
 // RenderRequest asks for one screen (or one component) at a terminal size.

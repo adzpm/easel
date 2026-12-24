@@ -15,7 +15,7 @@ import (
 	"math"
 	"os"
 
-	"github.com/adzpm/easel/core/motion"
+	"github.com/adzpm/parfait/core/motion"
 )
 
 // The grid: what core.MinFrequency to MaxFrequency and MinDamping to

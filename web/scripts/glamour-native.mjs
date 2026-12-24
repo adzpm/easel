@@ -3,7 +3,7 @@
 // result with what native Glamour rendered for it. The corpus comes from the
 // core's tests:
 //
-//   EASEL_MARKDOWN_CORPUS=/tmp/md.json go test ./core -run TestWriteMarkdownCorpus
+//   PARFAIT_MARKDOWN_CORPUS=/tmp/md.json go test ./core -run TestWriteMarkdownCorpus
 //   node web/scripts/glamour-native.mjs /tmp/md.json
 //
 // Any difference fails: the canvas and Play would draw a block otherwise than
@@ -20,14 +20,14 @@ if (!corpusPath) {
   process.exit(2);
 }
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const wasm = join(web, 'node_modules', '.easel', 'glamour.wasm');
+const wasm = join(web, 'node_modules', '.parfait', 'glamour.wasm');
 
 // wasm_exec.js of the toolchain that built the binary.
 const goroot = execFileSync('go', ['env', 'GOROOT']).toString().trim();
 globalThis.require = createRequire(import.meta.url);
 await import(pathToFileURL(join(goroot, 'lib', 'wasm', 'wasm_exec.js')).href);
 const go = new globalThis.Go();
-const ready = new Promise((resolve) => (globalThis.easelGlamourReady = resolve));
+const ready = new Promise((resolve) => (globalThis.parfaitGlamourReady = resolve));
 const { instance } = await WebAssembly.instantiate(readFileSync(wasm), go.importObject);
 const ended = go.run(instance).then(() => {
   throw new Error('glamour.wasm exited before it was ready');
@@ -35,7 +35,7 @@ const ended = go.run(instance).then(() => {
 await Promise.race([ready, ended]);
 
 const corpus = JSON.parse(readFileSync(corpusPath, 'utf8'));
-const result = JSON.parse(globalThis.easelGlamour.render(JSON.stringify(corpus.map(({ key, module, args }) => ({ key, module, args })))));
+const result = JSON.parse(globalThis.parfaitGlamour.render(JSON.stringify(corpus.map(({ key, module, args }) => ({ key, module, args })))));
 if (result.error) {
   console.error(`glamour.wasm: ${result.error}`);
   process.exit(1);

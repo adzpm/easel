@@ -11,7 +11,7 @@
 
   let editor = $state<Editor | null>(null);
   let failure = $state<string | null>(null);
-  // Set when the page asks for files a deploy removed: easel was updated.
+  // Set when the page asks for files a deploy removed: parfait was updated.
   let updated = $state(false);
 
   onMount(() => void start());
@@ -31,7 +31,7 @@
       const e = editor;
       refusals.say = (text) => e.refuse(text);
     } catch (e) {
-      // Only easel's own messages are shown: any other error (a script of
+      // Only parfait's own messages are shown: any other error (a script of
       // the page that failed) is said in plain words.
       failure = e instanceof AssetError ? e.message : 'the page did not load whole';
       if (!(e instanceof AssetError)) console.error(e);
@@ -240,13 +240,13 @@
   {/if}
 {:else if updated}
   <div class="splash" role="alert">
-    <p class="updated">easel was updated while this page was open.</p>
+    <p class="updated">parfait was updated while this page was open.</p>
     <p>Your project is saved in this browser. Reload to get the new version.</p>
     <button class="primary" onclick={() => location.reload()}>Reload</button>
   </div>
 {:else if failure}
   <div class="splash error" role="alert">
-    <p>easel could not start: {failure}.</p>
+    <p>parfait could not start: {failure}.</p>
     <p>Your project is saved in this browser.</p>
     <div class="actions">
       <button class="primary" onclick={() => void start()}>Retry</button>
@@ -254,7 +254,7 @@
     </div>
   </div>
 {:else}
-  <div class="splash"><span class="mono">easel</span><span class="dots">loading the core…</span></div>
+  <div class="splash"><span class="mono">parfait</span><span class="dots">loading the core…</span></div>
 {/if}
 
 <style>

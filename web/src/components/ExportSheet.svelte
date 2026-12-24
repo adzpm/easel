@@ -75,7 +75,7 @@
         {/each}
         <p class="hint">
           Unzip and run <code>go run .</code>{#if generated.ok.screens.length > 1}, or <code>go run . -screen {generated.ok.screens[1].flag}</code>{/if}. Plain Bubble Tea
-          and Lip Gloss: no easel dependency.
+          and Lip Gloss: no parfait dependency.
         </p>
       </nav>
       <!-- eslint-disable-next-line svelte/no-at-html-tags -- highlighted from escaped text -->

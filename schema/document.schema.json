@@ -5251,10 +5251,10 @@
       "type": "object"
     }
   },
-  "$id": "https://github.com/adzpm/easel/schema/document.schema.json",
+  "$id": "https://github.com/adzpm/parfait/schema/document.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "A project of terminal UI screens and reusable components, designed in easel.",
+  "description": "A project of terminal UI screens and reusable components, designed in parfait.",
   "properties": {
     "components": {
       "items": {
@@ -5281,7 +5281,7 @@
       "type": "array"
     },
     "format": {
-      "const": "easel"
+      "const": "parfait"
     },
     "keys": {
       "items": {
@@ -5352,6 +5352,6 @@
     "name",
     "screens"
   ],
-  "title": "easel document",
+  "title": "parfait document",
   "type": "object"
 }

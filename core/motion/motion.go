@@ -1,9 +1,9 @@
-// Package motion is the spring of a block of an easel design: a number of
+// Package motion is the spring of a block of a parfait design: a number of
 // cells (an offset, a width, a height) that a spring of
 // github.com/charmbracelet/harmonica moves to a target, one frame at a time,
 // and the way a block it moves is drawn.
 //
-// The easel core moves and draws blocks with this code, and an exported
+// The parfait core moves and draws blocks with this code, and an exported
 // program that needs it gets it as its own (motion.go): both move and draw
 // a block the same way, frame by frame.
 package motion

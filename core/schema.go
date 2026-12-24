@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"slices"
 
-	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/parfait/core/doc"
 )
 
-// DocumentSchema returns the JSON Schema of easel documents, with the
+// DocumentSchema returns the JSON Schema of parfait documents, with the
 // properties of every registered kind. schema/document.schema.json at the
 // repository root is this output (TestSchemaIsCurrent keeps it so).
 func DocumentSchema(reg *Registry) ([]byte, error) {
@@ -51,9 +51,9 @@ func DocumentSchema(reg *Registry) ([]byte, error) {
 	keys := map[string]any{"type": "array", "items": map[string]any{"$ref": "#/$defs/binding"}}
 	s := map[string]any{
 		"$schema":     "https://json-schema.org/draft/2020-12/schema",
-		"$id":         "https://github.com/adzpm/easel/schema/document.schema.json",
-		"title":       "easel document",
-		"description": "A project of terminal UI screens and reusable components, designed in easel.",
+		"$id":         "https://github.com/adzpm/parfait/schema/document.schema.json",
+		"title":       "parfait document",
+		"description": "A project of terminal UI screens and reusable components, designed in parfait.",
 		"type":        "object",
 		"required":    []string{"format", "version", "name", "screens"},
 		"properties": map[string]any{

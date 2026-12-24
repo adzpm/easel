@@ -73,10 +73,10 @@ func TestDocumentsMatchSchema(t *testing.T) {
 
 	// And the schema rejects what the core rejects.
 	bad := []string{
-		`{"format":"easel","version":1,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"text","props":{"bold":"yes"}}}]}`,
-		`{"format":"easel","version":1,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"text","children":[{"id":"c","kind":"text"}]}}]}`,
-		`{"format":"easel","version":1,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"marquee"}}]}`,
-		`{"format":"easel","version":1,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"text","props":{"width":{"mode":"wide"}}}}]}`,
+		`{"format":"parfait","version":1,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"text","props":{"bold":"yes"}}}]}`,
+		`{"format":"parfait","version":1,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"text","children":[{"id":"c","kind":"text"}]}}]}`,
+		`{"format":"parfait","version":1,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"marquee"}}]}`,
+		`{"format":"parfait","version":1,"name":"x","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"text","props":{"width":{"mode":"wide"}}}}]}`,
 	}
 	for _, js := range bad {
 		v, _ := jsonschema.UnmarshalJSON(bytes.NewReader([]byte(js)))

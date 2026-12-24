@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/parfait/core/doc"
 )
 
 // Hostile input for the seed sweep: control bytes, emoji with modifiers
@@ -25,25 +25,25 @@ var (
 // TestInvariantSeeds sweeps seeds of the random generator: each makes a
 // document of 8 screens and a 40-event session per screen, sprinkled with
 // hostile pastes, extra keys and tiny terminals, and holds the export to
-// the invariant. EASEL_SEEDS sets how many seeds (CI runs a few hundred in
+// the invariant. PARFAIT_SEEDS sets how many seeds (CI runs a few hundred in
 // its own job, from a base that changes with every run) and
-// EASEL_SEED_BASE where they start; without them, a handful run. Each
+// PARFAIT_SEED_BASE where they start; without them, a handful run. Each
 // subtest is named after its seed.
 func TestInvariantSeeds(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds Go projects")
 	}
-	seeds, _ := strconv.Atoi(os.Getenv("EASEL_SEEDS"))
+	seeds, _ := strconv.Atoi(os.Getenv("PARFAIT_SEEDS"))
 	if seeds == 0 {
 		seeds = 4
 	}
-	base, _ := strconv.Atoi(os.Getenv("EASEL_SEED_BASE"))
-	// One seed in every lints the export (EASEL_LINT_EVERY, 8 by default).
-	every, _ := strconv.Atoi(os.Getenv("EASEL_LINT_EVERY"))
+	base, _ := strconv.Atoi(os.Getenv("PARFAIT_SEED_BASE"))
+	// One seed in every lints the export (PARFAIT_LINT_EVERY, 8 by default).
+	every, _ := strconv.Atoi(os.Getenv("PARFAIT_LINT_EVERY"))
 	if every <= 0 {
 		every = 8
 	}
-	t.Logf("seeds %d to %d: replay one with EASEL_SEEDS=1 EASEL_SEED_BASE=<seed> go test -run TestInvariantSeeds ./core", base, base+seeds-1)
+	t.Logf("seeds %d to %d: replay one with PARFAIT_SEEDS=1 PARFAIT_SEED_BASE=<seed> go test -run TestInvariantSeeds ./core", base, base+seeds-1)
 	// The sweep must really test replies: lists filtered, their replies
 	// held past later inputs. Fewer than 10 replies and 5 held per seed on
 	// average means the sessions stopped reaching them, and the sweep would
@@ -131,15 +131,15 @@ func TestInvariantSeeds(t *testing.T) {
 		if len(short) > 0 {
 			t.Errorf("over %d seeds the sessions no longer reach what they test: %s", seeds, strings.Join(short, ", "))
 		}
-		// EASEL_SWEEP_STATS=<file> writes the seeds and the counts, for CI to
+		// PARFAIT_SWEEP_STATS=<file> writes the seeds and the counts, for CI to
 		// add up the parts of the sweep (cmd/shardcheck sweep).
-		if path := os.Getenv("EASEL_SWEEP_STATS"); path != "" {
+		if path := os.Getenv("PARFAIT_SWEEP_STATS"); path != "" {
 			data, err := json.Marshal(part)
 			if err == nil {
 				err = os.WriteFile(path, data, 0o644)
 			}
 			if err != nil {
-				t.Errorf("EASEL_SWEEP_STATS: %v", err)
+				t.Errorf("PARFAIT_SWEEP_STATS: %v", err)
 			}
 		}
 	})

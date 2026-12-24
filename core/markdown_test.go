@@ -11,8 +11,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/dlclark/regexp2"
 
-	"github.com/adzpm/easel/core/doc"
-	"github.com/adzpm/easel/core/markdown"
+	"github.com/adzpm/parfait/core/doc"
+	"github.com/adzpm/parfait/core/markdown"
 )
 
 // The tests render Markdown natively, with the real Glamour, as the
@@ -158,7 +158,7 @@ func TestAskingTheHostDrawsLikeRenderingInPlace(t *testing.T) {
 // component holding one, which would become a model the content cannot
 // hold.
 func TestViewportContentTakesMarkdown(t *testing.T) {
-	base := `{"format":"easel","version":3,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"container","children":[
+	base := `{"format":"parfait","version":3,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"container","children":[
 		{"id":"v","kind":"viewport","children":[%s]}]}}],
 		"components":[{"id":"c","name":"C","root":{"id":"m","kind":"markdown"}}]}`
 	for content, ok := range map[string]bool{
@@ -233,14 +233,14 @@ func TestMarkdownRendersAlike(t *testing.T) {
 	}
 }
 
-// TestWriteMarkdownCorpus writes, when EASEL_MARKDOWN_CORPUS names a file,
+// TestWriteMarkdownCorpus writes, when PARFAIT_MARKDOWN_CORPUS names a file,
 // the corpus as the core asks the second binary for it, with what native
 // Glamour renders: web/scripts/glamour-native.mjs runs the real glamour.wasm
 // on it and compares (in CI).
 func TestWriteMarkdownCorpus(t *testing.T) {
-	path := os.Getenv("EASEL_MARKDOWN_CORPUS")
+	path := os.Getenv("PARFAIT_MARKDOWN_CORPUS")
 	if path == "" {
-		t.Skip("EASEL_MARKDOWN_CORPUS is not set")
+		t.Skip("PARFAIT_MARKDOWN_CORPUS is not set")
 	}
 	type entry struct {
 		Key    string         `json:"key"`

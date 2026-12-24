@@ -7,7 +7,7 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/parfait/core/doc"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -47,7 +47,7 @@ func TestEventWithSeveralBindings(t *testing.T) {
 			        {"id":"%[1]se2","name":"Raise","event":%[3]s,"action":"widget","target":"%[1]sbar","verb":"increase","value":10}]}`, c.id, widget, ev))
 		runs = append(runs, run{name: c.id, start: c.id, events: seq(resize(60, 16), c.keys, wait(1500))})
 	}
-	d := mustDoc(t, `{"format":"easel","version":5,"name":"t","keys":[{"id":"k_quit","name":"Quit","keys":["ctrl+c"],"action":"quit"}],"screens":[`+strings.Join(screens, ",")+`]}`)
+	d := mustDoc(t, `{"format":"parfait","version":5,"name":"t","keys":[{"id":"k_quit","name":"Quit","keys":["ctrl+c"],"action":"quit"}],"screens":[`+strings.Join(screens, ",")+`]}`)
 	// In the core: 40% at the end of each, set then raised.
 	for _, r := range runs {
 		app := playOn(t, d, r.start, r.events, nil)
@@ -132,7 +132,7 @@ func TestEventBindingsInAnyOrder(t *testing.T) {
 			if races(a, b) {
 				// Refused, with the reason, in either order.
 				for _, pair := range [][2]action{{a, b}, {b, a}} {
-					err := validate(`{"format":"easel","version":5,"name":"t","screens":[` + strings.Replace(hub, "%s", "", 1) + `,` + screen(id, pair[0], pair[1]) + `]}`)
+					err := validate(`{"format":"parfait","version":5,"name":"t","screens":[` + strings.Replace(hub, "%s", "", 1) + `,` + screen(id, pair[0], pair[1]) + `]}`)
 					if err == nil || !strings.Contains(err.Error(), "by one binding only, since Bubble Tea runs their commands in any order") {
 						t.Errorf("%s and %s on one event: not refused for racing (%v)", pair[0].name, pair[1].name, err)
 					}
@@ -161,7 +161,7 @@ func TestEventBindingsInAnyOrder(t *testing.T) {
 	if refused != 18 || len(screens) != 48 {
 		t.Fatalf("%d pairs refused, %d checked", refused, len(screens))
 	}
-	d := mustDoc(t, `{"format":"easel","version":5,"name":"t","screens":[`+fmt.Sprintf(hub, strings.Join(hubKeys, ","))+`,`+strings.Join(screens, ",")+`]}`)
+	d := mustDoc(t, `{"format":"parfait","version":5,"name":"t","screens":[`+fmt.Sprintf(hub, strings.Join(hubKeys, ","))+`,`+strings.Join(screens, ",")+`]}`)
 	// The runs that reverse them really deliver the last binding's
 	// messages first: a timer started, then a stopwatch, by enter.
 	for _, reverse := range []bool{false, true} {
@@ -276,7 +276,7 @@ func TestCameToRestFiresTogether(t *testing.T) {
 		return `{"id":"` + id + `","name":"` + id + `","event":{"path":"mv","name":"rest"` + at + `},` + b.action + `}`
 	}
 	for _, c := range cases {
-		js := `{"format":"easel","version":5,"name":"t","screens":[{"id":"sa","name":"A","root":{"id":"r","kind":"container","children":[
+		js := `{"format":"parfait","version":5,"name":"t","screens":[{"id":"sa","name":"A","root":{"id":"r","kind":"container","children":[
 			{"id":"mv","kind":"text","props":{"text":"moving"},"motion":{"prop":"x","from":-5,"frequency":20,"damping":1}},
 			{"id":"tm","kind":"timer","props":{"timeout":5}}]},"keys":[` + bind("e1", c.a) + `,` + bind("e2", c.b) + `]},
 			{"id":"sb","name":"B","root":{"id":"rb","kind":"text","props":{"text":"B"}}}]}`
@@ -314,7 +314,7 @@ func TestCameToRestNeighbours(t *testing.T) {
 
 // restNeighbours: a block's came-to-rest anywhere starts a stopwatch, its
 // came-to-rest at home shows screen C, on one frame.
-const restNeighbours = `{"format":"easel","version":5,"name":"Rest neighbours","keys":[{"id":"k_quit","name":"Quit","keys":["ctrl+c"],"action":"quit"}],"screens":[
+const restNeighbours = `{"format":"parfait","version":5,"name":"Rest neighbours","keys":[{"id":"k_quit","name":"Quit","keys":["ctrl+c"],"action":"quit"}],"screens":[
 	{"id":"sa","name":"A","root":{"id":"r_sa","kind":"container","children":[
 		{"id":"t_sa","kind":"text","props":{"text":"screen A"}},
 		{"id":"mv","kind":"text","props":{"text":"moving"},"motion":{"prop":"x","from":-5,"frequency":20,"damping":1}},

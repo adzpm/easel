@@ -1,14 +1,14 @@
 //go:build js && wasm
 
-// Command wasm-glamour renders the Markdown blocks of easel designs in the
+// Command wasm-glamour renders the Markdown blocks of parfait designs in the
 // browser, with Glamour. It is the second WebAssembly binary of the editor:
 // Glamour (with its syntax highlighter) is several times the size of the
 // core, so the editor loads it only for a design that has a Markdown block.
 // The core lays a block out from the content this renders (its frames list
 // what they miss), with the same code the native tools use
-// (core/markdown). It registers a global object, easelGlamour:
+// (core/markdown). It registers a global object, parfaitGlamour:
 //
-//	easelGlamour.render(requests) -> {key: content}
+//	parfaitGlamour.render(requests) -> {key: content}
 //
 // where requests is a JSON array of the core's missing content, each
 // {"key", "module", "args"}: the content of each is under its key.
@@ -19,7 +19,7 @@ import (
 	"fmt"
 	"syscall/js"
 
-	"github.com/adzpm/easel/core/markdown"
+	"github.com/adzpm/parfait/core/markdown"
 )
 
 // version is set by the build.
@@ -56,8 +56,8 @@ func main() {
 			return encode(map[string]any{"content": out})
 		}),
 	}
-	js.Global().Set("easelGlamour", js.ValueOf(api))
-	if ready := js.Global().Get("easelGlamourReady"); ready.Type() == js.TypeFunction {
+	js.Global().Set("parfaitGlamour", js.ValueOf(api))
+	if ready := js.Global().Get("parfaitGlamourReady"); ready.Type() == js.TypeFunction {
 		ready.Invoke()
 	}
 	select {}

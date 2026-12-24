@@ -42,11 +42,11 @@ export const budget = { raw: 14.6 * MiB, gzip: 3.5 * MiB };
 export const glamourBudget = { raw: 29.6 * MiB, gzip: 6.8 * MiB };
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const size = JSON.parse(readFileSync(join(web, 'node_modules', '.easel', 'size.json'), 'utf8'));
+const size = JSON.parse(readFileSync(join(web, 'node_modules', '.parfait', 'size.json'), 'utf8'));
 const mib = (n) => (n / MiB).toFixed(2) + ' MiB';
 let ok = true;
 for (const [name, got, limit] of [
-  ['easel.wasm', size, budget],
+  ['parfait.wasm', size, budget],
   ['glamour.wasm', size.glamour ?? {}, glamourBudget],
 ]) {
   for (const k of ['raw', 'gzip']) {

@@ -102,8 +102,8 @@ test('table rows follow the columns: add, rename and remove a column', async ({ 
   await rows.getByLabel('Name 4').fill('Gum');
   await expect.poll(() => screenText(page)).toContain('Gum');
   // The stored rows hold no cell of the removed column.
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('easel.document.v1') ?? '')).toContain('Gum');
-  expect(await page.evaluate(() => localStorage.getItem('easel.document.v1'))).not.toContain('"5"');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('parfait.document.v1') ?? '')).toContain('Gum');
+  expect(await page.evaluate(() => localStorage.getItem('parfait.document.v1'))).not.toContain('"5"');
 });
 
 test('an event binding: choosing a list item shows another screen in Play', async ({ page }) => {
@@ -247,7 +247,7 @@ test('the widgets sample: every panel at 1440x900, Play, and export that builds'
   const code = page.getByTestId('code');
   await expect(code).toContainText('recipes list.Model');
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download .zip' }).click()]);
-  const dir = mkdtempSync(join(tmpdir(), 'easel-widgets-'));
+  const dir = mkdtempSync(join(tmpdir(), 'parfait-widgets-'));
   const zipPath = join(dir, 'export.zip');
   await download.saveAs(zipPath);
   execFileSync('unzip', ['-q', zipPath, '-d', dir]);
@@ -269,7 +269,7 @@ test('the widgets sample: every panel at 1440x900, Play, and export that builds'
 test('a version 2 project in this browser opens as version 5, its text kept', async ({ browser }) => {
   const page = await (await browser.newContext()).newPage();
   const v2 = {
-    format: 'easel',
+    format: 'parfait',
     version: 2,
     name: 'Old',
     screens: [{ id: 's', name: 'S', root: { id: 'r', kind: 'container', props: { background: '#1a1b26', gap: 2, direction: 'row' }, children: [{ id: 'a', kind: 'text', props: { text: 'left' } }, { id: 'b', kind: 'text', props: { text: 'right' } }] } }],
@@ -278,9 +278,9 @@ test('a version 2 project in this browser opens as version 5, its text kept', as
   await expect.poll(() => screenText(page)).toContain('left  right');
   await expect(page.getByRole('status')).toContainText('backgrounds now fill the gaps');
   await expect
-    .poll(() => page.evaluate(() => (JSON.parse(localStorage.getItem('easel.document.v1') ?? '{}').doc ?? {}).version))
+    .poll(() => page.evaluate(() => (JSON.parse(localStorage.getItem('parfait.document.v1') ?? '{}').doc ?? {}).version))
     .toBe(5);
-  expect(await page.evaluate(() => localStorage.getItem('easel.document.v1.before-version-2'))).toContain('"version":2');
+  expect(await page.evaluate(() => localStorage.getItem('parfait.document.v1.before-version-2'))).toContain('"version":2');
 });
 
 test('an event binding follows its widget: change its event, delete the widget, undo', async ({ page }) => {

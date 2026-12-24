@@ -12,10 +12,10 @@ import { largeDoc } from './large';
 async function open(page: Page, doc: unknown, screen: string) {
   await page.addInitScript(
     ([state]) => {
-      if (sessionStorage.getItem('easel-test-init')) return;
-      sessionStorage.setItem('easel-test-init', '1');
+      if (sessionStorage.getItem('parfait-test-init')) return;
+      sessionStorage.setItem('parfait-test-init', '1');
       localStorage.clear();
-      localStorage.setItem('easel.document.v1', state);
+      localStorage.setItem('parfait.document.v1', state);
     },
     [JSON.stringify({ doc, target: { type: 'screen', id: screen } })],
   );
@@ -26,20 +26,20 @@ async function open(page: Page, doc: unknown, screen: string) {
 /** Times every step Play sends to the core from now on. */
 async function timeSteps(page: Page) {
   await page.evaluate(() => {
-    const w = window as unknown as { easelCore: { playSend: (s: string) => string }; easelSteps: { at: number; ms: number }[] };
-    w.easelSteps = [];
-    const send = w.easelCore.playSend.bind(w.easelCore);
-    w.easelCore.playSend = (s: string) => {
+    const w = window as unknown as { parfaitCore: { playSend: (s: string) => string }; parfaitSteps: { at: number; ms: number }[] };
+    w.parfaitSteps = [];
+    const send = w.parfaitCore.playSend.bind(w.parfaitCore);
+    w.parfaitCore.playSend = (s: string) => {
       const t = performance.now();
       const out = send(s);
-      w.easelSteps.push({ at: t, ms: performance.now() - t });
+      w.parfaitSteps.push({ at: t, ms: performance.now() - t });
       return out;
     };
   });
 }
 
 async function steps(page: Page): Promise<{ at: number; ms: number }[]> {
-  return page.evaluate(() => (window as unknown as { easelSteps: { at: number; ms: number }[] }).easelSteps.splice(0));
+  return page.evaluate(() => (window as unknown as { parfaitSteps: { at: number; ms: number }[] }).parfaitSteps.splice(0));
 }
 
 function report(name: string, s: { at: number; ms: number }[], seconds: number) {

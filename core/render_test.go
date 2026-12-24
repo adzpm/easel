@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/parfait/core/doc"
 )
 
 func cellAt(g *Grid, x, y int) string {
@@ -122,7 +122,7 @@ func mustDoc(t *testing.T, js string) *doc.Document {
 }
 
 func TestFillSharesRest(t *testing.T) {
-	d := mustDoc(t, `{"format":"easel","version":1,"name":"t","screens":[{"id":"s","name":"S","root":
+	d := mustDoc(t, `{"format":"parfait","version":1,"name":"t","screens":[{"id":"s","name":"S","root":
 	{"id":"r","kind":"container","props":{"direction":"row","width":{"mode":"fill"},"gap":1},"children":[
 		{"id":"a","kind":"text","props":{"text":"ab"}},
 		{"id":"b","kind":"spacer","props":{"height":{"mode":"hug"}}},
@@ -145,7 +145,7 @@ func TestFillSharesRest(t *testing.T) {
 }
 
 func TestStretchInHugContainer(t *testing.T) {
-	d := mustDoc(t, `{"format":"easel","version":1,"name":"t","screens":[{"id":"s","name":"S","root":
+	d := mustDoc(t, `{"format":"parfait","version":1,"name":"t","screens":[{"id":"s","name":"S","root":
 	{"id":"r","kind":"container","props":{"direction":"row"},"children":[
 		{"id":"a","kind":"text","props":{"text":"1\n2\n3"}},
 		{"id":"b","kind":"divider","props":{"orientation":"vertical","height":{"mode":"fill"}}}]}}]}`)
@@ -179,7 +179,7 @@ func TestOverlayPlacement(t *testing.T) {
 // options and width. Content of an edited text, or of another width, never
 // stands for it.
 func TestExternalContent(t *testing.T) {
-	d := mustDoc(t, `{"format":"easel","version":3,"name":"t","screens":[{"id":"s","name":"S","root":
+	d := mustDoc(t, `{"format":"parfait","version":3,"name":"t","screens":[{"id":"s","name":"S","root":
 	{"id":"r","kind":"container","props":{"width":{"mode":"fill"}},"children":[{"id":"md","kind":"markdown","props":{"source":"# Hi"}}]}}]}`)
 	r, err := Render(Builtin, d, RenderRequest{Screen: "s", Width: 30, Height: 5, Renderer: AskHost})
 	if err != nil {
@@ -236,7 +236,7 @@ func TestGridDecodesStyles(t *testing.T) {
 }
 
 func TestRenderRejectsBadSizes(t *testing.T) {
-	d := mustDoc(t, `{"format":"easel","version":1,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"text"}}]}`)
+	d := mustDoc(t, `{"format":"parfait","version":1,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"text"}}]}`)
 	for _, s := range [][2]int{{0, 5}, {5, 0}, {MaxTerminal + 1, 5}} {
 		if _, err := Render(Builtin, d, RenderRequest{Screen: "s", Width: s[0], Height: s[1]}); err == nil {
 			t.Errorf("size %v accepted", s)

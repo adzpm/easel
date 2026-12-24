@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 export function writeWasmModfile() {
   const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const root = resolve(web, '..');
-  const dir = join(web, 'node_modules', '.easel');
+  const dir = join(web, 'node_modules', '.parfait');
   mkdirSync(dir, { recursive: true });
   const mod = readFileSync(join(root, 'go.mod'), 'utf8');
   const file = join(dir, 'wasm.go.mod');

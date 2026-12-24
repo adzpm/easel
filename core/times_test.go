@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// EASEL_TIMES=<file> appends, for every export the invariant checks, how
+// PARFAIT_TIMES=<file> appends, for every export the invariant checks, how
 // long each of its steps took (one JSON object per line: test, step,
 // seconds), to tell where a seed's time goes.
 var timesFile struct {
@@ -18,7 +18,7 @@ var timesFile struct {
 
 // stepTimer starts a step of the test and returns the function that ends it.
 func stepTimer(t *testing.T, step string) func() {
-	path := os.Getenv("EASEL_TIMES")
+	path := os.Getenv("PARFAIT_TIMES")
 	if path == "" {
 		return func() {}
 	}
@@ -34,7 +34,7 @@ func stepTimer(t *testing.T, step string) func() {
 		if timesFile.f == nil {
 			f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 			if err != nil {
-				t.Errorf("EASEL_TIMES: %v", err)
+				t.Errorf("PARFAIT_TIMES: %v", err)
 				return
 			}
 			timesFile.f = f

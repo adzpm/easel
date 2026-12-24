@@ -5,8 +5,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/adzpm/easel/core/doc"
-	"github.com/adzpm/easel/core/motion"
+	"github.com/adzpm/parfait/core/doc"
+	"github.com/adzpm/parfait/core/motion"
 )
 
 // Motion at run time. A block with motion has a spring (motion.Motion) in

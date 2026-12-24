@@ -1,12 +1,12 @@
 // Plays a session of many springs on the real core of the editor (the
-// easel.wasm `npm run wasm` builds) under Node, and compares every frame
+// parfait.wasm `npm run wasm` builds) under Node, and compares every frame
 // with what the native core drew for it: the canvas and Play must draw a
 // moving block in the cells the exported program draws it in, though the
 // spring's numbers can differ in their last bits between WebAssembly and a
 // native build (see core/springs_test.go). The session comes from the
 // core's tests:
 //
-//   EASEL_SPRING_CORPUS=/tmp/springs.json go test ./core -run TestWriteSpringCorpus
+//   PARFAIT_SPRING_CORPUS=/tmp/springs.json go test ./core -run TestWriteSpringCorpus
 //   node web/scripts/springs-native.mjs /tmp/springs.json
 //
 // Time passes for real between the events that let it pass, as in Play: a
@@ -24,19 +24,19 @@ if (!corpusPath) {
   process.exit(2);
 }
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const wasm = join(web, 'node_modules', '.easel', 'easel.wasm');
+const wasm = join(web, 'node_modules', '.parfait', 'parfait.wasm');
 
 const goroot = execFileSync('go', ['env', 'GOROOT']).toString().trim();
 globalThis.require = createRequire(import.meta.url);
 await import(pathToFileURL(join(goroot, 'lib', 'wasm', 'wasm_exec.js')).href);
 const go = new globalThis.Go();
-const ready = new Promise((resolve) => (globalThis.easelCoreReady = resolve));
+const ready = new Promise((resolve) => (globalThis.parfaitCoreReady = resolve));
 const { instance } = await WebAssembly.instantiate(readFileSync(wasm), go.importObject);
 const ended = go.run(instance).then(() => {
-  throw new Error('easel.wasm exited before it was ready');
+  throw new Error('parfait.wasm exited before it was ready');
 });
 await Promise.race([ready, ended]);
-const core = globalThis.easelCore;
+const core = globalThis.parfaitCore;
 const call = (fn, arg) => {
   const out = JSON.parse(core[fn](JSON.stringify(arg)));
   if (out.error) throw new Error(`${fn}: ${out.error}`);
@@ -71,12 +71,12 @@ for (const [j, ev] of rest.entries()) {
   compare(j + 1);
 }
 const springs = corpus.doc.screens[0].root.children.flatMap((r) => r.children ?? []).filter((n) => n.motion).length;
-console.log(`easel.wasm against the native core: ${corpus.frames.length - differ} of ${corpus.frames.length} frames of ${springs} springs drawn the same (${moved} frames moved something)`);
+console.log(`parfait.wasm against the native core: ${corpus.frames.length - differ} of ${corpus.frames.length} frames of ${springs} springs drawn the same (${moved} frames moved something)`);
 
 // The numbers themselves: core/motion moves a finer grid of springs
 // natively and as WebAssembly (core/motion/springcheck), frame by frame.
 const root = resolve(web, '..');
-const tmp = join(web, 'node_modules', '.easel');
+const tmp = join(web, 'node_modules', '.parfait');
 const goBuild = (out, env) =>
   execFileSync('go', ['build', '-trimpath', '-o', out, './core/motion/springcheck'], { cwd: root, env: { ...process.env, ...env }, stdio: ['ignore', 'ignore', 'inherit'] });
 goBuild(join(tmp, 'springcheck'), {});

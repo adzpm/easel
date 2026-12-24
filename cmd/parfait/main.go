@@ -1,7 +1,7 @@
-// Command easel renders and exports easel documents from the command line:
+// Command parfait renders and exports parfait documents from the command line:
 //
-//	easel render [-screen id] [-size 80x24] design.json   print a screen as a terminal shows it
-//	easel export [-o dir] design.json                     write the Go project
+//	parfait render [-screen id] [-size 80x24] design.json   print a screen as a terminal shows it
+//	parfait export [-o dir] design.json                     write the Go project
 package main
 
 import (
@@ -11,21 +11,21 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/adzpm/easel/core"
-	"github.com/adzpm/easel/core/doc"
-	"github.com/adzpm/easel/core/markdown"
+	"github.com/adzpm/parfait/core"
+	"github.com/adzpm/parfait/core/doc"
+	"github.com/adzpm/parfait/core/markdown"
 )
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "easel:", err)
+		fmt.Fprintln(os.Stderr, "parfait:", err)
 		os.Exit(1)
 	}
 }
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: easel render|export [flags] design.json")
+		return errors.New("usage: parfait render|export [flags] design.json")
 	}
 	switch args[0] {
 	case "render":

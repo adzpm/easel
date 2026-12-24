@@ -2,16 +2,16 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { starterDocument } from '../src/lib/doc';
 
 /**
- * Opens easel on a new project (the one New gives), or the given document.
+ * Opens parfait on a new project (the one New gives), or the given document.
  * A first visit, with nothing stored, shows the six-module sample instead
  * (see openFirstVisit).
  */
 export async function openEditor(page: Page, doc: unknown = starterDocument()) {
   await page.addInitScript((state) => {
-    if (sessionStorage.getItem('easel-test-init')) return;
-    sessionStorage.setItem('easel-test-init', '1');
+    if (sessionStorage.getItem('parfait-test-init')) return;
+    sessionStorage.setItem('parfait-test-init', '1');
     localStorage.clear();
-    if (state) localStorage.setItem('easel.document.v1', state);
+    if (state) localStorage.setItem('parfait.document.v1', state);
   }, doc ? JSON.stringify({ doc, target: { type: 'screen', id: (doc as { screens: { id: string }[] }).screens[0].id } }) : '');
   await page.goto('/');
   await expect(page.getByTestId('stage')).toBeVisible();
@@ -93,24 +93,24 @@ export async function center(l: Locator): Promise<{ x: number; y: number }> {
   return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
 }
 
-/** Opens easel as a first visitor does: nothing stored in the browser. */
+/** Opens parfait as a first visitor does: nothing stored in the browser. */
 export async function openFirstVisit(page: Page) {
   await page.addInitScript(() => {
-    if (sessionStorage.getItem('easel-test-init')) return;
-    sessionStorage.setItem('easel-test-init', '1');
+    if (sessionStorage.getItem('parfait-test-init')) return;
+    sessionStorage.setItem('parfait-test-init', '1');
     localStorage.clear();
   });
   await page.goto('/');
   await expect(page.getByTestId('stage')).toBeVisible();
 }
 
-/** Opens easel with raw text stored as the project. */
+/** Opens parfait with raw text stored as the project. */
 export async function openWithStored(page: Page, raw: string) {
   await page.addInitScript((text) => {
-    if (sessionStorage.getItem('easel-test-init')) return;
-    sessionStorage.setItem('easel-test-init', '1');
+    if (sessionStorage.getItem('parfait-test-init')) return;
+    sessionStorage.setItem('parfait-test-init', '1');
     localStorage.clear();
-    localStorage.setItem('easel.document.v1', text);
+    localStorage.setItem('parfait.document.v1', text);
   }, raw);
   await page.goto('/');
 }
@@ -118,7 +118,7 @@ export async function openWithStored(page: Page, raw: string) {
 /** A starter-like document with an Outer component that nests Inner. */
 export function nestedComponentsDoc() {
   return {
-    format: 'easel',
+    format: 'parfait',
     version: 1,
     name: 'Nested',
     screens: [

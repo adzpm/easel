@@ -14,7 +14,7 @@ type Node = Record<string, unknown>;
 
 function docOf(children: Node[], keys: Node[] = [], overlays: Node[] = []) {
   return {
-    format: 'easel',
+    format: 'parfait',
     version: 5,
     name: 'Motion',
     keys: [{ id: 'k_quit', name: 'Quit', keys: ['ctrl+c'], action: 'quit' }],
@@ -67,7 +67,7 @@ async function stop(page: Page) {
   await expect(page.getByRole('button', { name: '▶ Play' })).toBeVisible();
 }
 
-const stored = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('easel.document.v1') ?? '{}').doc);
+const stored = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('parfait.document.v1') ?? '{}').doc);
 
 /** Types into a field as a person does: select what is there, type, leave with Tab. */
 async function typeInto(page: Page, field: ReturnType<Page['locator']>, text: string) {
