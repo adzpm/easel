@@ -1,4 +1,4 @@
-// Package markdown renders the Markdown blocks of easel designs with Glamour.
+// Package markdown renders the Markdown blocks of parfait designs with Glamour.
 // It is the one place the core's Markdown is rendered: the native tools and
 // tests use it directly, and the second WebAssembly binary
 // (cmd/wasm-glamour), which the editor loads only for a design that has a

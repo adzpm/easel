@@ -80,12 +80,12 @@ func linkTree(src, dst string) {
 }
 
 // exportCachePrefix starts the name of a process's export caches,
-// easel-export-caches-<pid>-<digits> (os.MkdirTemp's), in which
+// parfait-export-caches-<pid>-<digits> (os.MkdirTemp's), in which
 // exportCacheMark marks that this code made it.
 const (
-	exportCachePrefix   = "easel-export-caches-"
-	exportCacheMark     = "easel-export-caches"
-	exportCacheMarkText = "The export caches of a run of easel's core tests, removed when it ends.\n"
+	exportCachePrefix   = "parfait-export-caches-"
+	exportCacheMark     = "parfait-export-caches"
+	exportCacheMarkText = "The export caches of a run of parfait's core tests, removed when it ends.\n"
 )
 
 var (
@@ -100,10 +100,10 @@ var (
 // removeStaleExportCaches removes the export caches a run left when it was
 // interrupted (a timeout, a Ctrl-C), whose process is gone: the run that
 // starts next. It removes only what such a run made: a directory (not a
-// symbolic link) named easel-export-caches-<pid>-<digits> that holds the
+// symbolic link) named parfait-export-caches-<pid>-<digits> that holds the
 // mark this code writes, of a process that no longer runs; and, from runs
 // made before the name held the ID and the mark, a directory named
-// easel-export-caches-<digits> older than a day that holds a Go build
+// parfait-export-caches-<digits> older than a day that holds a Go build
 // cache. Anything else whose name starts alike is left alone.
 func removeStaleExportCaches() {
 	entries, _ := os.ReadDir(os.TempDir())
@@ -230,7 +230,7 @@ func TestStaleExportCachesGo(t *testing.T) {
 		{name: ours("4124"), make: "dir", gobuild: true},
 		{name: ours("4125"), make: "dir", days: 2},
 		{name: ours("4126"), make: "link"},
-		{name: "easel-export-caches", make: "dir", mark: true, gobuild: true, days: 2},
+		{name: "parfait-export-caches", make: "dir", mark: true, gobuild: true, days: 2},
 	}
 	for _, e := range entries {
 		path := filepath.Join(tmp, e.name)

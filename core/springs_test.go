@@ -7,7 +7,7 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/parfait/core/doc"
 )
 
 // The numbers of springs, between the browser and the program. The canvas
@@ -20,7 +20,7 @@ import (
 // the drawn cells differ only if a position comes within the difference of
 // a half cell, or of the rest's bounds.
 //
-// TestWriteSpringCorpus writes, when EASEL_SPRING_CORPUS names a file, a
+// TestWriteSpringCorpus writes, when PARFAIT_SPRING_CORPUS names a file, a
 // design of many springs (every frequency and damping the editor allows,
 // in steps, moving across up to a thousand cells, bouncy ones below zero)
 // and progress bars, a session that moves them frame by frame, and the
@@ -28,9 +28,9 @@ import (
 // same session on the real core wasm under Node and compares every frame
 // (in CI). The invariant runs both sides natively and cannot see this.
 func TestWriteSpringCorpus(t *testing.T) {
-	path := os.Getenv("EASEL_SPRING_CORPUS")
+	path := os.Getenv("PARFAIT_SPRING_CORPUS")
 	if path == "" {
-		t.Skip("EASEL_SPRING_CORPUS is not set")
+		t.Skip("PARFAIT_SPRING_CORPUS is not set")
 	}
 	d, events := springCorpus()
 	var frames []string

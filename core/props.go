@@ -5,7 +5,7 @@ import (
 	"math"
 	"regexp"
 
-	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/parfait/core/doc"
 )
 
 // PropType is the type of a component property. The properties panel picks
@@ -137,7 +137,7 @@ type props = Props
 func (p props) raw(name string) (any, *PropSpec) {
 	spec := p.kind.Prop(name)
 	if spec == nil {
-		panic(fmt.Sprintf("easel: kind %q has no prop %q", p.kind.Name, name))
+		panic(fmt.Sprintf("parfait: kind %q has no prop %q", p.kind.Name, name))
 	}
 	if v, ok := p.node.Props[name]; ok && v != nil {
 		return v, spec

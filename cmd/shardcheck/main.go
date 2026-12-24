@@ -3,7 +3,7 @@
 //
 //	shardcheck tests -list list.txt [-skip regexp] part1.json part2.json ...
 //
-// checks the parts of the core's tests (EASEL_SHARD, see core/shard_test.go)
+// checks the parts of the core's tests (PARFAIT_SHARD, see core/shard_test.go)
 // from their go test -json output: every test that go test -list lists
 // (but those -skip leaves to other jobs) ran in exactly one part, except a
 // test that splits its cases, which runs in every part, each of its cases
@@ -13,7 +13,7 @@
 //
 //	shardcheck sweep -seeds 240 stats1.json stats2.json ...
 //
-// checks the parts of the seed sweep (EASEL_SWEEP_STATS, see
+// checks the parts of the seed sweep (PARFAIT_SWEEP_STATS, see
 // core/seeds_test.go): together they ran the seeds from the first part's
 // first seed on, each once, and over all of them the sessions reached the
 // minimums each seed is held to on average.

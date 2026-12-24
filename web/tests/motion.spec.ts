@@ -14,7 +14,7 @@ type Node = Record<string, unknown>;
 
 function docOf(children: Node[], keys: Node[] = [], overlays: Node[] = []) {
   return {
-    format: 'easel',
+    format: 'parfait',
     version: 5,
     name: 'Motion',
     keys: [{ id: 'k_quit', name: 'Quit', keys: ['ctrl+c'], action: 'quit' }],
@@ -109,7 +109,7 @@ test('a first visit shows the six-module sample: every panel at 1440x900, Play, 
   await page.getByRole('button', { name: 'Export Go' }).click();
   await expect(page.getByTestId('code')).toContainText('sidebarWidth motion');
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download .zip' }).click()]);
-  const dir = mkdtempSync(join(tmpdir(), 'easel-launch-'));
+  const dir = mkdtempSync(join(tmpdir(), 'parfait-launch-'));
   const zipPath = join(dir, 'export.zip');
   await download.saveAs(zipPath);
   execFileSync('unzip', ['-q', zipPath, '-d', dir]);
@@ -139,7 +139,7 @@ test('motion is off until turned on; each of its properties edits the spring; Re
   await motion.locator('#motion-value').fill('3');
   await motion.locator('#motion-value').press('Enter');
   // Moved inside the place it takes: its end is cut.
-  await expect.poll(() => screenText(page)).toContain('\n     Hello from ea');
+  await expect.poll(() => screenText(page)).toContain('\n     Hello from parf');
   await motion.getByLabel('Appears from somewhere').check();
   await motion.locator('#motion-from').fill('-6');
   await motion.locator('#motion-from').press('Enter');
@@ -155,14 +155,14 @@ test('motion is off until turned on; each of its properties edits the spring; Re
   // Out of range: kept as it was.
   await motion.locator('#motion-damping').fill('7');
   await motion.locator('#motion-damping').press('Enter');
-  const stored = async () => (await page.evaluate(() => JSON.parse(localStorage.getItem('easel.document.v1') ?? '{}'))).doc.screens[0].root.children[0].motion;
+  const stored = async () => (await page.evaluate(() => JSON.parse(localStorage.getItem('parfait.document.v1') ?? '{}'))).doc.screens[0].root.children[0].motion;
   await expect.poll(stored).toEqual({ prop: 'x', value: 3, from: -6, frequency: 14, damping: 0.8 });
   // A width: the block gets a fixed width as drawn (at its place again).
   await motion.locator('#motion-value').fill('0');
   await motion.locator('#motion-value').press('Enter');
   await expect.poll(stored).toEqual({ prop: 'x', from: -6, frequency: 14, damping: 0.8 });
   await motion.locator('#motion-prop').selectOption('width');
-  await expect(motion.locator('#motion-value')).toHaveValue('16');
+  await expect(motion.locator('#motion-value')).toHaveValue('18');
   await expect.poll(stored).toEqual({ prop: 'width', from: -6, frequency: 14, damping: 0.8 });
   await expect(page.getByRole('radiogroup', { name: 'Width' }).getByRole('radio', { name: 'Fixed' })).toHaveAttribute('aria-checked', 'true');
   await motion.getByRole('button', { name: 'Remove' }).click();
@@ -288,7 +288,7 @@ test('the bindings panel: the animate action, its verbs and its value, a verb va
   await expect(e.getByLabel(/^Event of /)).toHaveValue('side rest');
   await e.getByLabel(/^Where .* fires$/).selectOption('away');
   await expect(keys).toContainText('Sidebar: came to rest away from it');
-  const stored = async () => (await page.evaluate(() => JSON.parse(localStorage.getItem('easel.document.v1') ?? '{}'))).doc.screens[0].keys;
+  const stored = async () => (await page.evaluate(() => JSON.parse(localStorage.getItem('parfait.document.v1') ?? '{}'))).doc.screens[0].keys;
   await expect.poll(stored).toEqual([
     expect.objectContaining({ action: 'widget', target: 'bar', verb: 'set', value: 75 }),
     expect.objectContaining({ event: { path: 'side', name: 'rest', at: 'away' }, action: 'none' }),
@@ -298,7 +298,7 @@ test('the bindings panel: the animate action, its verbs and its value, a verb va
 test('a version 4 project in this browser opens as version 5, its text kept, and says its bars now fill with their spring', async ({ browser }) => {
   const page = await (await browser.newContext()).newPage();
   const v4 = {
-    format: 'easel',
+    format: 'parfait',
     version: 4,
     name: 'Old',
     screens: [{ id: 's', name: 'S', root: { id: 'r', kind: 'container', children: [{ id: 'b', kind: 'progress', props: { percent: 60, width: { mode: 'fixed', value: 30 } } }] } }],
@@ -308,7 +308,7 @@ test('a version 4 project in this browser opens as version 5, its text kept, and
   await expect.poll(() => screenText(page)).toContain(' 60%');
   await expect(page.getByRole('status')).toContainText('progress bars now fill to their percent with their own spring');
   await expect
-    .poll(() => page.evaluate(() => (JSON.parse(localStorage.getItem('easel.document.v1') ?? '{}').doc ?? {}).version))
+    .poll(() => page.evaluate(() => (JSON.parse(localStorage.getItem('parfait.document.v1') ?? '{}').doc ?? {}).version))
     .toBe(5);
-  expect(await page.evaluate(() => localStorage.getItem('easel.document.v1.before-version-4'))).toBe(raw);
+  expect(await page.evaluate(() => localStorage.getItem('parfait.document.v1.before-version-4'))).toBe(raw);
 });

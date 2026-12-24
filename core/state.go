@@ -10,8 +10,8 @@ import (
 	"charm.land/bubbles/v2/progress"
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/adzpm/easel/core/doc"
-	"github.com/adzpm/easel/core/motion"
+	"github.com/adzpm/parfait/core/doc"
+	"github.com/adzpm/parfait/core/motion"
 )
 
 // The runtime: a design running as the exported program runs, for Play

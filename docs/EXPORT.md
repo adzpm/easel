@@ -156,7 +156,7 @@ type loginModel struct {
 }
 ```
 
-**Your own code** goes in the handler methods easel writes for bindings whose action is *your code*, one per binding, named after it. Each comment says what the method can do from there:
+**Your own code** goes in the handler methods parfait writes for bindings whose action is *your code*, one per binding, named after it. Each comment says what the method can do from there:
 
 ```go
 // submit runs when the key binding "Submit" (enter) is pressed on this screen.
@@ -195,7 +195,7 @@ if m.focus == 1 && key.Matches(msg, browseKeys.OpenRecipe) {
 
 A timer's timeout is a case of the screen's `Update` (`case timer.TimeoutMsg: if msg.ID == m.countdown.ID() {…}`), a picker's selection follows its update (`if ok, path := m.picker.DidSelectFile(msg); ok {…}`). A table's columns are a package variable (`browseScoresColumns`) your code can read.
 
-Each screen file declares its styles as package variables and has one view method per container, written the way you would by hand. Block names become Go names (a block called "Body" gives `bodyView`); easel keeps them from clashing with each other, with Go keywords, with the generated package-level names and with the fields and methods of the models:
+Each screen file declares its styles as package variables and has one view method per container, written the way you would by hand. Block names become Go names (a block called "Body" gives `bodyView`); parfait keeps them from clashing with each other, with Go keywords, with the generated package-level names and with the fields and methods of the models:
 
 ```go
 func (m inboxModel) bodyView(width, height int) string {
@@ -209,4 +209,4 @@ func (m inboxModel) bodyView(width, height int) string {
 }
 ```
 
-Screens whose layout gives widgets their size (a text input that fills its row, a viewport) get a `resize` method with one sizing method per container: it computes sizes only (rendering a block only when a size depends on it), and the app calls it for the screen shown after each message. `View` just draws. A viewport's blocks are its content, laid out at its width by a generated `<name>Content(width)` method, and laid out again when the width changes, as long as the viewport still shows them: once your code calls `SetContent`, the viewport keeps your content. The code has no easel dependency; it is gofmt-clean and passes `go vet`. A file's imports are read from its finished code, so none is missing or unused.
+Screens whose layout gives widgets their size (a text input that fills its row, a viewport) get a `resize` method with one sizing method per container: it computes sizes only (rendering a block only when a size depends on it), and the app calls it for the screen shown after each message. `View` just draws. A viewport's blocks are its content, laid out at its width by a generated `<name>Content(width)` method, and laid out again when the width changes, as long as the viewport still shows them: once your code calls `SetContent`, the viewport keeps your content. The code has no parfait dependency; it is gofmt-clean and passes `go vet`. A file's imports are read from its finished code, so none is missing or unused.

@@ -16,11 +16,11 @@
   <h1 id="recovery-title">The project saved in this browser could not be opened</h1>
   <p class="reason mono">{r.message}</p>
   <p id="recovery-text">
-    Nothing was overwritten. easel keeps the saved text in this browser (<code>{r.backupKey}</code>) and will not replace it. Download it to keep a
+    Nothing was overwritten. parfait keeps the saved text in this browser (<code>{r.backupKey}</code>) and will not replace it. Download it to keep a
     copy, open another design, or start a new project.
   </p>
   <div class="actions">
-    <button class="primary" onclick={() => download('recovered-project.easel.json', recoveryFile(r.raw), 'application/json')}>Download the saved project</button>
+    <button class="primary" onclick={() => download('recovered-project.parfait.json', recoveryFile(r.raw), 'application/json')}>Download the saved project</button>
     <button onclick={open}>Open a file…</button>
     <button onclick={() => editor.recoverWithNewProject()}>Start a new project</button>
   </div>

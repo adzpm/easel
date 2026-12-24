@@ -10,8 +10,8 @@ import type {
   Action,
   Binding,
   Component,
-  EaselDocument,
-  EaselNode,
+  ParfaitDocument,
+  ParfaitNode,
   ExternalRequest,
   Frame,
   Kind,
@@ -27,12 +27,17 @@ import type {
 /** How a binding's action leaves its screen, for the editor's messages ('' when it does not). */
 export const LEAVES: Partial<Record<Action, string>> = { screen: 'shows another screen', back: 'goes back', quit: 'quits' };
 
-export const STORAGE_KEY = 'easel.document.v1';
+export const STORAGE_KEY = 'parfait.document.v1';
 /** Where a stored project that could not be opened is kept, untouched. */
-export const BACKUP_PREFIX = 'easel.document.v1.unreadable.';
+export const BACKUP_PREFIX = 'parfait.document.v1.unreadable.';
 /** Where a stored project of an earlier document version is kept, as it was, when it is first migrated. */
-export const MIGRATED_PREFIX = 'easel.document.v1.before-version-';
-const CLIP_MARK = 'easel-clipboard';
+export const MIGRATED_PREFIX = 'parfait.document.v1.before-version-';
+const CLIP_MARK = 'parfait-clipboard';
+/**
+ * Where the project was stored while parfait was called easel. It is read when
+ * nothing is stored under STORAGE_KEY yet, and never written.
+ */
+const FORMER_STORAGE_KEY = 'easel.document.v1';
 
 export interface SizePreset {
   label: string;
@@ -71,11 +76,11 @@ interface Snapshot {
 }
 
 /** The document in parsed JSON: a design, or the browser storage wrapper. */
-export function documentOf(v: unknown): EaselDocument {
+export function documentOf(v: unknown): ParfaitDocument {
   if (v && typeof v === 'object' && !('format' in v) && 'doc' in v && v.doc && typeof v.doc === 'object') {
-    return v.doc as EaselDocument;
+    return v.doc as ParfaitDocument;
   }
-  return v as EaselDocument;
+  return v as ParfaitDocument;
 }
 
 /**
@@ -94,7 +99,7 @@ export function recoveryFile(raw: string): string {
 }
 
 /**
- * What changed for a document made with an earlier easel: each note only
+ * What changed for a document made with an earlier parfait: each note only
  * when the document has what it is about.
  */
 export function migrationNote(version: number, backgrounds: boolean, progress = false, lists = false): string {
@@ -103,8 +108,8 @@ export function migrationNote(version: number, backgrounds: boolean, progress = 
   if (version <= 2 && backgrounds) changes.push('backgrounds now fill the gaps between blocks');
   if (version <= 4 && progress) changes.push('progress bars now fill to their percent with their own spring as their screen shows');
   if (version <= 4 && lists) changes.push('a list too short for its title, help and "No items." now draws only its height (its last lines go)');
-  if (!changes.length) return 'It was made with an earlier easel and opens as it was.';
-  return `It was made with an earlier easel: ${changes.join(', and ')}.`;
+  if (!changes.length) return 'It was made with an earlier parfait and opens as it was.';
+  return `It was made with an earlier parfait: ${changes.join(', and ')}.`;
 }
 
 export class Editor {
@@ -116,7 +121,7 @@ export class Editor {
    * thousands of values.
    */
   /** The first design a visitor sees: the six-module sample (core/testdata/samples/launch.json). */
-  doc = $state.raw<EaselDocument>(D.clone(launch as unknown as EaselDocument));
+  doc = $state.raw<ParfaitDocument>(D.clone(launch as unknown as ParfaitDocument));
   /** Counts the documents loaded into the core; the canvas follows it. */
   docVersion = $state(0);
   /** The JSON of the document the core holds. */
@@ -162,7 +167,7 @@ export class Editor {
   private saveFailed = false;
 
   /**
-   * The project as an earlier easel stored it, when this browser had no
+   * The project as an earlier parfait stored it, when this browser had no
    * room to keep it beside the migrated one: the editor saves nothing here
    * (which would overwrite it) until the user downloads it or lets it go.
    */
@@ -172,7 +177,7 @@ export class Editor {
   downloadOriginal() {
     const o = this.unsavedOriginal;
     if (!o) return;
-    download(`project-before-version-${o.version + 1}.easel.json`, recoveryFile(o.raw), 'application/json');
+    download(`project-before-version-${o.version + 1}.parfait.json`, recoveryFile(o.raw), 'application/json');
     this.releaseOriginal();
   }
 
@@ -187,22 +192,27 @@ export class Editor {
 
   constructor(core: Core) {
     this.core = core;
-    const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
+    let savedKey = STORAGE_KEY;
+    let saved = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
+    if (saved === null && typeof localStorage !== 'undefined') {
+      savedKey = FORMER_STORAGE_KEY;
+      saved = localStorage.getItem(FORMER_STORAGE_KEY);
+    }
     let migrated = false;
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
         const s = (parsed && typeof parsed === 'object' && 'format' in parsed ? { doc: parsed } : parsed) as {
-          doc?: EaselDocument;
+          doc?: ParfaitDocument;
           target?: Target;
           size?: { w: number; h: number };
         };
-        if (!s || typeof s !== 'object' || !s.doc) throw new Error('it holds no easel document');
+        if (!s || typeof s !== 'object' || !s.doc) throw new Error('it holds no parfait document');
         const version = (s.doc as { version?: unknown }).version;
         const doc = core.migrate(s.doc);
         if (typeof version === 'number' && version < doc.version) {
           this.savedVersion = version;
-          // Keep the stored text as it was: older versions of easel open it.
+          // Keep the stored text as it was: older versions of parfait open it.
           try {
             const key = MIGRATED_PREFIX + version;
             if (localStorage.getItem(key) === null) localStorage.setItem(key, saved);
@@ -230,9 +240,9 @@ export class Editor {
             localStorage.setItem(backupKey, saved);
           }
         } catch {
-          // storage full: the text is still in STORAGE_KEY, which we do not touch
+          // storage full: the text is still under savedKey, which we do not touch
         }
-        this.recovery = { message: e instanceof Error ? e.message : String(e), raw: saved, backupKey: backupKey ?? STORAGE_KEY };
+        this.recovery = { message: e instanceof Error ? e.message : String(e), raw: saved, backupKey: backupKey ?? savedKey };
       }
     }
     if (!D.roots(this.doc, this.target).length) this.target = { type: 'screen', id: this.doc.screens[0].id };
@@ -358,7 +368,7 @@ export class Editor {
   /** The Markdown renderer's state, while it is not simply ready: the canvas says it quietly. */
   markdown = $state<{ state: 'loading' } | { state: 'failed'; message: string } | null>(null);
   /**
-   * Set when a file of this page is no longer on the server: easel was
+   * Set when a file of this page is no longer on the server: parfait was
    * updated while the page stayed open. The project is saved; a reload gets
    * the new version.
    */
@@ -504,7 +514,7 @@ export class Editor {
     } else if (frame.crash) {
       msg = `The program would crash here (${frame.crash}): Play stopped`;
     } else if (frame.unknown?.length) {
-      msg = `The program gave a command easel does not know (${frame.unknown.join(', ')}): Play stopped, since the canvas may no longer match the program. Please report it.`;
+      msg = `The program gave a command parfait does not know (${frame.unknown.join(', ')}): Play stopped, since the canvas may no longer match the program. Please report it.`;
     } else if (frame.truncated) {
       msg = "The program's commands kept answering each other without end: Play stopped, since the canvas may no longer match the program.";
     } else {
@@ -696,7 +706,7 @@ export class Editor {
   }
 
   /** The designed value of a block's spring: its offset, or its fixed width or height. */
-  motionHome(n: EaselNode): number {
+  motionHome(n: ParfaitNode): number {
     const m = n.motion;
     if (!m) return 0;
     if (m.prop === 'width' || m.prop === 'height') {
@@ -770,7 +780,7 @@ export class Editor {
     this.current = json;
     // A new copy, every object of it new: what shows a part of the
     // document (a binding, a component, a layer row) sees that it changed.
-    this.doc = JSON.parse(json) as EaselDocument;
+    this.doc = JSON.parse(json) as ParfaitDocument;
     this.docVersion++;
   }
 
@@ -780,7 +790,7 @@ export class Editor {
    * or the moves of one drag ("drag:" keys, one per gesture). Every other
    * edit (a button, a choice, + Row, Remove) is a step of its own.
    */
-  edit(fn: (doc: EaselDocument) => void, coalesce?: string, what = 'That change'): boolean {
+  edit(fn: (doc: ParfaitDocument) => void, coalesce?: string, what = 'That change'): boolean {
     const before = this.snapshot();
     fn(this.doc);
     // Deleting a screen or an overlay takes the bindings that show it along,
@@ -933,7 +943,7 @@ export class Editor {
 
   // ----- navigation -----
 
-  get roots(): EaselNode[] {
+  get roots(): ParfaitNode[] {
     return D.roots(this.doc, this.target);
   }
 
@@ -969,9 +979,9 @@ export class Editor {
    * depth, and its place among its siblings (size, pos: 1-based), which the
    * tree tells assistive technology, as it draws only the rows in view.
    */
-  visibleRows(): { node: EaselNode; depth: number; size: number; pos: number }[] {
-    const out: { node: EaselNode; depth: number; size: number; pos: number }[] = [];
-    const walk = (n: EaselNode, depth: number, size: number, pos: number) => {
+  visibleRows(): { node: ParfaitNode; depth: number; size: number; pos: number }[] {
+    const out: { node: ParfaitNode; depth: number; size: number; pos: number }[] = [];
+    const walk = (n: ParfaitNode, depth: number, size: number, pos: number) => {
       out.push({ node: n, depth, size, pos });
       const kids = n.children ?? [];
       if (!this.collapsed[n.id]) kids.forEach((c, i) => walk(c, depth + 1, kids.length, i + 1));
@@ -1057,9 +1067,9 @@ export class Editor {
    * of them (fields into a group, a group into a form, blocks into a
    * container), after it when its parent can, else where new blocks go.
    */
-  private pastePoint(nodes: EaselNode[]): { parentId: string; index: number } {
+  private pastePoint(nodes: ParfaitNode[]): { parentId: string; index: number } {
     const p = this.selected;
-    const fits = (parent: EaselNode) => nodes.length > 0 && nodes.every((n) => D.canHold(this.kind(parent.kind), this.kind(n.kind)));
+    const fits = (parent: ParfaitNode) => nodes.length > 0 && nodes.every((n) => D.canHold(this.kind(parent.kind), this.kind(n.kind)));
     if (p && fits(p.node)) return { parentId: p.node.id, index: p.node.children?.length ?? 0 };
     if (p?.parent && fits(p.parent)) return { parentId: p.parent.id, index: p.index + 1 };
     return this.insertionPoint();
@@ -1080,7 +1090,7 @@ export class Editor {
     if (!owner || !kind || !D.canHold(this.kind(owner.node.kind), kind)) return;
     const sel = this.selected;
     const index = sel?.parent?.id === ownerId ? sel.index + 1 : (owner.node.children?.length ?? 0);
-    let node: EaselNode | undefined;
+    let node: ParfaitNode | undefined;
     this.edit((doc) => {
       node = D.createNode(doc, kind, {}, (k) => this.kind(k));
       D.insertNode(doc, ownerId, index, node);
@@ -1143,7 +1153,7 @@ export class Editor {
     if (item.type === 'instance' && D.wouldCycle(this.doc, this.target, item.component)) {
       return this.say('A component cannot contain itself', 'error');
     }
-    let node: EaselNode | undefined;
+    let node: ParfaitNode | undefined;
     this.edit((doc) => {
       if (item.type === 'new') {
         const kind = this.kind(item.kind)!;
@@ -1226,7 +1236,7 @@ export class Editor {
     return true;
   }
 
-  private clipText(node: EaselNode): string {
+  private clipText(node: ParfaitNode): string {
     const used = D.usedComponents([node], this.doc.components ?? []);
     const components = (this.doc.components ?? []).filter((c) => used.has(c.id));
     return JSON.stringify({ [CLIP_MARK]: 1, nodes: [node], components });
@@ -1235,7 +1245,7 @@ export class Editor {
   async copy(cut = false) {
     const p = this.selected;
     if (!p) return;
-    const text = this.clipText($state.snapshot(p.node) as EaselNode);
+    const text = this.clipText($state.snapshot(p.node) as ParfaitNode);
     this.clipboard = text;
     try {
       await navigator.clipboard.writeText(text);
@@ -1246,7 +1256,7 @@ export class Editor {
       if (!p.list) return this.say('The root of a screen cannot be cut', 'error');
       if (this.deleteSelection()) this.say('Cut: paste it with ⌘V');
     } else {
-      this.say('Copied: paste it with ⌘V, here or in another easel window');
+      this.say('Copied: paste it with ⌘V, here or in another parfait window');
     }
   }
 
@@ -1259,16 +1269,16 @@ export class Editor {
       // fall back to this window's clipboard
     }
     if (!text) return this.say('Nothing to paste');
-    let data: { nodes: EaselNode[]; components?: Component[] };
+    let data: { nodes: ParfaitNode[]; components?: Component[] };
     try {
       data = JSON.parse(text);
       if (!Array.isArray(data.nodes)) throw new Error();
     } catch {
-      return this.say('The clipboard holds no easel blocks', 'error');
+      return this.say('The clipboard holds no parfait blocks', 'error');
     }
     const at = this.pastePoint(data.nodes);
     if (!at.parentId) return this.say('Select a container to paste into', 'error');
-    let last: EaselNode | null = null;
+    let last: ParfaitNode | null = null;
     const ok = this.edit((doc) => {
       // The components the blocks use come along (from another project).
       const copies = D.importNodes(doc, data.nodes, (data.components ?? []).filter(Boolean));
@@ -1279,20 +1289,20 @@ export class Editor {
       }
     }, undefined, 'The paste');
     if (!ok) return;
-    if (last) this.select((last as EaselNode).id);
+    if (last) this.select((last as ParfaitNode).id);
     this.say('Pasted');
   }
 
   duplicate() {
     const p = this.selected;
     if (!p || !p.list) return;
-    let copy: EaselNode | null = null;
+    let copy: ParfaitNode | null = null;
     this.edit((doc) => {
       const q = D.findNode(doc, p.node.id)!;
       copy = D.cloneNode(doc, q.node);
       q.list!.splice(q.index + 1, 0, copy);
     });
-    if (copy) this.select((copy as EaselNode).id);
+    if (copy) this.select((copy as ParfaitNode).id);
   }
 
   /** Moves the selected node one place up or down among its siblings. */
@@ -1311,11 +1321,11 @@ export class Editor {
   wrap(direction: 'row' | 'column') {
     const p = this.selected;
     if (!p || !p.list) return this.say('Select a block inside a container to wrap it', 'error');
-    let box: EaselNode | null = null;
+    let box: ParfaitNode | null = null;
     const ok = this.edit((doc) => {
       box = D.wrapNode(doc, p.node.id, direction);
     }, undefined, 'The wrap');
-    if (ok && box) this.select((box as EaselNode).id);
+    if (ok && box) this.select((box as ParfaitNode).id);
   }
 
   unwrap() {
@@ -1350,19 +1360,19 @@ export class Editor {
     this.say(`Made the component ${name}: edit it from Components and every copy follows`);
   }
 
-  private findInstanceId(doc: EaselDocument, compId: string): string | null {
+  private findInstanceId(doc: ParfaitDocument, compId: string): string | null {
     return D.instancesOf(doc, compId)[0]?.id ?? null;
   }
 
   detach() {
     const p = this.selected;
     if (!p || p.node.kind !== 'instance') return this.say('Select an instance to detach it', 'error');
-    let copy: EaselNode | null = null;
+    let copy: ParfaitNode | null = null;
     const ok = this.edit((doc) => {
       copy = D.detachInstance(doc, p.node.id);
     }, undefined, 'The detach');
     if (!ok || !copy) return;
-    this.select((copy as EaselNode).id);
+    this.select((copy as ParfaitNode).id);
     this.say('Detached: it no longer follows the component');
   }
 
@@ -1431,7 +1441,7 @@ export class Editor {
   // ----- key bindings and focus -----
 
   /** The bindings of the app ('app') or of a screen. */
-  bindingsOf(doc: EaselDocument, scope: string): Binding[] | undefined {
+  bindingsOf(doc: ParfaitDocument, scope: string): Binding[] | undefined {
     if (scope === 'app') return doc.keys;
     return doc.screens.find((s) => s.id === scope)?.keys;
   }
@@ -1721,12 +1731,12 @@ export class Editor {
   }
 
   /**
-   * Opens a document from JSON text: a saved design, or the text easel keeps
+   * Opens a document from JSON text: a saved design, or the text parfait keeps
    * in browser storage ({doc, target, size}).
    */
   open(text: string, fileName = 'the file') {
     this.settleTyping();
-    let doc: EaselDocument;
+    let doc: ParfaitDocument;
     let version: number;
     try {
       const raw = documentOf(JSON.parse(text));
@@ -1743,7 +1753,7 @@ export class Editor {
 
   fileName(): string {
     const base = this.doc.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'design';
-    return base + '.easel.json';
+    return base + '.parfait.json';
   }
 
   serialize(): string {

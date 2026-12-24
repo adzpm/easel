@@ -3,7 +3,7 @@
 // the lines beside a shorter block, the cells after a narrower line) with
 // a background, so that a container's background has no holes.
 //
-// The easel core lays containers out with these functions, and an exported
+// The parfait core lays containers out with these functions, and an exported
 // program that needs them gets their code as its own (layout.go): both
 // join blocks the same way.
 package fill

@@ -13,7 +13,7 @@ Tests and checks:
 
 ```sh
 go test ./...                    # core, codegen, the invariant
-EASEL_SHARD=2/4 go test ./core   # the second of four parts of the core's tests, as CI runs them
+PARFAIT_SHARD=2/4 go test ./core   # the second of four parts of the core's tests, as CI runs them
 golangci-lint run ./...
 cd web
 npm run check && npm run lint && npm test
@@ -27,6 +27,6 @@ CI runs the core's tests with the race detector in four parts side by side: each
 The command-line tool renders and exports without the browser:
 
 ```sh
-go run ./cmd/easel render -size 100x30 core/testdata/samples/mail.json
-go run ./cmd/easel export -o /tmp/mail core/testdata/samples/mail.json
+go run ./cmd/parfait render -size 100x30 core/testdata/samples/mail.json
+go run ./cmd/parfait export -o /tmp/mail core/testdata/samples/mail.json
 ```

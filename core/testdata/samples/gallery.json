@@ -1,5 +1,5 @@
 {
-  "format": "easel",
+  "format": "parfait",
   "version": 4,
   "name": "Gallery",
   "keys": [
@@ -678,7 +678,7 @@
                 "name": "Tree",
                 "props": {
                   "root": "project",
-                  "items": "cmd\n  easel\n    main.go\ncore\n  render.go\nREADME.md",
+                  "items": "cmd\n  parfait\n    main.go\ncore\n  render.go\nREADME.md",
                   "enumeratorColor": "#565f89"
                 }
               },

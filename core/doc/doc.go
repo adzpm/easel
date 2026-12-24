@@ -1,4 +1,4 @@
-// Package doc defines the easel document: a project of screens and reusable
+// Package doc defines the parfait document: a project of screens and reusable
 // components, each a tree of nodes. The JSON form is described by
 // schema/document.schema.json at the repository root.
 package doc
@@ -14,8 +14,12 @@ import (
 	"strings"
 )
 
-// Format is the value of the "format" field of every easel document.
-const Format = "easel"
+// Format is the value of the "format" field of every parfait document.
+const Format = "parfait"
+
+// formerFormat is what "format" said while parfait was called easel. Such a
+// document is read as it is, and saved with Format.
+const formerFormat = "easel"
 
 // Version is the document version this build writes. Parse reads every
 // earlier version too and migrates it (see Migrate).
@@ -29,8 +33,8 @@ const Format = "easel"
 //     content; they draw without the holes their backgrounds had.
 //   - 4: forms (Huh) and Markdown blocks (Glamour). Version 3 documents
 //     keep their content as they are. From version 4 on, a document with a
-//     field this easel does not know is refused, not read without it: an
-//     easel that adds a field writes a newer version, so an older easel
+//     field this parfait does not know is refused, not read without it: an
+//     parfait that adds a field writes a newer version, so an older parfait
 //     says to update instead of dropping what it cannot see.
 //   - 5: motion (Harmonica): a block's spring (Node.Motion), the "animate"
 //     action, the "came to rest" event (Event.At) and verbs that carry a
@@ -39,10 +43,10 @@ const Format = "easel"
 const Version = 5
 
 // strictFrom is the first version whose documents may hold no field this
-// easel does not know.
+// parfait does not know.
 const strictFrom = 4
 
-// Document is an easel project.
+// Document is a parfait project.
 type Document struct {
 	Format     string       `json:"format"`
 	Version    int          `json:"version"`
@@ -219,7 +223,7 @@ func Parse(data []byte) (*Document, error) {
 	}
 	if err := dec.Decode(&d); err != nil {
 		if name, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
-			return nil, fmt.Errorf("document has a field this easel does not know, %s: it may come from a newer easel; update easel to open it", name)
+			return nil, fmt.Errorf("document has a field this parfait does not know, %s: it may come from a newer parfait; update parfait to open it", name)
 		}
 		return nil, fmt.Errorf("document is not valid JSON: %w", err)
 	}
@@ -238,14 +242,17 @@ func Parse(data []byte) (*Document, error) {
 // Migrate brings a document of an earlier version to the current one, in
 // place. A document of the current version is left as it is.
 func (d *Document) Migrate() error {
+	if d.Format == formerFormat {
+		d.Format = Format
+	}
 	if d.Format != Format {
-		return fmt.Errorf("not an easel document (format %q)", d.Format)
+		return fmt.Errorf("not a parfait document (format %q)", d.Format)
 	}
 	if d.Version < 1 {
 		return fmt.Errorf("document version %d is not valid", d.Version)
 	}
 	if d.Version > Version {
-		return fmt.Errorf("document version %d is newer than this easel (version %d): update easel to open it", d.Version, Version)
+		return fmt.Errorf("document version %d is newer than this parfait (version %d): update parfait to open it", d.Version, Version)
 	}
 	switch {
 	case d.Version < strictFrom:
@@ -253,7 +260,7 @@ func (d *Document) Migrate() error {
 		d.laterFields(true)
 	case d.Version < 5:
 		if name := d.laterFields(false); name != "" {
-			return fmt.Errorf("document version %d has a field it cannot have, %q: it may come from a newer easel that wrote the wrong version", d.Version, name)
+			return fmt.Errorf("document version %d has a field it cannot have, %q: it may come from a newer parfait that wrote the wrong version", d.Version, name)
 		}
 	}
 	if d.Version == 1 {
@@ -408,11 +415,11 @@ var idPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
 // itself. Kind-specific prop checks live in the core registry.
 func (d *Document) Check() error {
 	if d.Format != Format {
-		return fmt.Errorf("not an easel document (format %q)", d.Format)
+		return fmt.Errorf("not a parfait document (format %q)", d.Format)
 	}
 	if d.Version != Version {
 		if d.Version > Version {
-			return fmt.Errorf("document version %d is newer than this easel (version %d): update easel to open it", d.Version, Version)
+			return fmt.Errorf("document version %d is newer than this parfait (version %d): update parfait to open it", d.Version, Version)
 		}
 		return fmt.Errorf("document version %d needs migrating to version %d", d.Version, Version)
 	}
@@ -695,7 +702,7 @@ func (d *Document) checkSize() error {
 			Walk(r, count)
 			m := size(r)
 			if m.depth > MaxDepth {
-				return fmt.Errorf("%s nests %d levels deep, more than the %d easel handles", where, m.depth, MaxDepth)
+				return fmt.Errorf("%s nests %d levels deep, more than the %d parfait handles", where, m.depth, MaxDepth)
 			}
 			drawn += m.drawn
 		}
@@ -715,7 +722,7 @@ func (d *Document) checkSize() error {
 		}
 	}
 	if nodes > MaxNodes {
-		return fmt.Errorf("the document has %d blocks, more than the %d easel handles", nodes, MaxNodes)
+		return fmt.Errorf("the document has %d blocks, more than the %d parfait handles", nodes, MaxNodes)
 	}
 	return nil
 }

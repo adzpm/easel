@@ -214,7 +214,7 @@ test('the forms sample: every panel at 1440x900, two forms and copies in Play, a
   await page.getByRole('button', { name: 'Export Go' }).click();
   await expect(page.getByTestId('code')).toContainText('huh');
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download .zip' }).click()]);
-  const dir = mkdtempSync(join(tmpdir(), 'easel-forms-'));
+  const dir = mkdtempSync(join(tmpdir(), 'parfait-forms-'));
   const zipPath = join(dir, 'export.zip');
   await download.saveAs(zipPath);
   execFileSync('unzip', ['-q', zipPath, '-d', dir]);
@@ -238,7 +238,7 @@ test('the layer tree tells its size and place, and scrolls while a row is dragge
   const page = await (await browser.newContext()).newPage();
   const children = Array.from({ length: 40 }, (_, i) => ({ id: `t${i}`, kind: 'text', props: { text: `Line ${i}` } }));
   await openEditor(page, {
-    format: 'easel',
+    format: 'parfait',
     version: 3,
     name: 'Long',
     screens: [{ id: 's', name: 'S', root: { id: 'r', kind: 'container', children } }],

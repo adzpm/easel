@@ -6,7 +6,7 @@ import (
 )
 
 func TestGeneratedNamesDoNotClash(t *testing.T) {
-	d := mustDoc(t, `{"format":"easel","version":1,"name":"Names","components":[
+	d := mustDoc(t, `{"format":"parfait","version":1,"name":"Names","components":[
 		{"id":"c1","name":"Main","root":{"id":"cr","kind":"text"}}],"screens":[
 		{"id":"s1","name":"Main","root":{"id":"a","kind":"container","children":[{"id":"x","kind":"list","name":"list"},{"id":"y","kind":"instance","props":{"component":"c1"}}]}},
 		{"id":"s2","name":"Components","root":{"id":"b","kind":"text","name":"func"}},
@@ -40,7 +40,7 @@ func TestGeneratedNamesDoNotClash(t *testing.T) {
 }
 
 func TestGeneratedCodeReads(t *testing.T) {
-	d := mustDoc(t, `{"format":"easel","version":1,"name":"t","screens":[{"id":"s","name":"Home","root":
+	d := mustDoc(t, `{"format":"parfait","version":1,"name":"t","screens":[{"id":"s","name":"Home","root":
 	{"id":"r","kind":"container","name":"Page","props":{"width":{"mode":"fill"},"height":{"mode":"fill"},"padding":[1,2,1,2]},"children":[
 		{"id":"a","kind":"text","name":"Title","props":{"text":"Hi","bold":true}},
 		{"id":"b","kind":"text","name":"Body","props":{"text":"x","width":{"mode":"fill"},"height":{"mode":"fill"}}}]}}]}`)

@@ -18,7 +18,7 @@ import (
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/semver"
 
-	"github.com/adzpm/easel/core"
+	"github.com/adzpm/parfait/core"
 )
 
 // imports are every package generated code can import, read from the
@@ -41,7 +41,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	dir, err := os.MkdirTemp("", "easel-exportdeps")
+	dir, err := os.MkdirTemp("", "parfait-exportdeps")
 	if err != nil {
 		return err
 	}

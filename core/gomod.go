@@ -92,7 +92,7 @@ func importsOf(files []File) []string {
 		}
 		file, err := parser.ParseFile(token.NewFileSet(), f.Path, f.Content, parser.ImportsOnly)
 		if err != nil {
-			panic(fmt.Sprintf("easel: a generated file does not parse: %v", err))
+			panic(fmt.Sprintf("parfait: a generated file does not parse: %v", err))
 		}
 		for _, im := range file.Imports {
 			p, _ := strconv.Unquote(im.Path.Value)

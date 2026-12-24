@@ -103,7 +103,7 @@
 
   {#if editor.updated}
     <div class="banner updated" role="alert">
-      <span>easel was updated while this page was open, and some of its files are gone. Your project is saved in this browser: reload to get the new version.</span>
+      <span>parfait was updated while this page was open, and some of its files are gone. Your project is saved in this browser: reload to get the new version.</span>
       <button
         class="ghost"
         onclick={() => {
@@ -116,7 +116,7 @@
   {#if editor.unsavedOriginal}
     <div class="banner" role="alert">
       <span
-        >This browser has no room to keep the project as an earlier easel saved it, beside this version. Nothing is saved here until you
+        >This browser has no room to keep the project as an earlier parfait saved it, beside this version. Nothing is saved here until you
         download that copy: saving would overwrite it.</span
       >
       <button class="ghost" onclick={() => editor.downloadOriginal()}>Download it</button>

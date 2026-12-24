@@ -1,9 +1,9 @@
-// Operations on an easel document. They mutate the document in place; the
+// Operations on a parfait document. They mutate the document in place; the
 // editor takes a snapshot for undo before each edit.
 
-import type { Action, Binding, Component, EaselDocument, EaselNode, Kind, ListItem, PropValue, Screen, Target, Template } from './types';
+import type { Action, Binding, Component, ParfaitDocument, ParfaitNode, Kind, ListItem, PropValue, Screen, Target, Template } from './types';
 
-export const FORMAT = 'easel';
+export const FORMAT = 'parfait';
 export const VERSION = 5;
 
 // Note: never write `(x.list ??= []).push(v)` here. On Svelte state the
@@ -21,9 +21,9 @@ function randomId(prefix: string): string {
 }
 
 /** Every ID in use in the document. */
-export function allIds(doc: EaselDocument): Set<string> {
+export function allIds(doc: ParfaitDocument): Set<string> {
   const ids = new Set<string>();
-  const walk = (n: EaselNode) => {
+  const walk = (n: ParfaitNode) => {
     ids.add(n.id);
     n.children?.forEach(walk);
   };
@@ -42,18 +42,18 @@ export function allIds(doc: EaselDocument): Set<string> {
 }
 
 /** Whether a block of the document has a background color. */
-export function hasBackgrounds(doc: EaselDocument): boolean {
-  const has = (n: EaselNode): boolean => !!n.props?.background || (n.children ?? []).some(has);
+export function hasBackgrounds(doc: ParfaitDocument): boolean {
+  const has = (n: ParfaitNode): boolean => !!n.props?.background || (n.children ?? []).some(has);
   return doc.screens.some((s) => has(s.root) || (s.overlays ?? []).some(has)) || (doc.components ?? []).some((c) => has(c.root));
 }
 
 /** Whether a document has a block of a kind, on a screen or in a component. */
-export function hasKind(doc: EaselDocument, kind: string): boolean {
-  const has = (n: EaselNode): boolean => n.kind === kind || (n.children ?? []).some(has);
+export function hasKind(doc: ParfaitDocument, kind: string): boolean {
+  const has = (n: ParfaitNode): boolean => n.kind === kind || (n.children ?? []).some(has);
   return doc.screens.some((s) => has(s.root) || (s.overlays ?? []).some(has)) || (doc.components ?? []).some((c) => has(c.root));
 }
 
-export function newId(doc: EaselDocument, prefix = 'n'): string {
+export function newId(doc: ParfaitDocument, prefix = 'n'): string {
   const ids = allIds(doc);
   let id = randomId(prefix);
   while (ids.has(id)) id = randomId(prefix);
@@ -61,9 +61,9 @@ export function newId(doc: EaselDocument, prefix = 'n'): string {
 }
 
 /** Deep copy of a node with fresh IDs. */
-export function cloneNode(doc: EaselDocument, node: EaselNode, taken = allIds(doc), ids?: Map<string, string>): EaselNode {
-  const copy = clone(node) as EaselNode;
-  const renew = (n: EaselNode) => {
+export function cloneNode(doc: ParfaitDocument, node: ParfaitNode, taken = allIds(doc), ids?: Map<string, string>): ParfaitNode {
+  const copy = clone(node) as ParfaitNode;
+  const renew = (n: ParfaitNode) => {
     let id = randomId('n');
     while (taken.has(id)) id = randomId('n');
     taken.add(id);
@@ -76,7 +76,7 @@ export function cloneNode(doc: EaselDocument, node: EaselNode, taken = allIds(do
 }
 
 /** The IDs of a node and of its descendants. */
-function subtreeIds(n: EaselNode, out = new Set<string>()): Set<string> {
+function subtreeIds(n: ParfaitNode, out = new Set<string>()): Set<string> {
   out.add(n.id);
   n.children?.forEach((c) => subtreeIds(c, out));
   return out;
@@ -113,8 +113,8 @@ function rewriteFocus(screen: Screen | undefined, fn: (parts: string[]) => strin
 }
 
 /** The widget a path leads to on a screen (see the focus order), or null. */
-export function widgetAt(doc: EaselDocument, s: Screen, path: string): EaselNode | null {
-  const find = (roots: EaselNode[], id: string): EaselNode | null => {
+export function widgetAt(doc: ParfaitDocument, s: Screen, path: string): ParfaitNode | null {
+  const find = (roots: ParfaitNode[], id: string): ParfaitNode | null => {
     for (const r of roots) {
       if (r.id === id) return r;
       if (r.kind === 'instance') continue;
@@ -123,7 +123,7 @@ export function widgetAt(doc: EaselDocument, s: Screen, path: string): EaselNode
     }
     return null;
   };
-  let roots: EaselNode[] = [s.root, ...(s.overlays ?? [])];
+  let roots: ParfaitNode[] = [s.root, ...(s.overlays ?? [])];
   const ids = path.split('/');
   for (let i = 0; i < ids.length; i++) {
     const n = find(roots, ids[i]);
@@ -141,7 +141,7 @@ export function widgetAt(doc: EaselDocument, s: Screen, path: string): EaselNode
  * Drops the event bindings whose widget is gone, or no longer has the
  * event (hasEvent tells), and returns how many it dropped.
  */
-export function pruneEvents(doc: EaselDocument, hasEvent: (kind: string, event: string) => boolean): number {
+export function pruneEvents(doc: ParfaitDocument, hasEvent: (kind: string, event: string) => boolean): number {
   let n = 0;
   for (const s of doc.screens) {
     if (!s.keys?.some((b) => b.event)) continue;
@@ -162,7 +162,7 @@ export function pruneEvents(doc: EaselDocument, hasEvent: (kind: string, event: 
  * Drops the bindings that animate a block when the block is gone or has no
  * motion any more, and returns how many.
  */
-export function pruneAnimations(doc: EaselDocument): number {
+export function pruneAnimations(doc: ParfaitDocument): number {
   let n = 0;
   for (const s of doc.screens) {
     if (!s.keys?.some((b) => b.action === 'animate')) continue;
@@ -181,7 +181,7 @@ export function pruneAnimations(doc: EaselDocument): number {
  * Drops the bindings that tell a widget something when the widget is gone,
  * or no longer takes that verb (hasVerb tells), and returns how many.
  */
-export function pruneWidgetActions(doc: EaselDocument, hasVerb: (kind: string, verb: string) => boolean): number {
+export function pruneWidgetActions(doc: ParfaitDocument, hasVerb: (kind: string, verb: string) => boolean): number {
   let n = 0;
   for (const s of doc.screens) {
     if (!s.keys?.some((b) => b.action === 'widget')) continue;
@@ -198,7 +198,7 @@ export function pruneWidgetActions(doc: EaselDocument, hasVerb: (kind: string, v
 }
 
 /** Drops the cells of a following list (rows) whose item (column) is gone. */
-export function pruneFollowing(node: EaselNode, name: string, follows: string): void {
+export function pruneFollowing(node: ParfaitNode, name: string, follows: string): void {
   const rows = node.props?.[name];
   if (!Array.isArray(rows)) return;
   const cols = node.props?.[follows];
@@ -215,7 +215,7 @@ export function pruneFollowing(node: EaselNode, name: string, follows: string): 
  * keyboard, and repeated ones: no dead path stays in a saved document.
  * focusable tells which kinds take the keyboard.
  */
-export function pruneFocus(doc: EaselDocument, focusable: (kind: string) => boolean): void {
+export function pruneFocus(doc: ParfaitDocument, focusable: (kind: string) => boolean): void {
   for (const s of doc.screens) {
     if (!s.focus) continue;
     const seen = new Set<string>();
@@ -232,10 +232,10 @@ export function pruneFocus(doc: EaselDocument, focusable: (kind: string) => bool
 
 /** Where a node lives. */
 export interface Place {
-  node: EaselNode;
-  parent: EaselNode | null;
+  node: ParfaitNode;
+  parent: ParfaitNode | null;
   /** The array holding the node: a parent's children or a screen's overlays. */
-  list: EaselNode[] | null;
+  list: ParfaitNode[] | null;
   index: number;
   screen?: Screen;
   component?: Component;
@@ -243,7 +243,7 @@ export interface Place {
   overlay: boolean;
 }
 
-export function roots(doc: EaselDocument, target: Target): EaselNode[] {
+export function roots(doc: ParfaitDocument, target: Target): ParfaitNode[] {
   if (target.type === 'screen') {
     const s = doc.screens.find((x) => x.id === target.id);
     return s ? [s.root, ...(s.overlays ?? [])] : [];
@@ -252,8 +252,8 @@ export function roots(doc: EaselDocument, target: Target): EaselNode[] {
   return c ? [c.root] : [];
 }
 
-export function findNode(doc: EaselDocument, id: string): Place | null {
-  const search = (n: EaselNode, parent: EaselNode | null, list: EaselNode[] | null, index: number): Omit<Place, 'root' | 'overlay'> | null => {
+export function findNode(doc: ParfaitDocument, id: string): Place | null {
+  const search = (n: ParfaitNode, parent: ParfaitNode | null, list: ParfaitNode[] | null, index: number): Omit<Place, 'root' | 'overlay'> | null => {
     if (n.id === id) return { node: n, parent, list, index };
     const kids = n.children ?? [];
     for (let i = 0; i < kids.length; i++) {
@@ -278,7 +278,7 @@ export function findNode(doc: EaselDocument, id: string): Place | null {
   return null;
 }
 
-export function isAncestor(ancestor: EaselNode, id: string): boolean {
+export function isAncestor(ancestor: ParfaitNode, id: string): boolean {
   if (ancestor.id === id) return true;
   return (ancestor.children ?? []).some((c) => isAncestor(c, id));
 }
@@ -289,21 +289,21 @@ export function isAncestor(ancestor: EaselNode, id: string): boolean {
  * the kinds of the template's children.
  */
 export function createNode(
-  doc: EaselDocument,
+  doc: ParfaitDocument,
   kind: Kind,
   extra: Record<string, PropValue> = {},
   kindOf: (name: string) => Kind | undefined = () => undefined,
-): EaselNode {
+): ParfaitNode {
   const props = { ...(clone(kind.create ?? {}) as Record<string, PropValue>), ...extra };
-  const n: EaselNode = { id: newId(doc), kind: kind.name };
+  const n: ParfaitNode = { id: newId(doc), kind: kind.name };
   if (Object.keys(props).length) n.props = props;
   if (kind.container) n.children = [];
   const taken = allIds(doc);
   taken.add(n.id);
-  const build = (ts: Template[]): EaselNode[] =>
+  const build = (ts: Template[]): ParfaitNode[] =>
     ts.map((t) => {
       const k = kindOf(t.kind);
-      const c: EaselNode = { id: freshId(taken), kind: t.kind };
+      const c: ParfaitNode = { id: freshId(taken), kind: t.kind };
       const p = { ...(clone(k?.create ?? {}) as Record<string, PropValue>), ...(clone(t.props ?? {}) as Record<string, PropValue>) };
       if (Object.keys(p).length) c.props = p;
       const kids = t.children?.length ? build(t.children) : build(k?.template ?? []);
@@ -334,9 +334,9 @@ export function canHold(parent: Kind | undefined, child: Kind | undefined): bool
 }
 
 /** The outermost node of a document that owns the node id as a part (the form of a field), or null. */
-export function ownerOf(doc: EaselDocument, id: string, kindOf: (name: string) => Kind | undefined): EaselNode | null {
+export function ownerOf(doc: ParfaitDocument, id: string, kindOf: (name: string) => Kind | undefined): ParfaitNode | null {
   let p = findNode(doc, id);
-  let owner: EaselNode | null = null;
+  let owner: ParfaitNode | null = null;
   while (p?.parent) {
     if (kindOf(p.parent.kind)?.owns) owner = p.parent;
     p = findNode(doc, p.parent.id);
@@ -344,7 +344,7 @@ export function ownerOf(doc: EaselDocument, id: string, kindOf: (name: string) =
   return owner;
 }
 
-export function insertNode(doc: EaselDocument, parentId: string, index: number, node: EaselNode): void {
+export function insertNode(doc: ParfaitDocument, parentId: string, index: number, node: ParfaitNode): void {
   const p = findNode(doc, parentId);
   if (!p) throw new Error('no parent ' + parentId);
   if (!p.node.children) p.node.children = [];
@@ -353,7 +353,7 @@ export function insertNode(doc: EaselDocument, parentId: string, index: number, 
 }
 
 /** Removes a node (not a root) and returns it. */
-export function removeNode(doc: EaselDocument, id: string): EaselNode | null {
+export function removeNode(doc: ParfaitDocument, id: string): ParfaitNode | null {
   const p = findNode(doc, id);
   if (!p || !p.list) return null;
   p.list.splice(p.index, 1);
@@ -362,7 +362,7 @@ export function removeNode(doc: EaselDocument, id: string): EaselNode | null {
 }
 
 /** Moves a node into a container at an index (counted before the move). */
-export function moveNode(doc: EaselDocument, id: string, parentId: string, index: number): boolean {
+export function moveNode(doc: ParfaitDocument, id: string, parentId: string, index: number): boolean {
   const from = findNode(doc, id);
   const to = findNode(doc, parentId);
   if (!from || !from.list || !to || isAncestor(from.node, parentId)) return false;
@@ -375,7 +375,7 @@ export function moveNode(doc: EaselDocument, id: string, parentId: string, index
   return true;
 }
 
-export function setProp(node: EaselNode, name: string, value: PropValue | undefined): void {
+export function setProp(node: ParfaitNode, name: string, value: PropValue | undefined): void {
   if (value === undefined) {
     if (node.props) delete node.props[name];
     if (node.props && Object.keys(node.props).length === 0) delete node.props;
@@ -387,10 +387,10 @@ export function setProp(node: EaselNode, name: string, value: PropValue | undefi
 }
 
 /** Wraps a node in a new container that takes its place. */
-export function wrapNode(doc: EaselDocument, id: string, direction: 'row' | 'column'): EaselNode | null {
+export function wrapNode(doc: ParfaitDocument, id: string, direction: 'row' | 'column'): ParfaitNode | null {
   const p = findNode(doc, id);
   if (!p || !p.list) return null;
-  const box: EaselNode = { id: newId(doc), kind: 'container', children: [p.node] };
+  const box: ParfaitNode = { id: newId(doc), kind: 'container', children: [p.node] };
   if (direction === 'row') box.props = { direction: 'row' };
   const w = p.node.props?.width;
   if (w) setProp(box, 'width', clone(w));
@@ -403,7 +403,7 @@ export function wrapNode(doc: EaselDocument, id: string, direction: 'row' | 'col
 }
 
 /** Points the bindings that show or hide an overlay at its new root. */
-export function retarget(doc: EaselDocument, from: string, to: string): void {
+export function retarget(doc: ParfaitDocument, from: string, to: string): void {
   for (const s of doc.screens) for (const b of s.keys ?? []) if (b.action === 'overlay' && b.target === from) b.target = to;
 }
 
@@ -411,7 +411,7 @@ export function retarget(doc: EaselDocument, from: string, to: string): void {
  * Removes the bindings whose screen or overlay is gone and returns how many
  * it removed: deleting a screen or an overlay takes its bindings along.
  */
-export function dropDanglingBindings(doc: EaselDocument): number {
+export function dropDanglingBindings(doc: ParfaitDocument): number {
   const screens = new Set(doc.screens.map((s) => s.id));
   let n = 0;
   const keep = (b: Binding, overlays?: Set<string>) => {
@@ -428,7 +428,7 @@ export function dropDanglingBindings(doc: EaselDocument): number {
 }
 
 /** A new binding with a fresh ID. */
-export function newBinding(doc: EaselDocument, name: string, keys: string[], action: Action, target?: string): Binding {
+export function newBinding(doc: ParfaitDocument, name: string, keys: string[], action: Action, target?: string): Binding {
   const b: Binding = { id: newId(doc, 'k'), name, keys, action };
   if (target) b.target = target;
   return b;
@@ -438,7 +438,7 @@ export function newBinding(doc: EaselDocument, name: string, keys: string[], act
 export const PLACEMENT = ['anchor', 'offsetX', 'offsetY', 'hidden'] as const;
 
 /** Moves an overlay's placement from one node to another. */
-export function movePlacement(from: EaselNode, to: EaselNode, keep = false): void {
+export function movePlacement(from: ParfaitNode, to: ParfaitNode, keep = false): void {
   for (const k of PLACEMENT) {
     const v = from.props?.[k];
     if (v === undefined) continue;
@@ -448,7 +448,7 @@ export function movePlacement(from: EaselNode, to: EaselNode, keep = false): voi
 }
 
 /** Replaces a container by its children. */
-export function unwrapNode(doc: EaselDocument, id: string): boolean {
+export function unwrapNode(doc: ParfaitDocument, id: string): boolean {
   const p = findNode(doc, id);
   if (!p || !p.list || !p.node.children) return false;
   const kids = p.node.children ?? [];
@@ -461,11 +461,11 @@ export function unwrapNode(doc: EaselDocument, id: string): boolean {
 }
 
 /** Turns a node into a component and leaves an instance in its place. */
-export function makeComponent(doc: EaselDocument, id: string, name: string): Component | null {
+export function makeComponent(doc: ParfaitDocument, id: string, name: string): Component | null {
   const p = findNode(doc, id);
   if (!p || !p.list) return null;
   const comp: Component = { id: newId(doc, 'c'), name, root: p.node };
-  const inst: EaselNode = { id: newId(doc), kind: 'instance', props: { component: comp.id } };
+  const inst: ParfaitNode = { id: newId(doc), kind: 'instance', props: { component: comp.id } };
   if (p.overlay) {
     movePlacement(p.node, inst);
     retarget(doc, p.node.id, inst.id);
@@ -481,7 +481,7 @@ export function makeComponent(doc: EaselDocument, id: string, name: string): Com
 }
 
 /** Replaces an instance with a copy of its component's tree. */
-export function detachInstance(doc: EaselDocument, id: string): EaselNode | null {
+export function detachInstance(doc: ParfaitDocument, id: string): ParfaitNode | null {
   const p = findNode(doc, id);
   if (!p || !p.list || p.node.kind !== 'instance') return null;
   const comp = doc.components?.find((c) => c.id === p.node.props?.component);
@@ -505,10 +505,10 @@ export function detachInstance(doc: EaselDocument, id: string): EaselNode | null
 }
 
 /** The IDs of the components a tree uses, directly or through others. */
-export function usedComponents(nodes: EaselNode[], components: Component[]): Set<string> {
+export function usedComponents(nodes: ParfaitNode[], components: Component[]): Set<string> {
   const byId = new Map(components.map((c) => [c.id, c]));
   const used = new Set<string>();
-  const walk = (n: EaselNode) => {
+  const walk = (n: ParfaitNode) => {
     const ref = n.kind === 'instance' ? n.props?.component : undefined;
     if (typeof ref === 'string' && !used.has(ref)) {
       used.add(ref);
@@ -526,19 +526,19 @@ function shape(c: Component): string {
   return JSON.stringify({ name: c.name, root: c.root }, (k, v) => (k === 'id' ? undefined : v));
 }
 
-function remapRefs(n: EaselNode, map: Map<string, string>) {
+function remapRefs(n: ParfaitNode, map: Map<string, string>) {
   const ref = n.kind === 'instance' ? n.props?.component : undefined;
   if (typeof ref === 'string' && map.has(ref)) setProp(n, 'component', map.get(ref)!);
   n.children?.forEach((c) => remapRefs(c, map));
 }
 
 /**
- * Brings blocks copied from any easel document into this one. The
+ * Brings blocks copied from any parfait document into this one. The
  * components they use, also through other components, come along; one
  * that this document already has unchanged is shared, and one whose ID is
  * taken here by something else gets a new ID. Returns the copies to insert.
  */
-export function importNodes(doc: EaselDocument, nodes: EaselNode[], components: Component[]): EaselNode[] {
+export function importNodes(doc: ParfaitDocument, nodes: ParfaitNode[], components: Component[]): ParfaitNode[] {
   const taken = allIds(doc);
   const map = new Map<string, string>();
   const incoming = components.filter((c) => usedComponents(nodes, components).has(c.id));
@@ -568,9 +568,9 @@ export function importNodes(doc: EaselDocument, nodes: EaselNode[], components: 
 }
 
 /** Instances of a component anywhere in the document. */
-export function instancesOf(doc: EaselDocument, componentId: string): EaselNode[] {
-  const out: EaselNode[] = [];
-  const walk = (n: EaselNode) => {
+export function instancesOf(doc: ParfaitDocument, componentId: string): ParfaitNode[] {
+  const out: ParfaitNode[] = [];
+  const walk = (n: ParfaitNode) => {
     if (n.kind === 'instance' && n.props?.component === componentId) out.push(n);
     n.children?.forEach(walk);
   };
@@ -583,13 +583,13 @@ export function instancesOf(doc: EaselDocument, componentId: string): EaselNode[
 }
 
 /** Whether placing an instance of componentId inside target would make a component contain itself. */
-export function wouldCycle(doc: EaselDocument, target: Target, componentId: string): boolean {
+export function wouldCycle(doc: ParfaitDocument, target: Target, componentId: string): boolean {
   if (target.type !== 'component') return false;
   if (target.id === componentId) return true;
   const comp = doc.components?.find((c) => c.id === componentId);
   if (!comp) return false;
   let found = false;
-  const walk = (n: EaselNode) => {
+  const walk = (n: ParfaitNode) => {
     if (found) return;
     if (n.kind === 'instance' && typeof n.props?.component === 'string') {
       if (wouldCycle(doc, target, n.props.component)) found = true;
@@ -606,12 +606,12 @@ export function uniqueName(taken: string[], base: string): string {
 }
 
 /** Empties a document object in place, keeping the same object. */
-export function replaceDocument(target: EaselDocument, next: EaselDocument): void {
+export function replaceDocument(target: ParfaitDocument, next: ParfaitDocument): void {
   for (const k of Object.keys(target)) delete (target as unknown as Record<string, unknown>)[k];
   Object.assign(target, clone(next));
 }
 
-export function newScreen(doc: EaselDocument, name: string): Screen {
+export function newScreen(doc: ParfaitDocument, name: string): Screen {
   return {
     id: newId(doc, 's'),
     name,
@@ -625,7 +625,7 @@ export function newScreen(doc: EaselDocument, name: string): Screen {
 }
 
 /** The document a new project starts with. */
-export function starterDocument(): EaselDocument {
+export function starterDocument(): ParfaitDocument {
   return {
     format: FORMAT,
     version: VERSION,
@@ -641,7 +641,7 @@ export function starterDocument(): EaselDocument {
           name: 'App',
           props: { width: { mode: 'fill' }, height: { mode: 'fill' }, padding: [1, 2, 1, 2] },
           children: [
-            { id: 'n_title', kind: 'text', name: 'Title', props: { text: 'Hello from easel', bold: true, foreground: '#c4b5fd' } },
+            { id: 'n_title', kind: 'text', name: 'Title', props: { text: 'Hello from parfait', bold: true, foreground: '#c4b5fd' } },
             {
               id: 'n_intro',
               kind: 'text',
@@ -663,7 +663,7 @@ export function starterDocument(): EaselDocument {
 }
 
 /** A short label for a node in the layer tree, from its kind's metadata. */
-export function nodeLabel(doc: EaselDocument, n: EaselNode, kind?: Kind): string {
+export function nodeLabel(doc: ParfaitDocument, n: ParfaitNode, kind?: Kind): string {
   if (n.name) return n.name;
   if (!kind) return n.kind;
   const prop = kind.nameProp ? kind.props.find((p) => p.name === kind.nameProp) : undefined;

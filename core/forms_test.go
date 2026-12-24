@@ -20,7 +20,7 @@ import (
 	"charm.land/huh/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/parfait/core/doc"
 )
 
 // keys makes key events; typedKeys makes one per character.
@@ -520,7 +520,7 @@ func TestFormLetsTabGoAtItsEnds(t *testing.T) {
 // second group, then get the read of a directory for the picker of the
 // first: Huh's picker keeps its files, and so must the core's.
 func TestPickerFieldReadsLikeHuh(t *testing.T) {
-	d := mustDoc(t, `{"format":"easel","version":3,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"f","kind":"form",
+	d := mustDoc(t, `{"format":"parfait","version":3,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"f","kind":"form",
 		"props":{"layout":"stack"},"children":[
 		{"id":"g1","kind":"formgroup","children":[{"id":"p","kind":"formfilepicker","props":{"files":"a/\n  x.txt 1\n  y.txt 2\nb.txt 3"}}]},
 		{"id":"g2","kind":"formgroup","children":[{"id":"i","kind":"forminput"}]}]}}]}`)
@@ -675,7 +675,7 @@ func TestEveryCheckHoldsTheForm(t *testing.T) {
 			checked++
 		}
 	}
-	d := mustDoc(t, `{"format": "easel", "version": 3, "name": "Checks", "screens": [`+strings.Join(screens, ",\n")+`]}`)
+	d := mustDoc(t, `{"format": "parfait", "version": 3, "name": "Checks", "screens": [`+strings.Join(screens, ",\n")+`]}`)
 	for _, r := range runs {
 		app := playCore(t, d, r.start, r.events)
 		f := formOf(t, app, r.start, "r_"+r.start)
@@ -840,7 +840,7 @@ func TestOneFormShowsTheKeyboard(t *testing.T) {
 // each name (RenderResult.GoNames), and it is the name the export gives
 // the field in the form's values.
 func TestFieldGoNames(t *testing.T) {
-	d := mustDoc(t, `{"format":"easel","version":4,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"f","kind":"form","children":[{"id":"g","kind":"formgroup","children":[
+	d := mustDoc(t, `{"format":"parfait","version":4,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"f","kind":"form","children":[{"id":"g","kind":"formgroup","children":[
 		{"id":"a","kind":"forminput","name":"Login","props":{"title":"Имя пользователя"}},
 		{"id":"b","kind":"forminput","props":{"title":"Имя пользователя"}},
 		{"id":"c","kind":"forminput","props":{"title":""}},
@@ -887,13 +887,13 @@ func TestBlurChangesOnlyWhatIsDrawn(t *testing.T) {
 		return ""
 	}
 	nested := loadDocs(t, "testdata/focus/nested.json")["nested"]
-	twice := mustDoc(t, `{"format":"easel","version":4,"name":"Twice","keys":[{"id":"kn","keys":["tab"],"action":"focusNext"},{"id":"kp","keys":["shift+tab"],"action":"focusPrev"}],
+	twice := mustDoc(t, `{"format":"parfait","version":4,"name":"Twice","keys":[{"id":"kn","keys":["tab"],"action":"focusNext"},{"id":"kp","keys":["shift+tab"],"action":"focusPrev"}],
 		"screens":[{"id":"s","name":"S","root":{"id":"r","kind":"container","props":{"width":{"mode":"fill"},"height":{"mode":"fill"}},"children":[
 			{"id":"ti","kind":"textinput","props":{"placeholder":"first"}},
 			{"id":"c1","kind":"instance","props":{"component":"c"}},{"id":"c2","kind":"instance","props":{"component":"c"}}]}}],
 		"components":[{"id":"c","name":"Card","root":{"id":"f","kind":"form","props":{"width":{"mode":"fill"}},"children":[{"id":"g","kind":"formgroup","children":[
 			{"id":"i","kind":"forminput","props":{"title":"Needed","required":true}}]}]}}]}`)
-	helpOff := mustDoc(t, `{"format":"easel","version":4,"name":"Help off","keys":[{"id":"kn","keys":["tab"],"action":"focusNext"}],
+	helpOff := mustDoc(t, `{"format":"parfait","version":4,"name":"Help off","keys":[{"id":"kn","keys":["tab"],"action":"focusNext"}],
 		"screens":[{"id":"s","name":"S","root":{"id":"r","kind":"container","props":{"width":{"mode":"fill"},"height":{"mode":"fill"}},"children":[
 			{"id":"ti","kind":"textinput"},
 			{"id":"f","kind":"form","props":{"showHelp":false,"width":{"mode":"fill"}},"children":[{"id":"g","kind":"formgroup","children":[
@@ -999,7 +999,7 @@ func TestBlurChangesOnlyWhatIsDrawn(t *testing.T) {
 // unknown command (playCore fails on it), and the generated tests fail on
 // it (cmdExec).
 func TestNoFieldHandsTheTerminalOver(t *testing.T) {
-	d := mustDoc(t, `{"format":"easel","version":4,"name":"Editors","keys":[{"id":"kn","keys":["tab"],"action":"focusNext"}],
+	d := mustDoc(t, `{"format":"parfait","version":4,"name":"Editors","keys":[{"id":"kn","keys":["tab"],"action":"focusNext"}],
 		"screens":[{"id":"s","name":"S","root":{"id":"r","kind":"container","props":{"width":{"mode":"fill"},"height":{"mode":"fill"}},"children":[
 			{"id":"ti","kind":"textinput","props":{"suggestions":[{"text":"gopher"}]}},
 			{"id":"ta","kind":"textarea","props":{"height":{"mode":"fixed","value":3}}},

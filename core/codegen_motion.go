@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/adzpm/easel/core/doc"
-	"github.com/adzpm/easel/core/motion"
+	"github.com/adzpm/parfait/core/doc"
+	"github.com/adzpm/parfait/core/motion"
 )
 
 // This file writes motion: the springs of the blocks (fields of type motion
@@ -75,7 +75,7 @@ func (g *generator) motionFile() string {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "motion.go", motion.Source, parser.ParseComments)
 	if err != nil {
-		panic("easel: core/motion does not parse: " + err.Error())
+		panic("parfait: core/motion does not parse: " + err.Error())
 	}
 	rename := func(src string) string {
 		return motionWord.ReplaceAllStringFunc(src, func(w string) string {
@@ -352,7 +352,7 @@ func (e *Emitter) motionMethods(b *strings.Builder, t string, movers []smover, r
 	for _, r := range rest {
 		cond, ok := rested[r.expr]
 		if !ok {
-			panic("easel: a came-to-rest event of a spring the screen does not step: " + r.expr)
+			panic("parfait: a came-to-rest event of a spring the screen does not step: " + r.expr)
 		}
 		switch r.at {
 		case doc.RestHome:

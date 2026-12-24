@@ -1,4 +1,4 @@
-module github.com/adzpm/easel
+module github.com/adzpm/parfait
 
 go 1.27.5
 

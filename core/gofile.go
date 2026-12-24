@@ -144,7 +144,7 @@ func unalias(code string) (string, map[string]string, error) {
 func goFile(design, code string) (string, error) {
 	code, used, err := unalias(code)
 	if err != nil {
-		return "", fmt.Errorf("easel generated invalid Go (please report it): %w\n%s", err, code)
+		return "", fmt.Errorf("parfait generated invalid Go (please report it): %w\n%s", err, code)
 	}
 	var std, other []string
 	for name, p := range used {
@@ -183,7 +183,7 @@ func goFile(design, code string) (string, error) {
 	b.WriteString(code)
 	src, err := format.Source([]byte(b.String()))
 	if err != nil {
-		return "", fmt.Errorf("easel generated invalid Go (please report it): %w\n%s", err, b.String())
+		return "", fmt.Errorf("parfait generated invalid Go (please report it): %w\n%s", err, b.String())
 	}
 	return string(src), nil
 }

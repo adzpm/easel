@@ -15,8 +15,8 @@ import (
 	"github.com/charmbracelet/harmonica"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/adzpm/easel/core/doc"
-	"github.com/adzpm/easel/core/motion"
+	"github.com/adzpm/parfait/core/doc"
+	"github.com/adzpm/parfait/core/motion"
 )
 
 // launchRuns drive the six-module sample: the sidebar folding away and back
@@ -149,7 +149,7 @@ func render(t *testing.T, app *App) *RenderResult {
 // rest exactly 24 wide, with its text laid out at that width; and its
 // spring went through Harmonica's own positions for the same settings.
 func TestSidebarOpensThroughEveryWidth(t *testing.T) {
-	d := mustDoc(t, `{"format":"easel","version":5,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"container","props":{"direction":"row","width":{"mode":"fill"},"height":{"mode":"fill"}},"children":[
+	d := mustDoc(t, `{"format":"parfait","version":5,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"container","props":{"direction":"row","width":{"mode":"fill"},"height":{"mode":"fill"}},"children":[
 		{"id":"side","kind":"container","props":{"width":{"mode":"fixed","value":24},"height":{"mode":"fill"},"border":"normal"},"motion":{"prop":"width","from":0,"frequency":12,"damping":1},
 		 "children":[{"id":"txt","kind":"text","props":{"text":"a sidebar of words that wrap as it opens","width":{"mode":"fill"}}}]},
 		{"id":"main","kind":"text","props":{"text":"main","width":{"mode":"fill"}}}]}}]}`)
@@ -227,7 +227,7 @@ func TestSpringsMoveAsHarmonica(t *testing.T) {
 
 // twoScreens is a design with a sidebar folding away, an overlay that
 // slides in, and a second screen: what a screen left mid-flight does.
-const twoScreens = `{"format":"easel","version":5,"name":"t","screens":[
+const twoScreens = `{"format":"parfait","version":5,"name":"t","screens":[
 	{"id":"a","name":"A","root":{"id":"ra","kind":"container","props":{"direction":"row","width":{"mode":"fill"},"height":{"mode":"fill"}},"children":[
 		{"id":"side","kind":"container","props":{"width":{"mode":"fixed","value":20},"height":{"mode":"fill"}},"motion":{"prop":"width","frequency":5,"damping":1},
 		 "children":[{"id":"st","kind":"text","props":{"text":"side"}}]},
@@ -357,7 +357,7 @@ func TestListKeepsItsHeight(t *testing.T) {
 	for h := 1; h <= 6; h++ {
 		lists = append(lists, fmt.Sprintf(`{"id":"l%d","kind":"itemlist","props":{"width":{"mode":"fixed","value":16},"height":{"mode":"fixed","value":%d}}}`, h, h))
 	}
-	d := mustDoc(t, `{"format":"easel","version":5,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"container","props":{"direction":"row","gap":1},"children":[`+strings.Join(lists, ",")+`]}}]}`)
+	d := mustDoc(t, `{"format":"parfait","version":5,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"container","props":{"direction":"row","gap":1},"children":[`+strings.Join(lists, ",")+`]}}]}`)
 	r, err := Render(Builtin, d, RenderRequest{Screen: "s", Width: 120, Height: 20})
 	if err != nil {
 		t.Fatal(err)
@@ -439,7 +439,7 @@ func TestRestEventsOfEveryCombination(t *testing.T) {
 		runs = append(runs, run{name: fmt.Sprintf("S%d rests", i), start: fmt.Sprintf("s%d", i), events: seq(resize(40, 8),
 			keys("f2"), wait(1200), keys("f3"), wait(1200), keys("f2", "f3"), wait(1200), keys("f4"), wait(800), keys("f2"), wait(300), keys("f2"), wait(1200))})
 	}
-	d := mustDoc(t, `{"format":"easel","version":5,"name":"t","components":[{"id":"c_box","name":"Box","root":{"id":"n_box","kind":"text","props":{"text":"box"},"motion":{"prop":"x","frequency":12,"damping":1}}}],
+	d := mustDoc(t, `{"format":"parfait","version":5,"name":"t","components":[{"id":"c_box","name":"Box","root":{"id":"n_box","kind":"text","props":{"text":"box"},"motion":{"prop":"x","frequency":12,"damping":1}}}],
 		"screens":[`+strings.Join(screens, ",")+`]}`)
 	// The core: each copy's event fires on its own copy's rest. On S0 only
 	// the first copy has an event; its overlay flips with the first copy's
@@ -475,7 +475,7 @@ func TestSizesFoldedToNothing(t *testing.T) {
 	parts := &randomDoc{r: rand.New(rand.NewPCG(3, 4)), reg: Builtin}
 	from := -3
 	zero := 0
-	d := &doc.Document{Format: "easel", Version: doc.Version, Name: "t"}
+	d := &doc.Document{Format: "parfait", Version: doc.Version, Name: "t"}
 	var runs []run
 	for _, k := range Builtin.Kinds() {
 		if len(k.Parents) > 0 || !k.has(doc.MoveWidth) || !k.has(doc.MoveHeight) {
@@ -591,7 +591,7 @@ func TestMotionAtRestDrawsTheDesign(t *testing.T) {
 					}
 				}
 				block := &doc.Node{ID: "b", Kind: k.Name, Props: props, Children: kids}
-				d := &doc.Document{Format: "easel", Version: doc.Version, Name: "t", Screens: []*doc.Screen{{ID: "s", Name: "S",
+				d := &doc.Document{Format: "parfait", Version: doc.Version, Name: "t", Screens: []*doc.Screen{{ID: "s", Name: "S",
 					Root: &doc.Node{ID: "r", Kind: "container", Props: map[string]any{"width": map[string]any{"mode": "fill"}, "height": map[string]any{"mode": "fill"}}, Children: []*doc.Node{block}}}}}
 				render := func() *RenderResult {
 					t.Helper()

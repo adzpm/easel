@@ -1,21 +1,21 @@
 //go:build js && wasm
 
-// Command wasm is the easel core for the browser. It registers a global
-// object, easelCore, whose functions take and return JSON strings:
+// Command wasm is the parfait core for the browser. It registers a global
+// object, parfaitCore, whose functions take and return JSON strings:
 //
-//	easelCore.registry()        -> [Kind]
-//	easelCore.validate(doc)     -> {ok} | {error, problems}
-//	easelCore.render(request)   -> RenderResult | {error}
-//	easelCore.load(doc)         -> {version} | {error, problems}
-//	easelCore.renderLoaded(req) -> RenderResult | {error}
-//	easelCore.generate(doc)     -> Export | {error}
-//	easelCore.checkModule(path) -> "" | why the Go module path is invalid
-//	easelCore.migrate(doc)      -> Document in the current version | {error}
-//	easelCore.playStart(req)    -> Frame | {error}
-//	easelCore.playSend(req)     -> Frame | {error}
-//	easelCore.playStop(id)
-//	easelCore.springs()         -> {presets, minFrequency, maxFrequency, minDamping, maxDamping}
-//	easelCore.springPath(req)   -> [cells per frame] | {error}
+//	parfaitCore.registry()        -> [Kind]
+//	parfaitCore.validate(doc)     -> {ok} | {error, problems}
+//	parfaitCore.render(request)   -> RenderResult | {error}
+//	parfaitCore.load(doc)         -> {version} | {error, problems}
+//	parfaitCore.renderLoaded(req) -> RenderResult | {error}
+//	parfaitCore.generate(doc)     -> Export | {error}
+//	parfaitCore.checkModule(path) -> "" | why the Go module path is invalid
+//	parfaitCore.migrate(doc)      -> Document in the current version | {error}
+//	parfaitCore.playStart(req)    -> Frame | {error}
+//	parfaitCore.playSend(req)     -> Frame | {error}
+//	parfaitCore.playStop(id)
+//	parfaitCore.springs()         -> {presets, minFrequency, maxFrequency, minDamping, maxDamping}
+//	parfaitCore.springPath(req)   -> [cells per frame] | {error}
 //
 // A render request is {"doc": Document, "screen" | "component": id,
 // "width": n, "height": n, "external": {...}, "show": [overlay ids]}.
@@ -42,8 +42,8 @@ import (
 	"syscall/js"
 	"time"
 
-	"github.com/adzpm/easel/core"
-	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/parfait/core"
+	"github.com/adzpm/parfait/core/doc"
 )
 
 // version is set by the build.
@@ -80,8 +80,8 @@ func main() {
 			return ""
 		}),
 	}
-	js.Global().Set("easelCore", js.ValueOf(api))
-	if ready := js.Global().Get("easelCoreReady"); ready.Type() == js.TypeFunction {
+	js.Global().Set("parfaitCore", js.ValueOf(api))
+	if ready := js.Global().Get("parfaitCoreReady"); ready.Type() == js.TypeFunction {
 		ready.Invoke()
 	}
 	select {}
@@ -92,7 +92,7 @@ func jsonFunc(fn func([]byte) (any, error)) js.Func {
 	return js.FuncOf(func(_ js.Value, args []js.Value) (result any) {
 		defer func() {
 			if r := recover(); r != nil {
-				result = encode(nil, fmt.Errorf("easel core crashed: %v", r))
+				result = encode(nil, fmt.Errorf("parfait core crashed: %v", r))
 			}
 		}()
 		if len(args) != 1 || args[0].Type() != js.TypeString {
@@ -264,7 +264,7 @@ func playStart(b []byte) (any, error) {
 	// The runtime's clock follows the app's (see web/src/lib/core.ts): a
 	// command made at a time of the app's clock waits from that time.
 	clock := core.OnClock(func(now time.Duration) {
-		if f := js.Global().Get("easelPlayClock"); f.Type() == js.TypeFunction {
+		if f := js.Global().Get("parfaitPlayClock"); f.Type() == js.TypeFunction {
 			f.Invoke(float64(now.Nanoseconds()))
 		}
 	})

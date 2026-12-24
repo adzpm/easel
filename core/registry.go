@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/parfait/core/doc"
 )
 
 // Kind describes one component kind: its properties, how the core renders it
@@ -154,16 +154,16 @@ func NewRegistry() *Registry {
 // since kinds are registered at start-up by code.
 func (r *Registry) Register(k *Kind) {
 	if _, dup := r.kinds[k.Name]; dup {
-		panic("easel: kind registered twice: " + k.Name)
+		panic("parfait: kind registered twice: " + k.Name)
 	}
 	k.props = map[string]*PropSpec{}
 	for i := range k.Props {
 		p := &k.Props[i]
 		if _, dup := k.props[p.Name]; dup {
-			panic(fmt.Sprintf("easel: kind %s has prop %s twice", k.Name, p.Name))
+			panic(fmt.Sprintf("parfait: kind %s has prop %s twice", k.Name, p.Name))
 		}
 		if err := validateProp(p, p.Default); err != nil && p.Type != TypeComponent {
-			panic(fmt.Sprintf("easel: kind %s: bad default: %v", k.Name, err))
+			panic(fmt.Sprintf("parfait: kind %s: bad default: %v", k.Name, err))
 		}
 		k.props[p.Name] = p
 	}
@@ -173,19 +173,19 @@ func (r *Registry) Register(k *Kind) {
 		}
 		other := k.props[p.When.Prop]
 		if other == nil || other.Type != TypeEnum {
-			panic(fmt.Sprintf("easel: kind %s: prop %s depends on %q, not an enum prop of the kind", k.Name, p.Name, p.When.Prop))
+			panic(fmt.Sprintf("parfait: kind %s: prop %s depends on %q, not an enum prop of the kind", k.Name, p.Name, p.When.Prop))
 		}
 		for _, v := range p.When.Values {
 			if !slices.ContainsFunc(other.Options, func(o Option) bool { return o.Value == v }) {
-				panic(fmt.Sprintf("easel: kind %s: prop %s depends on %s being %q, not one of its options", k.Name, p.Name, other.Name, v))
+				panic(fmt.Sprintf("parfait: kind %s: prop %s depends on %s being %q, not one of its options", k.Name, p.Name, other.Name, v))
 			}
 		}
 	}
 	if !k.Container && !k.Owns && len(k.Parents) == 0 && k.Name != "instance" && k.Widget == nil && (k.Emit == nil || (k.Content == nil && k.Module == "")) {
-		panic("easel: leaf kind without a renderer or an emitter: " + k.Name)
+		panic("parfait: leaf kind without a renderer or an emitter: " + k.Name)
 	}
 	if k.Widget != nil && k.Widget.impl == nil {
-		panic("easel: widget kind without an implementation: " + k.Name)
+		panic("parfait: widget kind without an implementation: " + k.Name)
 	}
 	if k.Widget != nil {
 		if t, ok := k.Widget.impl.(interface{ setType(string) }); ok {
@@ -206,37 +206,37 @@ func (r *Registry) Register(k *Kind) {
 		k.Widget.Events = nil
 		for _, e := range k.Widget.impl.events() {
 			if e.trigger == onKey && (len(e.spec.Keys) == 0 || !k.Widget.Focusable) {
-				panic("easel: a key event without keys, or of a widget that never has the keyboard: " + k.Name)
+				panic("parfait: a key event without keys, or of a widget that never has the keyboard: " + k.Name)
 			}
 			if e.trigger == onEdge && (e.state == nil || e.edge == nil || e.edgeCode == nil || e.stateCode == "") {
-				panic("easel: an edge event without its states: " + k.Name)
+				panic("parfait: an edge event without its states: " + k.Name)
 			}
 			k.Widget.Events = append(k.Widget.Events, e.spec)
 		}
 	}
 	if k.Layout != nil && (!k.Container || k.Widget == nil || k.Layout.Set == nil || k.Layout.Code == "" || k.Layout.Get == nil || k.Layout.GetCode == "") {
-		panic("easel: layout of a kind that is not a container widget, or half a layout: " + k.Name)
+		panic("parfait: layout of a kind that is not a container widget, or half a layout: " + k.Name)
 	}
 	for _, p := range k.Props {
 		if f := k.props[p.Follows]; p.Follows != "" && (p.Type != TypeList || f == nil || f.Type != TypeList || !hasField(f, "id")) {
-			panic("easel: a list follows a prop that is not a list with ids: " + k.Name + "." + p.Name)
+			panic("parfait: a list follows a prop that is not a list with ids: " + k.Name + "." + p.Name)
 		}
 		if p.Type == TypeList && p.Item == "" {
-			panic("easel: a list prop without the name of its item: " + k.Name + "." + p.Name)
+			panic("parfait: a list prop without the name of its item: " + k.Name + "." + p.Name)
 		}
 	}
 	if k.NameProp != "" && k.props[k.NameProp] == nil {
-		panic("easel: name prop that the kind does not have: " + k.Name)
+		panic("parfait: name prop that the kind does not have: " + k.Name)
 	}
 	if k.Module != "" && k.External == nil {
-		panic("easel: a kind of another module without its external arguments: " + k.Name)
+		panic("parfait: a kind of another module without its external arguments: " + k.Name)
 	}
 	if k.Owns && k.Container {
-		panic("easel: a kind lays out its children or owns them, not both: " + k.Name)
+		panic("parfait: a kind lays out its children or owns them, not both: " + k.Name)
 	}
 	for _, p := range k.Parents {
 		if pk := r.kinds[p]; pk == nil || !pk.Owns {
-			panic("easel: a part of a kind that is not registered first or does not own its children: " + k.Name)
+			panic("parfait: a part of a kind that is not registered first or does not own its children: " + k.Name)
 		}
 	}
 	r.kinds[k.Name] = k

@@ -12,7 +12,7 @@ describe('zip', () => {
   });
 
   it('writes an archive unzip can read', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'easel-zip-'));
+    const dir = mkdtempSync(join(tmpdir(), 'parfait-zip-'));
     const file = join(dir, 'a.zip');
     writeFileSync(file, zip([{ path: 'app/main.go', content: 'package main // é ─\n' }, { path: 'app/go.mod', content: 'module app\n' }]));
     execFileSync('unzip', ['-q', file, '-d', dir]);

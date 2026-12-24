@@ -25,8 +25,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 
-	"github.com/adzpm/easel/core/doc"
-	"github.com/adzpm/easel/core/motion"
+	"github.com/adzpm/parfait/core/doc"
+	"github.com/adzpm/parfait/core/motion"
 )
 
 // invariantSizes are the terminal sizes every screen is checked at.
@@ -206,7 +206,7 @@ func compMessages(a *analysis, root *doc.Node) (init, update bool) {
 	return init, update
 }
 
-// TestInvariant is the core promise of easel: for every sample document and
+// TestInvariant is the core promise of parfait: for every sample document and
 // a large random one, the generated Go project is gofmt-clean, passes go vet,
 // builds, and each screen's View() returns, byte for byte, what the core
 // renders for the canvas at the same terminal size.
@@ -390,8 +390,8 @@ func checkRunsLint(t *testing.T, reg *Registry, d *doc.Document, runs []run, lin
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if keep := os.Getenv("EASEL_KEEP"); keep != "" {
-		// EASEL_KEEP=<dir> keeps the generated project there, to read it.
+	if keep := os.Getenv("PARFAIT_KEEP"); keep != "" {
+		// PARFAIT_KEEP=<dir> keeps the generated project there, to read it.
 		dir = filepath.Join(keep, strings.ReplaceAll(t.Name(), "/", "_"))
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -423,7 +423,7 @@ func checkRunsLint(t *testing.T, reg *Registry, d *doc.Document, runs []run, lin
 	if err := os.MkdirAll(filepath.Join(dir, "testdata"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "testdata", "easel_sessions.json"), sessionsJSON, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "testdata", "parfait_sessions.json"), sessionsJSON, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	var counts []string
@@ -465,7 +465,7 @@ func checkRunsLint(t *testing.T, reg *Registry, d *doc.Document, runs []run, lin
 			fn uintptr
 			r  ` + routed + `
 		})(*(*unsafe.Pointer)(unsafe.Pointer(&cmd))).r
-		return easel_kind(r.cmd)
+		return parfait_kind(r.cmd)
 	}`
 	}
 	var kinds strings.Builder
@@ -485,7 +485,7 @@ func init() {
 }
 `
 	}
-	harness := clock + `type easel_step struct {
+	harness := clock + `type parfait_step struct {
 	msg    func(a app) tea.Msg // the message of an event; nil for one a command gave
 	time   time.Duration       // when it comes, since the program started
 	typ    string              // the type of the message a command gave
@@ -499,8 +499,8 @@ func init() {
 	crash  bool                // a widget panics on this message, in the core too
 }
 
-// easel_update runs Update and reports a panic.
-func easel_update(m tea.Model, msg tea.Msg) (_ tea.Model, _ tea.Cmd, crashed bool) {
+// parfait_update runs Update and reports a panic.
+func parfait_update(m tea.Model, msg tea.Msg) (_ tea.Model, _ tea.Cmd, crashed bool) {
 	defer func() {
 		if recover() != nil {
 			crashed = true
@@ -510,30 +510,30 @@ func easel_update(m tea.Model, msg tea.Msg) (_ tea.Model, _ tea.Cmd, crashed boo
 	return m, cmd, false
 }
 
-// easel_msgs make the messages of the sessions' events, each once.
-var easel_msgs = []func(a app) tea.Msg{
+// parfait_msgs make the messages of the sessions' events, each once.
+var parfait_msgs = []func(a app) tea.Msg{
 ` + msgCode.String() + `}
 
-// easel_screens are the screens by the name of their constant.
-var easel_screens = map[string]screenID{
+// parfait_screens are the screens by the name of their constant.
+var parfait_screens = map[string]screenID{
 ` + screenCode.String() + `}
 
-type easel_run struct {
+type parfait_run struct {
 	name  string
 	start screenID
 	first string // the frame before any message
-	steps []easel_step
+	steps []parfait_step
 }
 
-// easel_shape is how many steps each run has, as the test was generated.
-var easel_shape = []int{` + shape + `}
+// parfait_shape is how many steps each run has, as the test was generated.
+var parfait_shape = []int{` + shape + `}
 
-// easel_runs are the sessions the core played, read from
-// testdata/easel_sessions.json: as data, the test compiles to little,
+// parfait_runs are the sessions the core played, read from
+// testdata/parfait_sessions.json: as data, the test compiles to little,
 // which the build cache keeps for every export. A message and a frame are
-// 1 + their place in easel_msgs and frames, 0 for none.
-var easel_runs = func() []easel_run {
-	data, err := os.ReadFile("testdata/easel_sessions.json")
+// 1 + their place in parfait_msgs and frames, 0 for none.
+var parfait_runs = func() []parfait_run {
+	data, err := os.ReadFile("testdata/parfait_sessions.json")
 	if err != nil {
 		panic(err)
 	}
@@ -557,23 +557,23 @@ var easel_runs = func() []easel_run {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
-		panic(fmt.Sprintf("testdata/easel_sessions.json: %v", err))
+		panic(fmt.Sprintf("testdata/parfait_sessions.json: %v", err))
 	}
-	if len(in.Runs) == 0 || len(in.Runs) != len(easel_shape) {
-		panic(fmt.Sprintf("testdata/easel_sessions.json holds %d runs, the test was generated with %d", len(in.Runs), len(easel_shape)))
+	if len(in.Runs) == 0 || len(in.Runs) != len(parfait_shape) {
+		panic(fmt.Sprintf("testdata/parfait_sessions.json holds %d runs, the test was generated with %d", len(in.Runs), len(parfait_shape)))
 	}
 	for i, r := range in.Runs {
-		if len(r.Steps) != easel_shape[i] {
-			panic(fmt.Sprintf("testdata/easel_sessions.json: run %q holds %d steps, the test was generated with %d", r.Name, len(r.Steps), easel_shape[i]))
+		if len(r.Steps) != parfait_shape[i] {
+			panic(fmt.Sprintf("testdata/parfait_sessions.json: run %q holds %d steps, the test was generated with %d", r.Name, len(r.Steps), parfait_shape[i]))
 		}
 	}
-	var out []easel_run
+	var out []parfait_run
 	for _, r := range in.Runs {
-		run := easel_run{name: r.Name, start: easel_screens[r.Start], first: in.Frames[r.First]}
+		run := parfait_run{name: r.Name, start: parfait_screens[r.Start], first: in.Frames[r.First]}
 		for _, s := range r.Steps {
-			st := easel_step{time: s.Time, typ: s.Typ, at: s.At, held: s.Held, ready: s.Ready, mouse: s.Mouse, nodraw: s.Nodraw, quit: s.Quit, crash: s.Crash}
+			st := parfait_step{time: s.Time, typ: s.Typ, at: s.At, held: s.Held, ready: s.Ready, mouse: s.Mouse, nodraw: s.Nodraw, quit: s.Quit, crash: s.Crash}
 			if s.Msg > 0 {
-				st.msg = easel_msgs[s.Msg-1]
+				st.msg = parfait_msgs[s.Msg-1]
 			}
 			if s.Want > 0 {
 				st.want = in.Frames[s.Want-1]
@@ -585,29 +585,29 @@ var easel_runs = func() []easel_run {
 	return out
 }()
 
-// easel_files are the sample files of the file pickers: directories end
+// parfait_files are the sample files of the file pickers: directories end
 // with a slash.
-var easel_files = []struct {
+var parfait_files = []struct {
 	path string
 	size int64
 }{
 ` + fileList.String() + `}
 
-// easel_commands classify commands by the name of their function, as the
-// easel core does: 1 answers at once, 2 waits for time and is left out (a
+// parfait_commands classify commands by the name of their function, as the
+// parfait core does: 1 answers at once, 2 waits for time and is left out (a
 // cursor blink), 3 reads the environment, 4 reads a directory, 5 hands the
 // terminal to another program (which no export may do), 6 waits for time
 // with tea.Tick and is held.
-var easel_commands = []struct {
+var parfait_commands = []struct {
 	name string
 	kind int
 }{
 ` + kinds.String() + `}
 
-func easel_kind(cmd tea.Cmd) (string, int) {
+func parfait_kind(cmd tea.Cmd) (string, int) {
 	ptr := reflect.ValueOf(cmd).Pointer()` + ownKinds + routedKind + `
 	name := runtime.FuncForPC(ptr).Name()
-	for _, c := range easel_commands {
+	for _, c := range parfait_commands {
 		if name == c.name || (c.name[len(c.name)-1] == '.' || c.name[len(c.name)-1] == '[') && len(name) > len(c.name) && name[:len(c.name)] == c.name {
 			return name, c.kind
 		}
@@ -615,8 +615,8 @@ func easel_kind(cmd tea.Cmd) (string, int) {
 	return name, 0
 }
 
-// easel_program is a program run as Bubble Tea runs it, on the fake clock.
-type easel_program struct {
+// parfait_program is a program run as Bubble Tea runs it, on the fake clock.
+type parfait_program struct {
 	t *testing.T
 	// held are the commands that wait for time, each running in a goroutine
 	// of its own since it was given, as Bubble Tea runs commands: the
@@ -626,14 +626,14 @@ type easel_program struct {
 }
 
 // expand runs the commands that answer at once, flattening batches and
-// sequences, and appends their messages to out, as the easel core's
+// sequences, and appends their messages to out, as the parfait core's
 // executor does; it starts those that wait for time with tea.Tick, and
 // leaves out a cursor blink and those that read the environment.
-func (p *easel_program) expand(cmd tea.Cmd, out []tea.Msg) []tea.Msg {
+func (p *parfait_program) expand(cmd tea.Cmd, out []tea.Msg) []tea.Msg {
 	if cmd == nil {
 		return out
 	}
-	name, kind := easel_kind(cmd)
+	name, kind := parfait_kind(cmd)
 	switch kind {
 	case 1, 4:
 	case 2, 3:
@@ -645,9 +645,9 @@ func (p *easel_program) expand(cmd tea.Cmd, out []tea.Msg) []tea.Msg {
 		p.delivered = append(p.delivered, false)
 		return out
 	case 5:
-		p.t.Fatalf("the program hands the terminal to another program (%s): its callback's message would reach every widget, and easel cannot show it", name)
+		p.t.Fatalf("the program hands the terminal to another program (%s): its callback's message would reach every widget, and parfait cannot show it", name)
 	default:
-		p.t.Fatalf("the program returned a command easel does not know: %s", name)
+		p.t.Fatalf("the program returned a command parfait does not know: %s", name)
 	}
 	msg := cmd()
 	if msg == nil {
@@ -665,7 +665,7 @@ func (p *easel_program) expand(cmd tea.Cmd, out []tea.Msg) []tea.Msg {
 
 // due lists the held commands whose message arrived and was not handled
 // yet: their timers fired.
-func (p *easel_program) due() []int {
+func (p *parfait_program) due() []int {
 	synctest.Wait()
 	var out []int
 	for i, ch := range p.held {
@@ -676,18 +676,18 @@ func (p *easel_program) due() []int {
 	return out
 }
 
-// TestEaselBehaviour replays scripted sessions: after every message, View
-// must equal what the easel core drew for the same state; the messages the
+// TestParfaitBehaviour replays scripted sessions: after every message, View
+// must equal what the parfait core drew for the same state; the messages the
 // program's commands give must be those the core handled, in the same
 // order; the commands that wait for time must come due exactly when the
 // core's did; and the program must quit exactly when the core did. Time is
 // a fake clock that moves only when the core's did.
-func TestEaselBehaviour(t *testing.T) {
+func TestParfaitBehaviour(t *testing.T) {
 	// The program runs in a directory of its own, which holds the sample
 	// files of its file pickers.
 	{
 		dir := t.TempDir()
-		for _, f := range easel_files {
+		for _, f := range parfait_files {
 			p := dir + "/" + f.path
 			if f.path[len(f.path)-1] == '/' {
 				if err := os.MkdirAll(p, 0o755); err != nil {
@@ -722,11 +722,11 @@ func TestEaselBehaviour(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chdir(wd) })
 	}
 	// The runs play side by side, each on a fake clock of its own.
-	for _, r := range easel_runs {
+	for _, r := range parfait_runs {
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-			p := &easel_program{t: t}
+			p := &parfait_program{t: t}
 			began := time.Now()
 			until := func(d time.Duration) {
 				if lag := began.Add(d).Sub(time.Now()); lag > 0 {
@@ -799,7 +799,7 @@ func TestEaselBehaviour(t *testing.T) {
 				}
 				var cmd tea.Cmd
 				var crashed bool
-				m, cmd, crashed = easel_update(m, msg)
+				m, cmd, crashed = parfait_update(m, msg)
 				if crashed != s.crash {
 					t.Errorf("%s: step %d: the program panicked: %t, the core: %t", r.name, i+1, crashed, s.crash)
 					break
@@ -840,7 +840,7 @@ func TestEaselBehaviour(t *testing.T) {
 	if err != nil {
 		t.Fatalf("harness: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "easel_invariant_test.go"), formatted, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "parfait_invariant_test.go"), formatted, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	run := func(name string, args ...string) string {
@@ -866,7 +866,7 @@ func TestEaselBehaviour(t *testing.T) {
 
 // checkExportTools checks what a developer may run on an export: go mod
 // tidy changes nothing (go.mod and go.sum list what it imports), and
-// golangci-lint with its default linters reports nothing. EASEL_LINT=1
+// golangci-lint with its default linters reports nothing. PARFAIT_LINT=1
 // (set in CI) makes a missing golangci-lint an error.
 func checkExportTools(t *testing.T, ex *Export, lint bool) {
 	t.Helper()
@@ -909,7 +909,7 @@ func checkExportTools(t *testing.T, ex *Export, lint bool) {
 		return
 	}
 	if _, err := exec.LookPath("golangci-lint"); err != nil {
-		if os.Getenv("EASEL_LINT") != "" {
+		if os.Getenv("PARFAIT_LINT") != "" {
 			t.Fatal("golangci-lint is not installed")
 		}
 		return
@@ -996,7 +996,7 @@ func typeName(app *App, ex *Export, msg tea.Msg) string {
 // time. It returns the steps.
 func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []run, samples string) (*sessionData, []string, []int) {
 	// The sessions as data: the generated test reads them from a file
-	// (testdata/easel_sessions.json) instead of holding them in its code,
+	// (testdata/parfait_sessions.json) instead of holding them in its code,
 	// which the build cache would keep for every export. Frames and the
 	// Go of messages are kept once each.
 	out := &sessionData{Runs: make([]sessionRun, len(runs))}
@@ -1302,7 +1302,7 @@ func simulate(t *testing.T, reg *Registry, d *doc.Document, ex *Export, runs []r
 }
 
 // sessionData are the sessions the core played, for the generated test
-// (see easel_runs there).
+// (see parfait_runs there).
 type sessionData struct {
 	Frames []string
 	Runs   []sessionRun
@@ -1315,7 +1315,7 @@ type sessionRun struct {
 }
 
 type sessionStep struct {
-	Msg   int           `json:",omitempty"` // 1 + the place of the event's message in easel_msgs
+	Msg   int           `json:",omitempty"` // 1 + the place of the event's message in parfait_msgs
 	Want  int           `json:",omitempty"` // 1 + the place of the frame in Frames
 	At    int           `json:",omitempty"`
 	Held  int           `json:",omitempty"`

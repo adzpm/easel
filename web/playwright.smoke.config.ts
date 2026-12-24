@@ -2,7 +2,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 // The post-deploy smoke test: headless Chromium against the published site
 // (SMOKE_URL, the GitHub Pages URL by default).
-const url = process.env.SMOKE_URL ?? 'https://adzpm.github.io/easel/';
+const url = process.env.SMOKE_URL ?? 'https://adzpm.github.io/parfait/';
 
 export default defineConfig({
   testDir: 'smoke',

@@ -51,7 +51,7 @@ async function bind(page: Page, scope: 'Screen keys' | 'App keys', bindingName: 
 async function exportBuilds(page: Page, testInfo: { skip: (c: boolean, m: string) => void }) {
   await page.getByRole('button', { name: 'Export Go' }).click();
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download .zip' }).click()]);
-  const dir = mkdtempSync(join(tmpdir(), 'easel-flow-'));
+  const dir = mkdtempSync(join(tmpdir(), 'parfait-flow-'));
   const zipPath = join(dir, 'export.zip');
   await download.saveAs(zipPath);
   execFileSync('unzip', ['-q', zipPath, '-d', dir]);
@@ -186,7 +186,7 @@ test('focus order through components: make component and detach keep it', async 
   await expect(order).toHaveText([/Outer/, /^\d+ ?Inner/]);
   // The stored order holds no dead path.
   await page.waitForTimeout(400);
-  const saved = JSON.parse((await page.evaluate(() => localStorage.getItem('easel.document.v1')))!);
+  const saved = JSON.parse((await page.evaluate(() => localStorage.getItem('parfait.document.v1')))!);
   const ids = new Set<string>();
   const walk = (n: { id: string; children?: unknown[] }) => {
     ids.add(n.id);
@@ -255,11 +255,11 @@ test('handlers for "your code" export, with comments, and build', async ({ page 
 });
 
 test('a version 1 file opens through Open, migrated', async ({ page }) => {
-  const path = join(mkdtempSync(join(tmpdir(), 'easel-v1-')), 'old.easel.json');
+  const path = join(mkdtempSync(join(tmpdir(), 'parfait-v1-')), 'old.parfait.json');
   writeFileSync(
     path,
     JSON.stringify({
-      format: 'easel',
+      format: 'parfait',
       version: 1,
       name: 'Old file',
       screens: [{ id: 's_old', name: 'Old', root: { id: 'n_old', kind: 'text', props: { text: 'stage one file' } } }],

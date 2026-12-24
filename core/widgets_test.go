@@ -18,7 +18,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/parfait/core/doc"
 )
 
 func wheel(dirs ...string) []Event {
@@ -339,7 +339,7 @@ func TestCommandsAreKnown(t *testing.T) {
 // a frame lists what it misses, and the next frame with the content draws
 // it.
 func TestPlayAsksForExternalContent(t *testing.T) {
-	d := mustDoc(t, `{"format":"easel","version":3,"name":"t","screens":[
+	d := mustDoc(t, `{"format":"parfait","version":3,"name":"t","screens":[
 		{"id":"s","name":"S","root":{"id":"r","kind":"container","children":[{"id":"m","kind":"markdown","props":{"width":{"mode":"hug"}}}]}}]}`)
 	app, err := NewApp(Builtin, d, "s", WithRenderer(AskHost))
 	if err != nil {
@@ -366,7 +366,7 @@ func TestPlayAsksForExternalContent(t *testing.T) {
 // TestEventBindingsAreChecked: an event binding names a widget of its
 // screen and an event of its kind, once; app bindings have no events.
 func TestEventBindingsAreChecked(t *testing.T) {
-	base := `{"format":"easel","version":3,"name":"t","screens":[{"id":"s","name":"S","keys":[%s],
+	base := `{"format":"parfait","version":3,"name":"t","screens":[{"id":"s","name":"S","keys":[%s],
 		"root":{"id":"r","kind":"container","children":[{"id":"l","kind":"itemlist"},{"id":"x","kind":"text"}]}}]}`
 	for keys, want := range map[string]string{
 		`{"id":"b","event":{"path":"l","name":"chosen"},"action":"quit"}`:                                                                      "",
@@ -534,7 +534,7 @@ func TestWarningWords(t *testing.T) {
 // height keeps its height (Bubbles v2.2.2 ends such a listing with an empty
 // line more; see pickerView), in the core and in the program.
 func TestPickerFullListingKeepsItsHeight(t *testing.T) {
-	d := mustDoc(t, `{"format":"easel","version":3,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"container","props":{"width":{"mode":"fill"},"height":{"mode":"fill"}},"children":[
+	d := mustDoc(t, `{"format":"parfait","version":3,"name":"t","screens":[{"id":"s","name":"S","root":{"id":"r","kind":"container","props":{"width":{"mode":"fill"},"height":{"mode":"fill"}},"children":[
 		{"id":"p","kind":"filepicker","props":{"files":"a/\nb/\n.env 2700000\nc.md\nd e.txt\ngo.mod 2300000\nmain.go\nnotes.txt","showHidden":true,"padding":[2,1,0,1],"width":{"mode":"fill"}}},
 		{"id":"t","kind":"text","props":{"text":"below"}}]}}]}`)
 	for _, size := range [][2]int{{80, 24}, {40, 30}} {

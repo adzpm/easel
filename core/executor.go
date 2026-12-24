@@ -79,7 +79,7 @@ var commandKinds = []struct {
 	{"charm.land/bubbles/v2/list.filterItems.", cmdRun},
 	{"charm.land/bubbles/v2/filepicker.Model.readDir.", cmdDir},
 	// Huh: moving between fields and groups, and the refresh of the fields
-	// of the group shown (their TitleFunc and the like, which easel does not
+	// of the group shown (their TitleFunc and the like, which parfait does not
 	// design: they answer nothing).
 	{"charm.land/huh/v2.NextField", cmdRun},
 	{"charm.land/huh/v2.PrevField", cmdRun},
@@ -100,20 +100,20 @@ var coreCommands = []struct {
 	name string
 	kind int
 }{
-	{"github.com/adzpm/easel/core.msgCmd.", cmdRun},
-	{"github.com/adzpm/easel/core.readSamples.", cmdRun},
+	{"github.com/adzpm/parfait/core.msgCmd.", cmdRun},
+	{"github.com/adzpm/parfait/core.readSamples.", cmdRun},
 	// A widget's commands, wrapped so that their replies come back to it (see
 	// routed.wrap): only commands that answer at once are.
-	{"github.com/adzpm/easel/core.(*routed).run-fm", cmdRun},
+	{"github.com/adzpm/parfait/core.(*routed).run-fm", cmdRun},
 	// A form's command whose directory reads go to the sample files (see
 	// redirect).
-	{"github.com/adzpm/easel/core.(*dirRedirect).run-fm", cmdRun},
+	{"github.com/adzpm/parfait/core.(*dirRedirect).run-fm", cmdRun},
 	// A command held until it is due, with the time it waits (see heldMsg).
-	{"github.com/adzpm/easel/core.(*holding).run-fm", cmdRun},
-	{"github.com/adzpm/easel/core.(*holding).runMsg-fm", cmdRun},
+	{"github.com/adzpm/parfait/core.(*holding).run-fm", cmdRun},
+	{"github.com/adzpm/parfait/core.(*holding).runMsg-fm", cmdRun},
 	// The command of one of an event's bindings, in a test that delivers
 	// their messages last binding first (see markBinding).
-	{"github.com/adzpm/easel/core.markBinding.", cmdRun},
+	{"github.com/adzpm/parfait/core.markBinding.", cmdRun},
 }
 
 // funcName is the name of a command's function.
@@ -176,7 +176,7 @@ func expand(cmd tea.Cmd, out []tea.Msg, unknown func(string)) []tea.Msg {
 		// Only the widget whose command it is knows how long it waits: one
 		// that reaches the executor unwrapped would be held wrong.
 		if unknown != nil {
-			unknown(funcName(cmd) + " (waits for a time easel cannot tell)")
+			unknown(funcName(cmd) + " (waits for a time parfait cannot tell)")
 		}
 		return out
 	case cmdExec:

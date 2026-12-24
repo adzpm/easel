@@ -40,12 +40,12 @@ function pageErrors(page: Page): string[] {
 test('a double-click on a block on the canvas focuses its first Content field, selected: typing replaces the text', async ({ page }) => {
   const errors = pageErrors(page);
   await openEditor(page);
-  await dblclickText(page, 'Hello from easel');
+  await dblclickText(page, 'Hello from parfait');
   await expect(layer(page, 'Title')).toHaveAttribute('aria-selected', 'true');
   const field = page.locator('#prop-text');
   await expect(field).toBeFocused();
-  await expect(field).toHaveValue('Hello from easel');
-  expect(await selection(field)).toEqual([0, 'Hello from easel'.length]);
+  await expect(field).toHaveValue('Hello from parfait');
+  expect(await selection(field)).toEqual([0, 'Hello from parfait'.length]);
   await page.keyboard.type('Welcome');
   await expect(field).toHaveValue('Welcome');
   await expect.poll(() => screenText(page)).toContain('Welcome');
@@ -63,7 +63,7 @@ test('a double-click on a block on the canvas focuses its first Content field, s
 
 test('a double-click on another block while a field is focused moves the keyboard to that block', async ({ page }) => {
   await openEditor(page);
-  await dblclickText(page, 'Hello from easel');
+  await dblclickText(page, 'Hello from parfait');
   const field = page.locator('#prop-text');
   await expect(field).toBeFocused();
   await page.keyboard.type('First');
@@ -81,9 +81,9 @@ test('a double-click on another block while a field is focused moves the keyboar
 test('a click, a layer and the arrow keys select a block without taking the keyboard into a field', async ({ page }) => {
   await openEditor(page);
   const field = page.locator('#prop-text');
-  await clickText(page, 'Hello from easel');
+  await clickText(page, 'Hello from parfait');
   await expect(layer(page, 'Title')).toHaveAttribute('aria-selected', 'true');
-  await expect(field).toHaveValue('Hello from easel');
+  await expect(field).toHaveValue('Hello from parfait');
   await expect(field).not.toBeFocused();
   // The arrow keys go to the editor, not to a field: they move the selection.
   await page.keyboard.press('ArrowDown');
@@ -94,7 +94,7 @@ test('a click, a layer and the arrow keys select a block without taking the keyb
   await expect(field).toHaveValue('q quit');
   await expect(field).not.toBeFocused();
   // After a double-click has focused a field, a later click focuses none.
-  await dblclickText(page, 'Hello from easel');
+  await dblclickText(page, 'Hello from parfait');
   await expect(field).toBeFocused();
   await clickText(page, 'Drag blocks in');
   await expect(layer(page, 'Intro')).toHaveAttribute('aria-selected', 'true');

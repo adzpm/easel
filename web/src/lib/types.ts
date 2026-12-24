@@ -1,4 +1,4 @@
-// Types of the easel document and of the core API. They mirror core/doc and
+// Types of the parfait document and of the core API. They mirror core/doc and
 // the JSON the Go core returns.
 
 export type SizeMode = 'hug' | 'fixed' | 'fill';
@@ -11,12 +11,12 @@ export type ListItem = Record<string, string | number | boolean>;
 
 export type PropValue = string | number | boolean | number[] | boolean[] | Size | ListItem[];
 
-export interface EaselNode {
+export interface ParfaitNode {
   id: string;
   kind: string;
   name?: string;
   props?: Record<string, PropValue>;
-  children?: EaselNode[];
+  children?: ParfaitNode[];
   /** A spring that moves one of the block's numbers (core/doc.Motion). */
   motion?: Motion;
 }
@@ -78,8 +78,8 @@ export interface Binding {
 export interface Screen {
   id: string;
   name: string;
-  root: EaselNode;
-  overlays?: EaselNode[];
+  root: ParfaitNode;
+  overlays?: ParfaitNode[];
   keys?: Binding[];
   focus?: string[];
 }
@@ -87,11 +87,11 @@ export interface Screen {
 export interface Component {
   id: string;
   name: string;
-  root: EaselNode;
+  root: ParfaitNode;
 }
 
-export interface EaselDocument {
-  format: 'easel';
+export interface ParfaitDocument {
+  format: 'parfait';
   version: number;
   name: string;
   module?: string;

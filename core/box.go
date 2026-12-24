@@ -3,7 +3,7 @@ package core
 import (
 	"charm.land/lipgloss/v2"
 
-	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/parfait/core/doc"
 )
 
 // inherit carries the colors a node takes from its container when it does

@@ -8,7 +8,7 @@ import { center, drag, layer, layerLabels, openEditor, screenText } from './help
 // and two forms on one screen.
 
 const twoForms = () => ({
-  format: 'easel',
+  format: 'parfait',
   version: 5,
   name: 'Two forms',
   keys: [{ id: 'k_next', keys: ['tab'], action: 'focusNext' }],
@@ -56,7 +56,7 @@ const twoForms = () => ({
 /** The document as this browser keeps it. */
 async function stored(page: Page) {
   await page.waitForTimeout(300);
-  return page.evaluate(() => JSON.parse(localStorage.getItem('easel.document.v1') ?? '{}').doc);
+  return page.evaluate(() => JSON.parse(localStorage.getItem('parfait.document.v1') ?? '{}').doc);
 }
 
 /** The IDs of the fields of a group, as stored. */
@@ -131,7 +131,7 @@ test('a refused edit never says it was made', async ({ page }) => {
   // From here the core refuses every document but the one it has (which
   // the editor loads again to undo the refused edit).
   await page.evaluate(() => {
-    const core = (window as unknown as { easelCore: { load: (s: string) => string } }).easelCore;
+    const core = (window as unknown as { parfaitCore: { load: (s: string) => string } }).parfaitCore;
     const load = core.load.bind(core);
     // The same document, whatever the order of its keys.
     const canon = (v: unknown): string =>
@@ -143,7 +143,7 @@ test('a refused edit never says it was made', async ({ page }) => {
               .map((k) => `${JSON.stringify(k)}:${canon((v as Record<string, unknown>)[k])}`)
               .join(',')}}`
           : JSON.stringify(v);
-    const kept = canon(JSON.parse(localStorage.getItem('easel.document.v1') ?? '{}').doc);
+    const kept = canon(JSON.parse(localStorage.getItem('parfait.document.v1') ?? '{}').doc);
     core.load = (s: string) => (canon(JSON.parse(s)) === kept ? load(s) : JSON.stringify({ error: 'refused by the test' }));
   });
   const success = /Made the component|Detached|Pasted|Cut:|New project|Opened/;
@@ -196,7 +196,7 @@ test('Play: only the form with the keyboard shows a focused field', async ({ pag
 });
 
 const filterDoc = () => ({
-  format: 'easel',
+  format: 'parfait',
   version: 5,
   name: 'Filter',
   screens: [
@@ -290,7 +290,7 @@ test('Markdown edited while the renderer loads shows the edit', async ({ page })
 });
 
 test('a renderer that never says it is ready, or arrives cut short, fails with Retry', async ({ page }) => {
-  await page.addInitScript(() => ((window as unknown as { easelReadyTimeout: number }).easelReadyTimeout = 3000));
+  await page.addInitScript(() => ((window as unknown as { parfaitReadyTimeout: number }).parfaitReadyTimeout = 3000));
   await openEditor(page);
   // Another build under the renderer's name (the core, which never says
   // the renderer is ready), then the renderer cut short.
@@ -299,13 +299,13 @@ test('a renderer that never says it is ready, or arrives cut short, fails with R
     const real = await route.fetch();
     const body = await real.body();
     if (mode === 'cut') return route.fulfill({ response: real, body: body.subarray(0, body.length / 2) });
-    const core = await page.request.get(await page.evaluate(() => (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).find((e) => e.name.includes('/core/easel.'))!.name));
+    const core = await page.request.get(await page.evaluate(() => (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).find((e) => e.name.includes('/core/parfait.'))!.name));
     return route.fulfill({ response: real, body: await core.body() });
   });
   await layer(page, 'App').click();
   await page.locator('[data-kind=markdown]').click();
   await expect(page.getByTestId('markdown-failed')).toContainText('did not start within', { timeout: 20000 });
-  await expect(page.getByRole('alert').filter({ hasText: 'easel was updated' })).toHaveCount(0);
+  await expect(page.getByRole('alert').filter({ hasText: 'parfait was updated' })).toHaveCount(0);
   mode = 'cut';
   await page.getByTestId('markdown-failed').getByRole('button', { name: 'Retry' }).click();
   await expect(page.getByTestId('markdown-failed')).toContainText('did not arrive whole', { timeout: 20000 });
@@ -321,14 +321,14 @@ test('a renderer that never says it is ready, or arrives cut short, fails with R
 test('a core that arrives cut short says so plainly, with Retry and Reload', async ({ page }) => {
   await openEditor(page);
   let cut = true;
-  await page.route('**/core/easel.*.wasm.gz', async (route) => {
+  await page.route('**/core/parfait.*.wasm.gz', async (route) => {
     const real = await route.fetch();
     const body = await real.body();
     return route.fulfill({ response: real, body: cut ? body.subarray(0, body.length / 2) : body });
   });
   await page.reload();
   const alert = page.getByRole('alert');
-  await expect(alert).toContainText('easel could not start: the easel core did not arrive whole');
+  await expect(alert).toContainText('parfait could not start: the parfait core did not arrive whole');
   await expect(alert).not.toContainText('WebAssembly');
   await expect(alert.getByRole('button', { name: 'Reload' })).toBeVisible();
   cut = false;
@@ -338,7 +338,7 @@ test('a core that arrives cut short says so plainly, with Retry and Reload', asy
 
 test('every refused drop says why: a field onto the root row, a group onto a viewport, a field onto a text', async ({ page }) => {
   await openEditor(page, {
-    format: 'easel',
+    format: 'parfait',
     version: 5,
     name: 'Drops',
     screens: [

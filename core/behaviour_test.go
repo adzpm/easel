@@ -11,7 +11,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/parfait/core/doc"
 )
 
 // keys turns keystrokes into key events.
@@ -149,7 +149,7 @@ func TestBehaviourMembers(t *testing.T) {
 // TestQuitFallback: a program can always be left with ctrl+c, unless a
 // binding takes ctrl+c on the screen shown.
 func TestQuitFallback(t *testing.T) {
-	none := mustDoc(t, `{"format":"easel","version":2,"name":"t","screens":[
+	none := mustDoc(t, `{"format":"parfait","version":2,"name":"t","screens":[
 		{"id":"a","name":"A","root":{"id":"r","kind":"container","children":[{"id":"i","kind":"textinput"}]}},
 		{"id":"b","name":"B","root":{"id":"r2","kind":"text"},
 		 "keys":[{"id":"k1","name":"Copy","keys":["ctrl+c"],"action":"none"},{"id":"k2","name":"A","keys":["a"],"action":"screen","target":"a"}]}]}`)
@@ -174,7 +174,7 @@ func TestQuitFallback(t *testing.T) {
 // TestFocusFollowsOverlays: focus never lands in a hidden overlay; showing
 // one gives it the keyboard; hiding it passes the keyboard on.
 func TestFocusFollowsOverlays(t *testing.T) {
-	d := mustDoc(t, `{"format":"easel","version":2,"name":"t","keys":[{"id":"kq","name":"Quit","keys":["q"],"action":"quit"},
+	d := mustDoc(t, `{"format":"parfait","version":2,"name":"t","keys":[{"id":"kq","name":"Quit","keys":["q"],"action":"quit"},
 		{"id":"kt","name":"Next","keys":["tab"],"action":"focusNext"}],"screens":[
 		{"id":"s","name":"S","keys":[{"id":"ko","name":"Ask","keys":["ctrl+o"],"action":"overlay","target":"o"}],
 		 "focus":["o/x","i"],
@@ -206,7 +206,7 @@ func TestFocusFollowsOverlays(t *testing.T) {
 }
 
 func TestNormalizeDropsDeadFocusPaths(t *testing.T) {
-	d := mustDoc(t, `{"format":"easel","version":2,"name":"t","screens":[
+	d := mustDoc(t, `{"format":"parfait","version":2,"name":"t","screens":[
 		{"id":"s","name":"S","focus":["i","gone","c1/x","c1/zz","i","t"],
 		 "root":{"id":"r","kind":"container","children":[{"id":"i","kind":"textinput"},{"id":"t","kind":"text"},{"id":"c1","kind":"instance","props":{"component":"c"}}]}}],
 		"components":[{"id":"c","name":"C","root":{"id":"x","kind":"textinput"}}]}`)
@@ -241,7 +241,7 @@ func TestShowingTheCurrentScreenKeepsTheHistory(t *testing.T) {
 // it even when the widget inside also uses that key (ctrl+t transposes in
 // a text area).
 func TestOverlayGivesTheKeyboardBack(t *testing.T) {
-	d := mustDoc(t, `{"format":"easel","version":2,"name":"t","keys":[{"id":"kn","name":"Next","keys":["tab"],"action":"focusNext"}],"screens":[
+	d := mustDoc(t, `{"format":"parfait","version":2,"name":"t","keys":[{"id":"kn","name":"Next","keys":["tab"],"action":"focusNext"}],"screens":[
 		{"id":"s","name":"S","keys":[{"id":"ko","name":"Note","keys":["ctrl+t"],"action":"overlay","target":"o"}],
 		 "root":{"id":"r","kind":"container","children":[{"id":"a","kind":"textinput","name":"A"},{"id":"b","kind":"textinput","name":"B"},{"id":"c","kind":"textinput","name":"C"}]},
 		 "overlays":[{"id":"o","kind":"container","props":{"hidden":true,"border":"rounded"},"children":[{"id":"x","kind":"textarea","name":"X","props":{"width":{"mode":"fixed","value":20}}}]}]}]}`)
@@ -272,7 +272,7 @@ func TestOverlayGivesTheKeyboardBack(t *testing.T) {
 // completes with a stale suggestion.
 func TestStaleSuggestionsAfterPaste(t *testing.T) {
 	input := func(sugg string) *doc.Document {
-		return mustDoc(t, `{"format":"easel","version":2,"name":"t","screens":[
+		return mustDoc(t, `{"format":"parfait","version":2,"name":"t","screens":[
 			{"id":"s","name":"S","root":{"id":"i","kind":"textinput","props":{"suggestions":[{"text":"`+sugg+`"}]}}}]}`)
 	}
 	value := func(app *App) string {
@@ -307,8 +307,8 @@ func TestCrashesAreFaithful(t *testing.T) {
 		update:   func(t *T, msg tea.Msg) (cmd tea.Cmd) { *t, cmd = t.Update(msg); return cmd },
 		after: func(Props) []op[T] {
 			return []op[T]{{
-				code:  "if \x00.ID() >= 0 {\npanic(\"easel test: this widget panics\")\n}",
-				apply: func(*T) { panic("easel test: this widget panics") },
+				code:  "if \x00.ID() >= 0 {\npanic(\"parfait test: this widget panics\")\n}",
+				apply: func(*T) { panic("parfait test: this widget panics") },
 			}}
 		},
 		view: func(*Leaf) (string, func(*T) string) { return "\x00.View()", func(t *T) string { return t.View() } },
@@ -321,7 +321,7 @@ func TestCrashesAreFaithful(t *testing.T) {
 	reg.Register(&Kind{Name: "bomb", Label: "Bomb", Category: "Test", Word: "bomb", Props: sizeProps(Hug, Hug),
 		Widget: &Widget{Package: "charm.land/bubbles/v2/spinner", Type: "spinner.Model", impl: bomb}})
 	registerInstance(reg)
-	d := mustDoc(t, `{"format":"easel","version":2,"name":"t","screens":[
+	d := mustDoc(t, `{"format":"parfait","version":2,"name":"t","screens":[
 		{"id":"s","name":"S","root":{"id":"r","kind":"container","children":[{"id":"b","kind":"text"}]}}]}`)
 	d.Screens[0].Root.Children = append(d.Screens[0].Root.Children, &doc.Node{ID: "x", Kind: "bomb"})
 	events := seq(resize(20, 3), keys("a"), []Event{{Type: "paste", Text: "p"}}, []Event{{Type: "tick"}}, resize(30, 4))
@@ -335,7 +335,7 @@ func TestCrashesAreFaithful(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if app.Crash != "easel test: this widget panics" {
+	if app.Crash != "parfait test: this widget panics" {
 		t.Fatalf("crash %q", app.Crash)
 	}
 	if testing.Short() {

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/parfait/core/doc"
 )
 
 // holesKnown are the widget kinds whose own drawing still leaves cells with

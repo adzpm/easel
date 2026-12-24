@@ -6,7 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/adzpm/easel/core/doc"
+	"github.com/adzpm/parfait/core/doc"
 )
 
 func TestParseKey(t *testing.T) {
@@ -61,7 +61,7 @@ func TestParseKey(t *testing.T) {
 }
 
 func TestBindingKeysAreChecked(t *testing.T) {
-	base := `{"format":"easel","version":2,"name":"t","keys":[{"id":"k1","name":"Quit","keys":["q"],"action":"quit"}],
+	base := `{"format":"parfait","version":2,"name":"t","keys":[{"id":"k1","name":"Quit","keys":["q"],"action":"quit"}],
 	"screens":[{"id":"s","name":"S","root":{"id":"r","kind":"text"},"keys":[%s]}]}`
 	cases := map[string]string{
 		`{"id":"k2","keys":["q"],"action":"none"}`:                        "already uses",

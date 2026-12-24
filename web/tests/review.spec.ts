@@ -13,7 +13,7 @@ type Node = { id: string; kind: string; name?: string; props?: Record<string, un
 /** A document of one screen whose column holds the given blocks. */
 function docOf(children: Node[], extra: Record<string, unknown> = {}, screenExtra: Record<string, unknown> = {}) {
   return {
-    format: 'easel',
+    format: 'parfait',
     version: 3,
     name: 'Review',
     screens: [
@@ -290,7 +290,7 @@ test('a binding tells a stopwatch to start and stop, in Play and in an export th
   await page.getByRole('button', { name: 'Export Go' }).click();
   await expect(page.getByTestId('code')).toBeVisible();
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download .zip' }).click()]);
-  const dir = mkdtempSync(join(tmpdir(), 'easel-verb-'));
+  const dir = mkdtempSync(join(tmpdir(), 'parfait-verb-'));
   const zipPath = join(dir, 'export.zip');
   await download.saveAs(zipPath);
   execFileSync('unzip', ['-q', zipPath, '-d', dir]);
