@@ -14,9 +14,10 @@ FROM --platform=$BUILDPLATFORM node:26.15.1-alpine3.25@sha256:5f34ae846dc28d3666
 COPY --from=go /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:$PATH \
     GOTOOLCHAIN=local
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
 WORKDIR /src
-COPY web/package.json web/package-lock.json web/
-RUN cd web && npm ci --no-audit --no-fund
 COPY go.mod go.sum ./
 RUN go mod download
 COPY core core
@@ -27,7 +28,8 @@ COPY web web
 # The commit, which the core reports as its version (there is no .git here
 # for web/scripts/build-wasm.mjs to read it from); "dev" when it is not set.
 ARG PARFAIT_VERSION
-RUN cd web && npm run wasm && npm run build
+WORKDIR /src/web
+RUN npm run wasm && npm run build
 
 # The server: the standard library only, cross-compiled on the build machine,
 # so no stage of the image runs under emulation.
