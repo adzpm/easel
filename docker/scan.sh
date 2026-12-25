@@ -10,19 +10,32 @@ set -euo pipefail
 
 archive=${1:?usage: docker/scan.sh <image archive>}
 
-# Trivy reads an OCI layout from a directory, not from the archive.
-layout=$(mktemp -d)
-report=$(mktemp)
-trap 'rm -rf "$layout" "$report"' EXIT
-tar -xf "$archive" -C "$layout"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/layout"
+tar -xf "$archive" -C "$work/layout"
+
+# The archive's index.json names one image index, which lists a manifest per
+# platform. Trivy scans the first image of a layout whatever --platform says,
+# so each platform gets a layout of its own: the same blobs, an index.json
+# that names only that platform's manifest.
+index=$(jq -r '.manifests | if length == 1 and .[0].mediaType == "application/vnd.oci.image.index.v1+json"
+  then .[0].digest else error("index.json does not name one image index") end' "$work/layout/index.json")
 
 for platform in linux/amd64 linux/arm64; do
   echo "== $platform"
-  trivy image --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 \
-    --platform "$platform" --input "$layout"
-  trivy image --quiet --scanners vuln --platform "$platform" --input "$layout" \
-    --format json --output "$report"
-  scanned=$(jq -r '.Metadata.ImageConfig | "\(.os)/\(.architecture)"' "$report")
+  dir="$work/${platform//\//-}"
+  mkdir "$dir"
+  ln -s "$work/layout/blobs" "$dir/blobs"
+  cp "$work/layout/oci-layout" "$dir/"
+  jq --arg os "${platform%/*}" --arg arch "${platform#*/}" '
+    [.manifests[] | select(.platform.os == $os and .platform.architecture == $arch)]
+    | if length == 1 then {schemaVersion: 2, manifests: .} else error("\(length) manifests for \($os)/\($arch)") end
+  ' "$work/layout/blobs/${index/://}" > "$dir/index.json"
+
+  trivy image --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 --input "$dir"
+  trivy image --quiet --scanners vuln --input "$dir" --format json --output "$work/report.json"
+  scanned=$(jq -r '.Metadata.ImageConfig | "\(.os)/\(.architecture)"' "$work/report.json")
   if [ "$scanned" != "$platform" ]; then
     echo "asked Trivy for $platform, it scanned $scanned" >&2
     exit 1
