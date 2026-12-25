@@ -108,8 +108,9 @@ func newSite(dir string, log *slog.Logger) (*site, error) {
 //     .js, whose hex is the start of the SHA-256 of the file. It is checked
 //     here; a file with that shape whose content does not match fails.
 //
-// Without a manifest the site does not start: a build that lost it would
-// otherwise serve its scripts no-cache without anyone noticing.
+// Without a manifest, or with one that lists nothing, the site does not
+// start: a build that lost it would otherwise serve its scripts no-cache
+// without anyone noticing.
 const viteManifest = ".vite/manifest.json"
 
 // viteName reports whether name is assets/<stem>-<8 hash characters><ext>.
@@ -148,6 +149,12 @@ func (s *site) hashedFiles() ([]string, error) {
 
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		return nil, fmt.Errorf("%s: %w", viteManifest, err)
+	}
+
+	// A build always has the entry of index.html: an empty or null manifest
+	// is a broken build, not one that hashed nothing.
+	if len(manifest) == 0 {
+		return nil, fmt.Errorf("%s lists nothing", viteManifest)
 	}
 
 	set := map[string]bool{}

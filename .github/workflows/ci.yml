@@ -467,6 +467,12 @@ jobs:
           SMOKE_URL: http://127.0.0.1:8080/
           SMOKE_SHA: ${{ github.sha }}
         run: docker/run-check.sh parfait:ci bash -c 'cd web && npx playwright test -c playwright.smoke.config.ts'
+      # As the release's push job runs it: with no network at all, the
+      # checks from inside the container's network namespace.
+      - name: Run and check the image without network
+        env:
+          NETWORK: none
+        run: docker/run-check.sh parfait:ci
       - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
           version: v0.77.0

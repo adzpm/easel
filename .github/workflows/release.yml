@@ -127,10 +127,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: PARFAIT_VERSION=${{ github.sha }}
 
-      - name: Scan the image, each platform (fixable HIGH/CRITICAL)
-        run: docker/scan.sh "$RUNNER_TEMP/image/parfait.oci.tar"
-
-      - name: The scanned archive's checksum and index digest
+      - name: The archive's checksum and index digest, as built
         id: digest
         run: |
           sha256=$(sha256sum "$RUNNER_TEMP/image/parfait.oci.tar" | cut -d' ' -f1)
@@ -138,6 +135,9 @@ jobs:
           echo "archive sha256 $sha256, image index $digest"
           echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Scan the image, each platform (fixable HIGH/CRITICAL)
+        run: docker/scan.sh "$RUNNER_TEMP/image/parfait.oci.tar"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -148,9 +148,9 @@ jobs:
 
   # The only job with the registry credentials, and only from the login on.
   # It builds nothing: it checks that the archive it downloaded is the one
-  # the scan job scanned (by the scan job's outputs), runs that archive's
-  # linux/amd64 image and checks it before the login, then pushes the
-  # archive as it is. It runs only when every CI job ran and passed.
+  # the scan job built and scanned (by the scan job's outputs), runs that
+  # archive's linux/amd64 image without network and checks it before the
+  # login, then pushes the archive as it is. It runs only when every CI job ran and passed.
   image:
     name: Push the image
     needs: [tests, scan]
@@ -176,12 +176,17 @@ jobs:
           test -n "$WANT"
           test "$got" = "$WANT"
 
-      # The archive that is pushed, run as the cluster runs it, before any
-      # credential is in the job.
+      # The archive that is pushed, run as the cluster runs it and with no
+      # network at all, before the login: no step up to here is given the
+      # registry secrets and none is on disk yet. The job's GITHUB_TOKEN
+      # (contents: read) exists all along, as in every job; checkout does
+      # not keep it.
       - name: Load the archive's linux/amd64 image
         run: docker/load.sh "$RUNNER_TEMP/image/parfait.oci.tar" parfait:release
 
-      - name: Run and check the image
+      - name: Run and check the image, without network
+        env:
+          NETWORK: none
         run: docker/run-check.sh parfait:release
 
       - name: Log in to registry.adz.pm

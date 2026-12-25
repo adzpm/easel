@@ -81,8 +81,15 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
+// minimalManifest is the manifest of a build of one script.
+const minimalManifest = `{"index.html": {"file": "assets/index-AAAAAAAA.js", "name": "index", "isEntry": true}}`
+
 // minimalSite is the least a site starts with.
-var minimalSite = map[string]string{"index.html": "<!doctype html>", ".vite/manifest.json": "{}"}
+var minimalSite = map[string]string{
+	"index.html":               "<!doctype html>",
+	".vite/manifest.json":      minimalManifest,
+	"assets/index-AAAAAAAA.js": "",
+}
 
 func newTestSite(t *testing.T) (*site, string) {
 	t.Helper()
@@ -401,6 +408,10 @@ func TestHashedFilesRefused(t *testing.T) {
 	for name, files := range map[string]map[string]string{
 		"no manifest":                 {"index.html": "x"},
 		"a manifest that is not JSON": {"index.html": "x", ".vite/manifest.json": "{"},
+		"an empty manifest file":      {"index.html": "x", ".vite/manifest.json": ""},
+		"a manifest of no entries":    {"index.html": "x", ".vite/manifest.json": "{}"},
+		"a null manifest":             {"index.html": "x", ".vite/manifest.json": "null"},
+		"a manifest that is a list":   {"index.html": "x", ".vite/manifest.json": "[]"},
 		// Vite configured with [name].[ext]: the name looks hashed but is the source's.
 		"a manifest file named as its source": {
 			"index.html": "x", ".vite/manifest.json": `{"src/my-background.png": {"file": "assets/my-background.png", "src": "src/my-background.png"}}`,
@@ -424,7 +435,8 @@ func TestHashedFilesRefused(t *testing.T) {
 			"assets/index-Edr7ym4x.js": "x", "assets/logo.svg": "x",
 		},
 		"a core file whose name is not its hash": {
-			"index.html": "x", ".vite/manifest.json": "{}", "core/parfait.0123456789abcdef.wasm.gz": "x",
+			"index.html": "x", ".vite/manifest.json": minimalManifest, "assets/index-AAAAAAAA.js": "",
+			"core/parfait.0123456789abcdef.wasm.gz": "x",
 		},
 	} {
 		dir := t.TempDir()
@@ -587,7 +599,7 @@ func TestStartNeedsIndex(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	dir := t.TempDir()
 
-	writeFiles(t, dir, map[string]string{".vite/manifest.json": "{}"})
+	writeFiles(t, dir, map[string]string{".vite/manifest.json": minimalManifest, "assets/index-AAAAAAAA.js": ""})
 
 	if _, err := newSite(dir, log); err == nil {
 		t.Fatal("newSite without index.html: no error")
