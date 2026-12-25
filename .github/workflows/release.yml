@@ -114,15 +114,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: PARFAIT_VERSION=${{ github.sha }}
 
-      # Trivy reads an OCI layout from a directory, not from the archive.
       - name: Scan the image, each platform (fixable HIGH/CRITICAL)
-        run: |
-          mkdir "$RUNNER_TEMP/layout"
-          tar -xf "$RUNNER_TEMP/image/parfait.oci.tar" -C "$RUNNER_TEMP/layout"
-          for platform in linux/amd64 linux/arm64; do
-            trivy image --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 \
-              --platform "$platform" --input "$RUNNER_TEMP/layout"
-          done
+        run: docker/scan.sh "$RUNNER_TEMP/image/parfait.oci.tar"
 
       - name: Checksum of the scanned archive
         working-directory: ${{ runner.temp }}/image

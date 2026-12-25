@@ -474,15 +474,8 @@ jobs:
         with:
           version: v0.77.0
           cache: true
-      # Trivy reads an OCI layout from a directory, not from the archive.
       - name: Trivy scan of the archive, each platform (fixable HIGH/CRITICAL)
-        run: |
-          mkdir "$RUNNER_TEMP/layout"
-          tar -xf "$RUNNER_TEMP/parfait.oci.tar" -C "$RUNNER_TEMP/layout"
-          for platform in linux/amd64 linux/arm64; do
-            trivy image --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 \
-              --platform "$platform" --input "$RUNNER_TEMP/layout"
-          done
+        run: docker/scan.sh "$RUNNER_TEMP/parfait.oci.tar"
       # docker/push.sh as the release runs it, to a registry on the runner:
       # the pushed index must have the archive's digest and both platforms.
       - name: Push the archive to a local registry
