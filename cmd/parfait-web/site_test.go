@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -9,31 +12,64 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
 )
 
-// The names of a real build (web/dist after npm run wasm and npm run build).
+// The core's files are named after the SHA-256 of their content, as
+// web/scripts/build-wasm.mjs names them.
+func coreName(base, ext, content string) string {
+	sum := sha256.Sum256([]byte(content))
+
+	return "core/" + base + "." + hex.EncodeToString(sum[:8]) + ext
+}
+
+var (
+	coreWasm    = coreName("parfait", ".wasm.gz", "\x1f\x8bcore")
+	glamourWasm = coreName("glamour", ".wasm.gz", "\x1f\x8bglamour")
+	coreExec    = coreName("wasm_exec", ".js", "'use strict';")
+)
+
+// The manifest of the build below: what Vite hashed.
+const testManifest = `{
+  "index.html": {
+    "file": "assets/index-Edr7ym4x.js",
+    "name": "index",
+    "src": "index.html",
+    "isEntry": true,
+    "css": ["assets/index-BD08pyfA.css"],
+    "assets": ["assets/JetBrainsMono-Regular-BQaDgvhP.woff2", "assets/JetBrainsMono-BoldItalic-1xQg2cDl.woff2"]
+  },
+  "src/fonts/JetBrainsMono-Regular.woff2": {"file": "assets/JetBrainsMono-Regular-BQaDgvhP.woff2", "src": "src/fonts/JetBrainsMono-Regular.woff2"},
+  "src/fonts/JetBrainsMono-BoldItalic.woff2": {"file": "assets/JetBrainsMono-BoldItalic-1xQg2cDl.woff2", "src": "src/fonts/JetBrainsMono-BoldItalic.woff2"}
+}`
+
+// The files of a build like web/dist after npm run wasm and npm run build,
+// with a file copied from public/ into assets/ that is not hashed.
 var builtFiles = map[string]string{
 	"index.html":                                     "<!doctype html><title>parfait</title>",
+	".vite/manifest.json":                            testManifest,
 	"assets/index-Edr7ym4x.js":                       "console.log('editor')",
 	"assets/index-BD08pyfA.css":                      "body{}",
 	"assets/JetBrainsMono-Regular-BQaDgvhP.woff2":    "wOF2",
 	"assets/JetBrainsMono-BoldItalic-1xQg2cDl.woff2": "wOF2",
-	"core/parfait.fb4075cb3332f1e7.wasm.gz":          "\x1f\x8bcore",
-	"core/glamour.2f50ced4a96e8e87.wasm.gz":          "\x1f\x8bglamour",
-	"core/wasm_exec.0c949f4996f9a896.js":             "'use strict';",
+	"assets/my-background.png":                       "\x89PNG",
+	coreWasm:                                         "\x1f\x8bcore",
+	glamourWasm:                                      "\x1f\x8bglamour",
+	coreExec:                                         "'use strict';",
+	"core/parfait.0000000000000000.txt":              "not the core's",
 	"fonts/OFL.txt":                                  "SIL Open Font License",
 	".hidden":                                        "secret",
 	"assets/.env":                                    "secret",
 }
 
-func newTestSite(t *testing.T) (*site, string) {
+// writeFiles writes files (name: content) under dir.
+func writeFiles(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
 
-	dir := t.TempDir()
-	for name, body := range builtFiles {
+	for name, body := range files {
 		p := filepath.Join(dir, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -43,6 +79,16 @@ func newTestSite(t *testing.T) (*site, string) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// minimalSite is the least a site starts with.
+var minimalSite = map[string]string{"index.html": "<!doctype html>", ".vite/manifest.json": "{}"}
+
+func newTestSite(t *testing.T) (*site, string) {
+	t.Helper()
+
+	dir := t.TempDir()
+	writeFiles(t, dir, builtFiles)
 
 	s, err := newSite(dir, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
@@ -88,10 +134,13 @@ func TestFiles(t *testing.T) {
 		{"/assets/index-Edr7ym4x.js", "assets/index-Edr7ym4x.js", "text/javascript; charset=utf-8", immutable},
 		{"/assets/index-BD08pyfA.css", "assets/index-BD08pyfA.css", "text/css; charset=utf-8", immutable},
 		{"/assets/JetBrainsMono-BoldItalic-1xQg2cDl.woff2", "assets/JetBrainsMono-BoldItalic-1xQg2cDl.woff2", "font/woff2", immutable},
-		{"/core/parfait.fb4075cb3332f1e7.wasm.gz", "core/parfait.fb4075cb3332f1e7.wasm.gz", "application/gzip", immutable},
-		{"/core/glamour.2f50ced4a96e8e87.wasm.gz", "core/glamour.2f50ced4a96e8e87.wasm.gz", "application/gzip", immutable},
-		{"/core/wasm_exec.0c949f4996f9a896.js", "core/wasm_exec.0c949f4996f9a896.js", "text/javascript; charset=utf-8", immutable},
+		{"/" + coreWasm, coreWasm, "application/gzip", immutable},
+		{"/" + glamourWasm, glamourWasm, "application/gzip", immutable},
+		{"/" + coreExec, coreExec, "text/javascript; charset=utf-8", immutable},
 		{"/fonts/OFL.txt", "fonts/OFL.txt", "text/plain; charset=utf-8", noCache},
+		// copied from public/, not hashed, though the name looks it
+		{"/assets/my-background.png", "assets/my-background.png", "image/png", noCache},
+		{"/core/parfait.0000000000000000.txt", "core/parfait.0000000000000000.txt", "text/plain; charset=utf-8", noCache},
 	} {
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
 			rec := do(s, method, tc.target)
@@ -316,45 +365,94 @@ func TestETagFollowsContent(t *testing.T) {
 	}
 }
 
-func TestCacheControl(t *testing.T) {
-	for p, want := range map[string]string{
-		"/assets/index-Edr7ym4x.js":                       immutable,
-		"/assets/index-BD08pyfA.css":                      immutable,
-		"/assets/JetBrainsMono-Bold-D4WEaHbo.woff2":       immutable,
-		"/assets/JetBrainsMono-BoldItalic-1xQg2cDl.woff2": immutable,
-		"/assets/a-b_c-x-Y_z-1234.js":                     immutable, // - and _ are hash characters too
-		"/core/parfait.fb4075cb3332f1e7.wasm.gz":          immutable,
-		"/core/glamour.2f50ced4a96e8e87.wasm.gz":          immutable,
-		"/core/wasm_exec.0c949f4996f9a896.js":             immutable,
-		"/":                                               noCache,
-		"/index.html":                                     noCache,
-		"/fonts/OFL.txt":                                  noCache,
-		"/assets/index.js":                                noCache, // no hash
-		"/assets/index-short.js":                          noCache,
-		"/assets/sub/index-Edr7ym4x.js":                   noCache,
-		"/assets/index-Edr7ym4x.html":                     noCache,
-		"/core/parfait.missing.wasm.gz":                   noCache, // the editor's name when the core was not built
-		"/core/parfait.fb4075cb3332f1e7.wasm":             noCache,
-		"/core/parfait.FB4075CB3332F1E7.wasm.gz":          noCache,
-		"/core/wasm_exec.js":                              noCache,
-		"/x/core/wasm_exec.0c949f4996f9a896.js":           noCache,
+// The immutable files are exactly those the build hashed.
+func TestHashedFiles(t *testing.T) {
+	s, _ := newTestSite(t)
+
+	want := []string{
+		"/assets/JetBrainsMono-BoldItalic-1xQg2cDl.woff2",
+		"/assets/JetBrainsMono-Regular-BQaDgvhP.woff2",
+		"/assets/index-BD08pyfA.css",
+		"/assets/index-Edr7ym4x.js",
+		"/" + coreWasm, "/" + coreExec, "/" + glamourWasm,
+	}
+	sort.Strings(want)
+
+	var out, errs bytes.Buffer
+	if err := run(context.Background(), []string{"hashed", "-root", s.root.Name()}, &out, &errs); err != nil {
+		t.Fatalf("hashed: %v (%s)", err, errs.String())
+	}
+
+	if got := strings.Fields(out.String()); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("hashed files:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	for _, p := range []string{"/", "/index.html", "/fonts/OFL.txt", "/assets/my-background.png", "/.vite/manifest.json", "/assets/nope-AAAAAAAA.js"} {
+		if got := s.cacheControl(p); got != noCache {
+			t.Errorf("cacheControl(%q) = %q, want no-cache", p, got)
+		}
+	}
+}
+
+// A build whose hashes do not hold does not start.
+func TestHashedFilesRefused(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	for name, files := range map[string]map[string]string{
+		"no manifest":                 {"index.html": "x"},
+		"a manifest that is not JSON": {"index.html": "x", ".vite/manifest.json": "{"},
+		// Vite configured with [name].[ext]: the name looks hashed but is the source's.
+		"a manifest file named as its source": {
+			"index.html": "x", ".vite/manifest.json": `{"src/my-background.png": {"file": "assets/my-background.png", "src": "src/my-background.png"}}`,
+			"assets/my-background.png": "x",
+		},
+		"a manifest entry without name or source": {
+			"index.html": "x", ".vite/manifest.json": `{"a": {"file": "assets/x-AAAAAAAA.js"}}`, "assets/x-AAAAAAAA.js": "x",
+		},
+		"a manifest file outside assets/": {
+			"index.html": "x", ".vite/manifest.json": `{"a": {"file": "index-Edr7ym4x.js", "name": "index"}}`, "index-Edr7ym4x.js": "x",
+		},
+		"a manifest file that is missing": {
+			"index.html": "x", ".vite/manifest.json": `{"a": {"file": "assets/index-Edr7ym4x.js", "name": "index"}}`,
+		},
+		"a style named otherwise": {
+			"index.html": "x", ".vite/manifest.json": `{"a": {"file": "assets/index-Edr7ym4x.js", "name": "index", "css": ["assets/style.css"]}}`,
+			"assets/index-Edr7ym4x.js": "x", "assets/style.css": "x",
+		},
+		"an asset that is no entry of its own": {
+			"index.html": "x", ".vite/manifest.json": `{"a": {"file": "assets/index-Edr7ym4x.js", "name": "index", "assets": ["assets/logo.svg"]}}`,
+			"assets/index-Edr7ym4x.js": "x", "assets/logo.svg": "x",
+		},
+		"a core file whose name is not its hash": {
+			"index.html": "x", ".vite/manifest.json": "{}", "core/parfait.0123456789abcdef.wasm.gz": "x",
+		},
 	} {
-		if got := cacheControl(p); got != want {
-			t.Errorf("cacheControl(%q) = %q, want %q", p, got, want)
+		dir := t.TempDir()
+		writeFiles(t, dir, files)
+
+		if s, err := newSite(dir, log); err == nil {
+			_ = s.Close()
+			t.Errorf("%s: the site started", name)
 		}
 	}
 }
 
 // The real build, when there is one (npm run wasm && npm run build in web/):
-// every file under assets/ and core/ has a hashed name, and nothing else does.
+// today every file under assets/ and core/ is hashed, and nothing else is.
 func TestCacheControlOfTheBuild(t *testing.T) {
 	dist := filepath.Join("..", "..", "web", "dist")
 	if _, err := os.Stat(filepath.Join(dist, "index.html")); err != nil {
 		t.Skip("no build in web/dist")
 	}
 
+	s, err := newSite(dist, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+
 	n := 0
-	err := filepath.WalkDir(dist, func(p string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(dist, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -365,13 +463,16 @@ func TestCacheControlOfTheBuild(t *testing.T) {
 		}
 
 		name := "/" + filepath.ToSlash(rel)
-		want := noCache
+		if strings.HasPrefix(name, "/.vite/") {
+			return nil // not served
+		}
 
+		want := noCache
 		if strings.HasPrefix(name, "/assets/") || strings.HasPrefix(name, "/core/") {
 			want = immutable
 		}
 
-		if got := cacheControl(name); got != want {
+		if got := s.cacheControl(name); got != want {
 			t.Errorf("cacheControl(%q) = %q, want %q", name, got, want)
 		}
 
@@ -456,7 +557,7 @@ func TestUnreadable(t *testing.T) {
 
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, "core"), 0o755) })
 
-	for _, target := range []string{"/fonts/OFL.txt?token=query-secret", "/core/wasm_exec.0c949f4996f9a896.js"} {
+	for _, target := range []string{"/fonts/OFL.txt?token=query-secret", "/" + coreExec} {
 		rec := do(s, http.MethodGet, target, "Authorization", "header-secret")
 		if rec.Code != http.StatusInternalServerError {
 			t.Errorf("%s: status %d, want 500", target, rec.Code)
@@ -470,7 +571,7 @@ func TestUnreadable(t *testing.T) {
 	}
 
 	out := log.String()
-	for _, want := range []string{"file=fonts/OFL.txt", "file=core/wasm_exec.0c949f4996f9a896.js", "permission denied"} {
+	for _, want := range []string{"file=fonts/OFL.txt", "file=" + coreExec, "permission denied"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log %q: no %q", out, want)
 		}
@@ -485,6 +586,8 @@ func TestUnreadable(t *testing.T) {
 func TestStartNeedsIndex(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	dir := t.TempDir()
+
+	writeFiles(t, dir, map[string]string{".vite/manifest.json": "{}"})
 
 	if _, err := newSite(dir, log); err == nil {
 		t.Fatal("newSite without index.html: no error")

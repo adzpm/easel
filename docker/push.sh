@@ -1,22 +1,29 @@
 #!/usr/bin/env bash
 # Pushes an image archive as it is: the OCI archive of the image index that
 # the release workflow built and scanned, copied with every platform to REF
-# without a rebuild. Prints the digest of what it pushed, and fails unless it
-# is the digest the archive holds.
+# without a rebuild. Refuses an archive whose index is not DIGEST, fails
+# unless what it pushed is DIGEST, and prints it.
 #
-#   docker/push.sh <archive> <registry/repository:tag> [skopeo copy options...]
+#   docker/push.sh <archive> <registry/repository:tag> <digest> [skopeo copy options...]
 #
-# The release runs it against registry.adz.pm; CI runs it against a registry
-# on the runner (.github/workflows/ci.yml, release.yml).
+# The release runs it against registry.adz.pm, with the digest the scan job
+# reported as a job output; CI runs it against a registry on the runner
+# (.github/workflows/ci.yml, release.yml).
 set -euo pipefail
 
-archive=${1:?usage: docker/push.sh <archive> <ref> [skopeo copy options...]}
-ref=${2:?usage: docker/push.sh <archive> <ref> [skopeo copy options...]}
-shift 2
+usage='usage: docker/push.sh <archive> <ref> <digest> [skopeo copy options...]'
+archive=${1:?$usage}
+ref=${2:?$usage}
+want=${3:?$usage}
+shift 3
 
-want=$(tar -xOf "$archive" index.json | jq -r '
+held=$(tar -xOf "$archive" index.json | jq -r '
   if (.manifests | length) == 1 then .manifests[0].digest
   else error("index.json holds \(.manifests | length) manifests, not one") end')
+if [ "$held" != "$want" ]; then
+  echo "the archive holds $held, not $want" >&2
+  exit 1
+fi
 
 digestfile=$(mktemp)
 trap 'rm -f "$digestfile"' EXIT
@@ -27,7 +34,7 @@ skopeo copy --all --preserve-digests --digestfile "$digestfile" "$@" \
 
 got=$(cat "$digestfile")
 if [ "$got" != "$want" ]; then
-  echo "pushed $got, but the archive holds $want" >&2
+  echo "pushed $got, not $want" >&2
   exit 1
 fi
 

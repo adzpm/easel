@@ -9,16 +9,20 @@ on:
 # registry.adz.pm/adzpm/parfait:X.Y.Z, and only that tag: no latest, no X.Y
 # or X. The deployment pins X.Y.Z with the digest the push job prints in its
 # summary. In order: the tag is checked (vX.Y.Z, on main); CI runs on the
-# commit (ci.yml, all of it); the image is built once for linux/amd64 and
-# linux/arm64 into an OCI archive, which Trivy scans; that same archive is
-# pushed, as the registry user in the repository secrets REGISTRY_USERNAME
-# and REGISTRY_PASSWORD. X.Y.Z is write-once on the registry: a release run
-# again after its push fails there, so a new version needs a new tag.
+# commit (ci.yml, every job of it, none skipped); the image is built once for
+# linux/amd64 and linux/arm64 into an OCI archive, which Trivy scans; that
+# same archive is run and checked, then pushed, as the registry user in the
+# repository secrets REGISTRY_USERNAME and REGISTRY_PASSWORD. X.Y.Z is
+# write-once on the registry: a release run again after its push fails
+# there, so a new version needs a new tag.
 
 permissions:
   contents: read
 
-# One release at a time, whatever the tag; none is cancelled.
+# One release runs at a time, whatever the tag, and a running one is never
+# cancelled. GitHub keeps only one waiting behind it, though: a newer tag
+# replaces (cancels) a release that is still waiting, which then has to be
+# run again by hand.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -52,13 +56,17 @@ jobs:
           echo "$GITHUB_REF_NAME is $GITHUB_SHA, on main"
 
   # Every CI job on the tagged commit, image job included (it runs the image,
-  # checks it and smoke-tests it). No secrets.
+  # checks it and smoke-tests it), whatever the commit changed: with all,
+  # none is skipped, and the output ran is "true" only when each ran and
+  # passed. No secrets.
   tests:
     name: CI
     needs: [verify]
     # The workspace-relative form: actionlint (1.7.12) does not read the
     # self-repository form ($/) yet.
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
+    with:
+      all: true
 
   # The image, built once, and the Trivy gate on the sources and on each
   # platform of that build. No secrets, no layer cache from any other run.
@@ -67,6 +75,11 @@ jobs:
     needs: [verify]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # What the push job checks the archive it downloads against: job
+    # outputs, which no other job of the run can change.
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
+      digest: ${{ steps.digest.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -117,24 +130,31 @@ jobs:
       - name: Scan the image, each platform (fixable HIGH/CRITICAL)
         run: docker/scan.sh "$RUNNER_TEMP/image/parfait.oci.tar"
 
-      - name: Checksum of the scanned archive
-        working-directory: ${{ runner.temp }}/image
-        run: sha256sum parfait.oci.tar | tee parfait.oci.tar.sha256
+      - name: The scanned archive's checksum and index digest
+        id: digest
+        run: |
+          sha256=$(sha256sum "$RUNNER_TEMP/image/parfait.oci.tar" | cut -d' ' -f1)
+          digest=$(tar -xOf "$RUNNER_TEMP/image/parfait.oci.tar" index.json | jq -r '.manifests[0].digest')
+          echo "archive sha256 $sha256, image index $digest"
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: image
-          path: |
-            ${{ runner.temp }}/image/parfait.oci.tar
-            ${{ runner.temp }}/image/parfait.oci.tar.sha256
+          path: ${{ runner.temp }}/image/parfait.oci.tar
           if-no-files-found: error
           retention-days: 1
 
-  # The only job with the registry credentials. It builds nothing and runs no
-  # container: it pushes the archive the scan job scanned, as it is.
+  # The only job with the registry credentials, and only from the login on.
+  # It builds nothing: it checks that the archive it downloaded is the one
+  # the scan job scanned (by the scan job's outputs), runs that archive's
+  # linux/amd64 image and checks it before the login, then pushes the
+  # archive as it is. It runs only when every CI job ran and passed.
   image:
     name: Push the image
     needs: [tests, scan]
+    if: needs.tests.outputs.ran == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -148,8 +168,21 @@ jobs:
           path: ${{ runner.temp }}/image
 
       - name: The archive is the one scanned
-        working-directory: ${{ runner.temp }}/image
-        run: sha256sum -c parfait.oci.tar.sha256
+        env:
+          WANT: ${{ needs.scan.outputs.sha256 }}
+        run: |
+          got=$(sha256sum "$RUNNER_TEMP/image/parfait.oci.tar" | cut -d' ' -f1)
+          echo "archive sha256 $got, scanned $WANT"
+          test -n "$WANT"
+          test "$got" = "$WANT"
+
+      # The archive that is pushed, run as the cluster runs it, before any
+      # credential is in the job.
+      - name: Load the archive's linux/amd64 image
+        run: docker/load.sh "$RUNNER_TEMP/image/parfait.oci.tar" parfait:release
+
+      - name: Run and check the image
+        run: docker/run-check.sh parfait:release
 
       - name: Log in to registry.adz.pm
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -161,9 +194,11 @@ jobs:
       # What the deployment pins: the version tag with the digest of the
       # pushed image index.
       - name: Push X.Y.Z
+        env:
+          DIGEST: ${{ needs.scan.outputs.digest }}
         run: |
           version=${GITHUB_REF_NAME#v}
-          digest=$(docker/push.sh "$RUNNER_TEMP/image/parfait.oci.tar" "$IMAGE:$version" \
+          digest=$(docker/push.sh "$RUNNER_TEMP/image/parfait.oci.tar" "$IMAGE:$version" "$DIGEST" \
             --dest-authfile "$HOME/.docker/config.json")
           {
             echo "### Pushed $IMAGE:$version"

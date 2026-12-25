@@ -92,16 +92,18 @@ go run ./cmd/parfait export -o /tmp/mail core/testdata/samples/mail.json
 
 The site is a container image: `docker/Dockerfile` builds the editor and the
 core, and serves them with a small Go file server (`cmd/parfait-web`). A tag
-`vX.Y.Z` on a commit of `main` starts the release workflow: CI runs on that
-commit, the image is built once and scanned, and that image is pushed as
-`registry.adz.pm/adzpm/parfait:X.Y.Z`, the only tag it gets. It is deployed
-from there to the maintainer's own cluster, pinned by its digest. CI builds and
-checks the same image on every change, without publishing it.
+`vX.Y.Z` on a commit of `main` starts the release workflow: every CI job runs
+on that commit, the image is built once, scanned, started and checked, and
+that same image is pushed as `registry.adz.pm/adzpm/parfait:X.Y.Z`, the only
+tag it gets. It is deployed from there to the maintainer's own cluster, pinned
+by its digest. Every change to the code also builds an image from the same
+Dockerfile in CI, runs and checks it, without publishing it.
 
 The site used to be at `https://adzpm.github.io/parfait/`. A design saved in the
-browser there stays in that browser's storage for the old address: open the old
-address, press **Save** to get a `.parfait.json` file, and open that file at
-https://parfait.adz.pm/.
+browser there stays in that browser's storage for the old address. While the
+old address still serves its last version, open it, press **Save** to get a
+`.parfait.json` file, and open that file at https://parfait.adz.pm/. Once the
+old address is turned off, designs left only there can no longer be reached.
 
 ## Roadmap
 

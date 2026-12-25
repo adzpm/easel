@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,6 +30,10 @@ type site struct {
 	root *os.Root
 	log  *slog.Logger
 
+	// hashed holds the paths ("/assets/index-Edr7ym4x.js") of the files
+	// whose names carry a hash of their content: the immutable ones.
+	hashed map[string]bool
+
 	mu    sync.Mutex
 	etags map[string]etag
 }
@@ -42,8 +48,9 @@ type etag struct {
 
 // newSite serves the directory dir. Every file is opened through an os.Root,
 // so no path, however it is encoded, reaches a file outside dir. It fails
-// unless dir holds a readable index.html: a site that would answer every
-// address with 404 or 500 must not start.
+// unless dir holds a readable index.html (a site that would answer every
+// address with 404 or 500 must not start), and unless the hashed files of
+// the build prove to be what hashedFiles says.
 func newSite(dir string, log *slog.Logger) (*site, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -56,15 +63,175 @@ func newSite(dir string, log *slog.Logger) (*site, error) {
 	if err == nil {
 		_, err = s.etag(indexFile, f, info)
 		_ = f.Close()
+
+		if err != nil {
+			err = fmt.Errorf("%s: %w", indexFile, err)
+		}
+	} else {
+		err = fmt.Errorf("%s: %w", indexFile, err)
+	}
+
+	if err == nil {
+		var list []string
+
+		list, err = s.hashedFiles()
+		s.hashed = map[string]bool{}
+
+		for _, p := range list {
+			s.hashed[p] = true
+		}
 	}
 
 	if err != nil {
 		_ = root.Close()
 
-		return nil, fmt.Errorf("%s in %s: %w", indexFile, dir, err)
+		return nil, fmt.Errorf("%s: %w", dir, err)
 	}
 
 	return s, nil
+}
+
+// The files whose names carry a hash of their content never change under that
+// name, so they are cached for good; nothing else may be. A name pattern
+// cannot tell a hash from a word ("my-background.png"), so the list comes
+// from what the build hashed:
+//
+//   - Vite's output, as its manifest (.vite/manifest.json, written by
+//     vite build with build.manifest) lists it. Vite names a chunk, its
+//     styles and an asset [name]-[hash]: each file must be named after its
+//     manifest entry (the chunk's name, or the asset's source file) plus a
+//     dash, 8 hash characters and the extension, under assets/. A file named
+//     otherwise fails, so a change of Vite's naming cannot make a plain name
+//     immutable. Files Vite copies from public/ are not in the manifest and
+//     stay no-cache, even under assets/.
+//   - The core (web/scripts/build-wasm.mjs): core/<name>.<16 hex>.wasm.gz and
+//     .js, whose hex is the start of the SHA-256 of the file. It is checked
+//     here; a file with that shape whose content does not match fails.
+//
+// Without a manifest the site does not start: a build that lost it would
+// otherwise serve its scripts no-cache without anyone noticing.
+const viteManifest = ".vite/manifest.json"
+
+// viteName reports whether name is assets/<stem>-<8 hash characters><ext>.
+func viteName(name, stem string) bool {
+	base, ok := strings.CutPrefix(name, "assets/")
+	if !ok || strings.Contains(base, "/") {
+		return false
+	}
+
+	ext := path.Ext(base)
+
+	return regexp.MustCompile(`^` + regexp.QuoteMeta(stem) + `-[A-Za-z0-9_-]{8}` + regexp.QuoteMeta(ext) + `$`).MatchString(base)
+}
+
+var (
+	coreHashed = regexp.MustCompile(`^([a-z_]+)\.([0-9a-f]{16})\.(?:wasm\.gz|js)$`)
+
+	errNotHashed = errors.New("is not a file whose name carries a hash of its content")
+)
+
+// hashedFiles lists the paths of the files whose names carry a hash of their
+// content, sorted, and fails if the build says a file is hashed that is not.
+func (s *site) hashedFiles() ([]string, error) {
+	raw, err := s.root.ReadFile(viteManifest)
+	if err != nil {
+		return nil, fmt.Errorf("vite build manifest: %w", err)
+	}
+
+	var manifest map[string]struct {
+		File   string   `json:"file"`
+		Name   string   `json:"name"`
+		Src    string   `json:"src"`
+		CSS    []string `json:"css"`
+		Assets []string `json:"assets"`
+	}
+
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return nil, fmt.Errorf("%s: %w", viteManifest, err)
+	}
+
+	set := map[string]bool{}
+
+	add := func(name, stem string) error {
+		if !viteName(name, stem) {
+			return fmt.Errorf("%s lists %s (for %q), which %w", viteManifest, name, stem, errNotHashed)
+		}
+
+		f, _, err := s.open(name)
+		if err != nil {
+			return fmt.Errorf("%s lists %s: %w", viteManifest, name, err)
+		}
+
+		_ = f.Close()
+		set["/"+name] = true
+
+		return nil
+	}
+
+	for key, e := range manifest {
+		stem := e.Name
+		if stem == "" {
+			stem = strings.TrimSuffix(path.Base(e.Src), path.Ext(e.Src))
+		}
+
+		if stem == "" || stem == "." {
+			return nil, fmt.Errorf("%s: entry %q has no name or source", viteManifest, key)
+		}
+
+		if err := add(e.File, stem); err != nil {
+			return nil, err
+		}
+
+		for _, css := range e.CSS {
+			if err := add(css, stem); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	// An asset a chunk uses is an entry of its own, checked above.
+	for key, e := range manifest {
+		for _, a := range e.Assets {
+			if !set["/"+a] {
+				return nil, fmt.Errorf("%s: entry %q uses %s, which is no entry of its own", viteManifest, key, a)
+			}
+		}
+	}
+
+	entries, err := fs.ReadDir(s.root.FS(), "core")
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+
+	for _, e := range entries {
+		m := coreHashed.FindStringSubmatch(e.Name())
+		if m == nil || !e.Type().IsRegular() {
+			continue
+		}
+
+		name := "core/" + e.Name()
+
+		raw, err := s.root.ReadFile(name)
+		if err != nil {
+			return nil, err
+		}
+
+		sum := sha256.Sum256(raw)
+		if hex.EncodeToString(sum[:8]) != m[2] {
+			return nil, fmt.Errorf("%s: the SHA-256 of its content starts %x: it %w", name, sum[:8], errNotHashed)
+		}
+
+		set["/"+name] = true
+	}
+
+	list := make([]string, 0, len(set))
+	for p := range set {
+		list = append(list, p)
+	}
+
+	sort.Strings(list)
+
+	return list, nil
 }
 
 func (s *site) Close() error {
@@ -149,7 +316,7 @@ func (s *site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Type", contentType(name))
 	h.Set("ETag", tag)
 
-	http.ServeContent(&cacheWriter{ResponseWriter: w, value: cacheControl("/" + name)}, r, "", info.ModTime(), f)
+	http.ServeContent(&cacheWriter{ResponseWriter: w, value: s.cacheControl("/" + name)}, r, "", info.ModTime(), f)
 }
 
 // fail answers 500 for a file that is there but cannot be read, and logs the
@@ -262,23 +429,12 @@ const (
 	noCache   = "no-cache"
 )
 
-// The files whose names hold a hash of their content never change under that
-// name: Vite's output in assets/ ("index-Edr7ym4x.js",
-// "JetBrainsMono-Bold-D4WEaHbo.woff2") and the core in core/
-// ("parfait.fb4075cb3332f1e7.wasm.gz", "wasm_exec.0c949f4996f9a896.js",
-// written by web/scripts/build-wasm.mjs). Everything else, index.html first,
-// is revalidated on every use.
-var immutableFiles = []*regexp.Regexp{
-	regexp.MustCompile(`^/assets/[^/]+-[A-Za-z0-9_-]{8,}\.(?:js|css|woff2?|ttf|svg|png)$`),
-	regexp.MustCompile(`^/core/[a-z_]+\.[0-9a-f]{16}\.(?:wasm\.gz|js)$`),
-}
-
-// cacheControl is the Cache-Control of the file at p, on a successful answer.
-func cacheControl(p string) string {
-	for _, re := range immutableFiles {
-		if re.MatchString(p) {
-			return immutable
-		}
+// cacheControl is the Cache-Control of the file at p, on a successful answer:
+// immutable for a file whose name carries a hash of its content (see
+// hashedFiles), no-cache for everything else, index.html first.
+func (s *site) cacheControl(p string) string {
+	if s.hashed[p] {
+		return immutable
 	}
 
 	return noCache

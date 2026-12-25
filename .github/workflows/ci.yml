@@ -4,8 +4,20 @@ on:
   pull_request:
   push:
     branches: [main]
-  # The release (release.yml) runs all of it on the tagged commit first.
+  # The release (release.yml) runs all of it on the tagged commit first,
+  # with all: every job runs, whatever changed, and the last job ("Every job
+  # ran and passed") fails unless each did; its output ran is what the
+  # release's push waits for.
   workflow_call:
+    inputs:
+      all:
+        description: Run every job, whatever changed, and require each to pass
+        type: boolean
+        default: false
+    outputs:
+      ran:
+        description: '"true" when every job ran and passed (with all only)'
+        value: ${{ jobs.all-ran.outputs.ran }}
 
 permissions:
   contents: read
@@ -28,7 +40,8 @@ env:
 
 jobs:
   # Documentation alone (Markdown at the top of the repository, and docs/)
-  # runs none of the Go and web jobs.
+  # runs none of the Go and web jobs, except in a release, which runs them
+  # all.
   changes:
     name: What changed
     runs-on: ubuntu-latest
@@ -43,7 +56,13 @@ jobs:
       - id: diff
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          ALL: ${{ inputs.all == true || github.ref_type == 'tag' }}
         run: |
+          if [ "$ALL" = true ]; then
+            echo "a release: everything runs"
+            echo code=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             echo "no base to compare with: everything runs"
             echo code=true >> "$GITHUB_OUTPUT"
@@ -395,13 +414,13 @@ jobs:
           path: web/playwright-report
           retention-days: 7
 
-  # The container image the release pushes (docker/Dockerfile), built and run
-  # here without pushing: the running container must answer with the right
-  # status, type, cache rule and security headers for each kind of file
-  # (docker/check.sh), and serve at / a site the smoke test can use, with the
-  # core built from this commit. The two-platform archive the release scans
-  # and pushes is built, scanned and pushed here too, to a registry on the
-  # runner. Runs beside the other jobs.
+  # The container image the release pushes (docker/Dockerfile): built the way
+  # the release builds it (both platforms in one OCI archive), then that
+  # archive's linux/amd64 image is loaded and run as the cluster runs it, and
+  # checked (docker/run-check.sh: liveness, file modes, every file with
+  # docker/check.sh, the smoke test at /, SIGTERM). The archive is scanned
+  # per platform and pushed to a registry on the runner with the release's
+  # scripts. Runs beside the other jobs.
   image:
     name: Container image (build, check, scan, smoke)
     needs: changes
@@ -417,21 +436,9 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
-      - name: Build the image (linux/amd64, to run)
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: docker/Dockerfile
-          platforms: linux/amd64
-          load: true
-          push: false
-          tags: parfait:ci
-          build-args: PARFAIT_VERSION=${{ github.sha }}
-          cache-from: type=gha,scope=ci-image
-          cache-to: type=gha,mode=max,scope=ci-image
-      # What the release builds: both platforms in one OCI archive. The site
-      # stage is the one above; only the server is compiled again for arm64.
-      - name: Build the release archive (linux/amd64 and linux/arm64)
+      # The site stage runs once, on the runner's platform; only the server
+      # is compiled for each.
+      - name: Build the image archive (linux/amd64 and linux/arm64)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -440,36 +447,26 @@ jobs:
           outputs: type=oci,dest=${{ runner.temp }}/parfait.oci.tar
           build-args: PARFAIT_VERSION=${{ github.sha }}
           cache-from: type=gha,scope=ci-image
-      # As the cluster runs it: read-only, no capabilities, its own user.
-      - name: Run the image
+          cache-to: type=gha,mode=max,scope=ci-image
+      - name: Load the archive's linux/amd64 image
+        run: docker/load.sh "$RUNNER_TEMP/parfait.oci.tar" parfait:ci
+      # No npm cache: the release runs this job too.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Install the smoke test (headless Chromium)
+        working-directory: web
         run: |
-          docker run -d --name parfait-ci --read-only --cap-drop ALL \
-            --security-opt no-new-privileges -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 parfait:ci
-          for _ in $(seq 30); do curl -sf http://127.0.0.1:8080/healthz >/dev/null && break; sleep 1; done
-          docker exec parfait-ci parfait-web healthcheck
-          docker inspect -f 'user {{.Config.User}}, read-only {{.HostConfig.ReadonlyRootfs}}' parfait-ci
-          # The liveness listener: /healthz only.
-          curl -sSf http://127.0.0.1:8081/healthz
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/)" = 404
-      # Owned by root and writable by no one else: the site's files 0444, its
-      # directories 0555 (app/web itself 0755, made by COPY), the server 0555.
-      - name: File modes in the image
-        run: |
-          docker export parfait-ci > "$RUNNER_TEMP/rootfs.tar"
-          tar -tvf "$RUNNER_TEMP/rootfs.tar" app/web usr/local/bin/parfait-web | sort -u -k6 | tee "$RUNNER_TEMP/modes"
-          awk '
-            $6 == "app/web/" { ok = $1 == "drwxr-xr-x" }
-            $6 ~ /^app\/web\/.+\/$/ { ok = $1 == "dr-xr-xr-x" }
-            $6 ~ /^app\/web\/.*[^\/]$/ { ok = $1 == "-r--r--r--" }
-            $6 == "usr/local/bin/parfait-web" { ok = $1 == "-r-xr-xr-x" }
-            !ok || $2 != "0/0" { print "unexpected: " $0; bad = 1 }
-            END { exit bad }
-          ' "$RUNNER_TEMP/modes"
-      - name: Statuses, types, cache rules and headers
-        run: |
-          tar -xf "$RUNNER_TEMP/rootfs.tar" -C "$RUNNER_TEMP" app/web
-          chmod -R u+w "$RUNNER_TEMP/app"
-          docker/check.sh http://127.0.0.1:8080/ "$RUNNER_TEMP/app/web"
+          npm ci
+          npx playwright install --with-deps chromium
+      # The smoke test at / of the container: the core starts and reports
+      # this commit, the sample renders, exports and plays.
+      - name: Run and check the image, and smoke-test it
+        env:
+          SMOKE_URL: http://127.0.0.1:8080/
+          SMOKE_SHA: ${{ github.sha }}
+        run: docker/run-check.sh parfait:ci bash -c 'cd web && npx playwright test -c playwright.smoke.config.ts'
       - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
           version: v0.77.0
@@ -484,36 +481,39 @@ jobs:
             registry:3.1.5@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586
           for _ in $(seq 30); do curl -sf http://127.0.0.1:5000/v2/ >/dev/null && break; sleep 1; done
           skopeo --version
-          digest=$(docker/push.sh "$RUNNER_TEMP/parfait.oci.tar" 127.0.0.1:5000/parfait:ci --dest-tls-verify=false)
+          want=$(tar -xOf "$RUNNER_TEMP/parfait.oci.tar" index.json | jq -r '.manifests[0].digest')
+          digest=$(docker/push.sh "$RUNNER_TEMP/parfait.oci.tar" 127.0.0.1:5000/parfait:ci "$want" --dest-tls-verify=false)
           echo "pushed 127.0.0.1:5000/parfait:ci@$digest"
           skopeo inspect --raw --tls-verify=false "docker://127.0.0.1:5000/parfait@$digest" \
             | jq -r '.manifests[].platform | "\(.os)/\(.architecture)"' | sort | tee "$RUNNER_TEMP/platforms"
           grep -qx linux/amd64 "$RUNNER_TEMP/platforms"
           grep -qx linux/arm64 "$RUNNER_TEMP/platforms"
-      # No npm cache: the release runs this job too.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          package-manager-cache: false
-      # The site at / from the container in headless Chromium: the core
-      # starts and reports this commit, the sample renders, exports and plays.
-      - name: Smoke test against the container (headless Chromium)
-        working-directory: web
+          # push.sh refuses an archive that is not the digest it is given.
+          if docker/push.sh "$RUNNER_TEMP/parfait.oci.tar" 127.0.0.1:5000/parfait:other \
+            sha256:0000000000000000000000000000000000000000000000000000000000000000 --dest-tls-verify=false; then
+            echo "push.sh pushed an archive of another digest" >&2
+            exit 1
+          fi
+
+  # For a release (all): every job above ran and passed. A skipped job fails
+  # it, and its output ran is what the release's push waits for.
+  all-ran:
+    name: Every job ran and passed
+    if: always() && inputs.all
+    needs: [changes, workflows, core, go, sweep, parts, security, web, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ran: ${{ steps.check.outputs.ran }}
+    steps:
+      - id: check
         env:
-          SMOKE_URL: http://127.0.0.1:8080/
-          SMOKE_SHA: ${{ github.sha }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          npm ci
-          npx playwright install --with-deps chromium
-          npx playwright test -c playwright.smoke.config.ts
-      # docker stop sends SIGTERM, as Kubernetes does: the server must shut
-      # down by itself and exit 0.
-      - name: Stop the container with SIGTERM
-        run: |
-          docker stop -t 15 parfait-ci
-          code=$(docker inspect -f '{{.State.ExitCode}}' parfait-ci)
-          echo "exit code $code"
-          test "$code" = 0
-      - name: The container's log
-        if: always()
-        run: docker logs parfait-ci || true
+          printf '%s' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          if printf '%s' "$NEEDS" | jq -e 'all(.[]; .result == "success")' >/dev/null; then
+            echo ran=true >> "$GITHUB_OUTPUT"
+          else
+            echo "not every job ran and passed" >&2
+            exit 1
+          fi

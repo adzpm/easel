@@ -25,6 +25,9 @@ export default defineConfig({
   build: {
     target: 'es2022',
     assetsInlineLimit: 0,
+    // dist/.vite/manifest.json: the files Vite named after a hash of their
+    // content, which the image's server (cmd/parfait-web) caches for good.
+    manifest: true,
   },
   test: {
     include: ['src/**/*.test.ts'],

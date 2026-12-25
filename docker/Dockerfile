@@ -38,6 +38,11 @@ ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/parfait-web cmd/parfait-web
+# The files the server will cache for good, those whose names carry a hash
+# of their content: the build fails here if Vite's manifest or the core's
+# names do not prove it (the server checks the same when it starts).
+COPY --from=site /src/web/dist /site
+RUN GOTOOLCHAIN=local go run ./cmd/parfait-web hashed -root /site
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GOTOOLCHAIN=local \
     go build -trimpath -ldflags="-s -w" -o /out/parfait-web ./cmd/parfait-web
 

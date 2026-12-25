@@ -2,7 +2,8 @@
 # Checks a running parfait image from outside, as a browser sees it: the
 # status, the type and the cache rule of one file of each kind and of every
 # file of the site, the security headers on every answer, /healthz, a 404 and
-# a 405. CI runs it against the image it builds (.github/workflows/ci.yml).
+# a 405. docker/run-check.sh runs it against a container (CI, and the release
+# before it pushes).
 #
 #   docker/check.sh <base URL> <copy of the image's /app/web>
 #
@@ -128,15 +129,35 @@ for f in "$script" "$style"; do
   esac
 done
 
-# Every file of the site: hashed names under assets/ and core/ are immutable,
-# everything else is revalidated, and none is sent as application/octet-stream.
+# The files whose names carry a hash of their content, worked out here on
+# their own as the server should: the files and styles of Vite's manifest,
+# and the core's files whose name holds the start of their SHA-256. They are
+# immutable; everything else is revalidated.
+hashed=$(
+  {
+    jq -r '.[] | .file, (.css // [])[]' "$site/.vite/manifest.json"
+    for f in "$site"/core/*; do
+      n=${f##*/}
+      if [[ $n =~ ^[a-z_]+\.([0-9a-f]{16})\.(wasm\.gz|js)$ ]] &&
+        [ "$(shasum -a 256 < "$f" | cut -c1-16)" = "${BASH_REMATCH[1]}" ]; then
+        echo "core/$n"
+      fi
+    done
+  } | sed 's|^|/|' | sort -u
+)
+
+# Every file of the site (the manifest is not served): 200, its type (never
+# application/octet-stream), and the cache rule above.
+expect GET /.vite/manifest.json 404 'text/plain; charset=utf-8' ''
 files=0
+immutables=0
 while IFS= read -r f; do
   path="/${f#"$site"/}"
   want=no-cache
-  case "$path" in
-    /assets/* | /core/*) want=$immutable ;;
-  esac
+  if grep -qxF "$path" <<<"$hashed"; then
+    want=$immutable
+    immutables=$((immutables + 1))
+  fi
   request HEAD "$path"
   files=$((files + 1))
   [ "$status" = 200 ] || fail "HEAD $path: status $status"
@@ -144,7 +165,7 @@ while IFS= read -r f; do
   case "$(header Content-Type)" in
     '' | application/octet-stream) fail "HEAD $path: Content-Type '$(header Content-Type)'" ;;
   esac
-done < <(find "$site" -type f | sort)
+done < <(find "$site" -type f ! -path "$site/.vite/*" | sort)
 
 {
   echo "### The running image"
@@ -159,7 +180,7 @@ done < <(find "$site" -type f | sort)
   printf '%s\n' "${security[@]}"
   echo '```'
   echo
-  echo "All $files files of the site answer 200 with their type, and the cache rule of their directory."
+  echo "All $files files of the site answer 200 with their type; the $immutables whose names carry a hash of their content are immutable, the rest no-cache."
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 if [ "$failed" != 0 ]; then

@@ -3,6 +3,7 @@
 //
 //	parfait-web [serve] [-listen :8080] [-health-listen :8081] [-root web/dist] [-max-conns 128]
 //	parfait-web healthcheck [-health-listen :8081]
+//	parfait-web hashed [-root web/dist]
 //
 // serve, the default, runs the site on -listen and a liveness listener on
 // -health-listen until SIGTERM or SIGINT, then lets the requests in flight
@@ -10,7 +11,10 @@
 // serves at most -max-conns connections at once; the liveness listener
 // answers only /healthz and is outside that cap, so a full site is not taken
 // for a dead process. healthcheck exits 0 if the liveness listener answers
-// /healthz: the image has no shell or curl for Docker's HEALTHCHECK. The
+// /healthz: the image has no shell or curl for Docker's HEALTHCHECK. hashed
+// prints the files serve caches for good (those whose names carry a hash of
+// their content, see hashedFiles) and fails as serve would on a build whose
+// hashes do not hold; the image build runs it. The
 // flags default to $LISTEN, $HEALTH_LISTEN, $WEB_DIR and $MAX_CONNS when they
 // are set. The server uses the standard library only and writes nothing to
 // disk.
@@ -27,6 +31,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sort"
 	"strconv"
 	"sync"
 	"syscall"
@@ -34,7 +39,7 @@ import (
 )
 
 func main() {
-	if err := run(context.Background(), os.Args[1:], os.Stderr); err != nil {
+	if err := run(context.Background(), os.Args[1:], os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "parfait-web:", err)
 		os.Exit(1)
 	}
@@ -43,17 +48,18 @@ func main() {
 const (
 	cmdServe       = "serve"
 	cmdHealthcheck = "healthcheck"
+	cmdHashed      = "hashed"
 )
 
 var (
-	errUsage     = errors.New("unexpected argument (commands: serve, healthcheck)")
+	errUsage     = errors.New("unexpected argument (commands: serve, healthcheck, hashed)")
 	errUnhealthy = errors.New("unhealthy")
 	errMaxConns  = errors.New("max-conns must be 1 or more")
 )
 
-func run(ctx context.Context, args []string, stderr io.Writer) error {
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	cmd := cmdServe
-	if len(args) > 0 && (args[0] == cmdServe || args[0] == cmdHealthcheck) {
+	if len(args) > 0 && (args[0] == cmdServe || args[0] == cmdHealthcheck || args[0] == cmdHashed) {
 		cmd, args = args[0], args[1:]
 	}
 
@@ -67,9 +73,12 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 		maxConns     *int
 	)
 
+	if cmd == cmdServe || cmd == cmdHashed {
+		root = fs.String("root", envOr("WEB_DIR", "web/dist"), "directory with the built site (env WEB_DIR)")
+	}
+
 	if cmd == cmdServe {
 		listen = fs.String("listen", envOr("LISTEN", ":8080"), "address of the site (env LISTEN)")
-		root = fs.String("root", envOr("WEB_DIR", "web/dist"), "directory with the built site (env WEB_DIR)")
 
 		n, err := strconv.Atoi(envOr("MAX_CONNS", strconv.Itoa(defaultMaxConns)))
 		if err != nil {
@@ -91,6 +100,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 		return healthcheck(ctx, *healthListen)
 	}
 
+	if cmd == cmdHashed {
+		return printHashed(*root, stdout, stderr)
+	}
+
 	if *maxConns < 1 {
 		return errMaxConns
 	}
@@ -103,6 +116,31 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	opts := options{listen: *listen, healthListen: *healthListen, root: *root, maxConns: *maxConns, grace: shutdownGrace}
 
 	return serve(ctx, opts, log, nil)
+}
+
+// printHashed prints the paths of the files of root that serve caches for
+// good, one a line.
+func printHashed(root string, stdout, stderr io.Writer) error {
+	s, err := newSite(root, slog.New(slog.NewTextHandler(stderr, nil)))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = s.Close() }()
+
+	list := make([]string, 0, len(s.hashed))
+	for p := range s.hashed {
+		list = append(list, p)
+	}
+
+	sort.Strings(list)
+
+	for _, p := range list {
+		if _, err := fmt.Fprintln(stdout, p); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func envOr(name, fallback string) string {
@@ -296,6 +334,15 @@ func (c *limitConn) Close() error {
 	c.once.Do(c.release)
 
 	return err
+}
+
+// CloseWrite keeps net/http's half-close of a connection it answers early.
+func (c *limitConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+
+	return nil
 }
 
 // ReadFrom keeps net/http's sendfile path for whole files.

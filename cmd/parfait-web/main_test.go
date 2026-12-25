@@ -72,13 +72,13 @@ func TestServeAndHealthcheck(t *testing.T) {
 		t.Fatalf("GET /: %d %q", res.StatusCode, body)
 	}
 
-	if err := run(context.Background(), []string{"healthcheck", "-health-listen", health}, io.Discard); err != nil {
+	if err := run(context.Background(), []string{"healthcheck", "-health-listen", health}, io.Discard, io.Discard); err != nil {
 		t.Fatalf("healthcheck of a running server: %v", err)
 	}
 
 	t.Setenv("HEALTH_LISTEN", health)
 
-	if err := run(context.Background(), []string{"healthcheck"}, io.Discard); err != nil {
+	if err := run(context.Background(), []string{"healthcheck"}, io.Discard, io.Discard); err != nil {
 		t.Fatalf("healthcheck with HEALTH_LISTEN: %v", err)
 	}
 
@@ -101,9 +101,7 @@ func TestGracefulShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<!doctype html>"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeFiles(t, dir, minimalSite)
 
 	addr, _, stop := startServe(t, dir, defaultMaxConns)
 
@@ -140,33 +138,33 @@ func TestHealthcheckUnhealthy(t *testing.T) {
 }
 
 func TestRunArguments(t *testing.T) {
-	if err := run(context.Background(), []string{"serve", "extra"}, io.Discard); !errors.Is(err, errUsage) {
+	if err := run(context.Background(), []string{"serve", "extra"}, io.Discard, io.Discard); !errors.Is(err, errUsage) {
 		t.Errorf("serve extra: %v, want errUsage", err)
 	}
 
-	if err := run(context.Background(), []string{"-root", filepath.Join(t.TempDir(), "missing"), "-listen", "127.0.0.1:0"}, io.Discard); err == nil {
+	if err := run(context.Background(), []string{"-root", filepath.Join(t.TempDir(), "missing"), "-listen", "127.0.0.1:0"}, io.Discard, io.Discard); err == nil {
 		t.Error("serve of a missing root: no error")
 	}
 
-	if err := run(context.Background(), []string{"healthcheck", "-health-listen", "no-port"}, io.Discard); err == nil {
+	if err := run(context.Background(), []string{"healthcheck", "-health-listen", "no-port"}, io.Discard, io.Discard); err == nil {
 		t.Error("healthcheck -health-listen without a port: no error")
 	}
 
-	if err := run(context.Background(), []string{"healthcheck", "-listen", ":8080"}, io.Discard); err == nil {
+	if err := run(context.Background(), []string{"healthcheck", "-listen", ":8080"}, io.Discard, io.Discard); err == nil {
 		t.Error("healthcheck -listen: no error (healthcheck asks the liveness listener only)")
 	}
 
-	if err := run(context.Background(), []string{"-nope"}, io.Discard); err == nil {
+	if err := run(context.Background(), []string{"-nope"}, io.Discard, io.Discard); err == nil {
 		t.Error("an unknown flag: no error")
 	}
 
-	if err := run(context.Background(), []string{"-max-conns", "0"}, io.Discard); !errors.Is(err, errMaxConns) {
+	if err := run(context.Background(), []string{"-max-conns", "0"}, io.Discard, io.Discard); !errors.Is(err, errMaxConns) {
 		t.Errorf("-max-conns 0: %v, want errMaxConns", err)
 	}
 
 	t.Setenv("MAX_CONNS", "many")
 
-	if err := run(context.Background(), nil, io.Discard); err == nil || !strings.Contains(err.Error(), "MAX_CONNS") {
+	if err := run(context.Background(), nil, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "MAX_CONNS") {
 		t.Errorf("MAX_CONNS=many: %v", err)
 	}
 }
