@@ -3,13 +3,18 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"io"
+	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"path"
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -21,6 +26,7 @@ import (
 // "parfait was updated" on it), not a page of HTML.
 type site struct {
 	root *os.Root
+	log  *slog.Logger
 
 	mu    sync.Mutex
 	etags map[string]etag
@@ -35,22 +41,40 @@ type etag struct {
 }
 
 // newSite serves the directory dir. Every file is opened through an os.Root,
-// so no path, however it is encoded and whatever symlinks the tree holds,
-// reaches a file outside dir.
-func newSite(dir string) (*site, error) {
+// so no path, however it is encoded, reaches a file outside dir. It fails
+// unless dir holds a readable index.html: a site that would answer every
+// address with 404 or 500 must not start.
+func newSite(dir string, log *slog.Logger) (*site, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
 
-	return &site{root: root, etags: map[string]etag{}}, nil
+	s := &site{root: root, log: log, etags: map[string]etag{}}
+
+	f, info, err := s.open(indexFile)
+	if err == nil {
+		_, err = s.etag(indexFile, f, info)
+		_ = f.Close()
+	}
+
+	if err != nil {
+		_ = root.Close()
+
+		return nil, fmt.Errorf("%s in %s: %w", indexFile, dir, err)
+	}
+
+	return s, nil
 }
 
 func (s *site) Close() error {
 	return s.root.Close()
 }
 
-const healthPath = "/healthz"
+const (
+	healthPath = "/healthz"
+	indexFile  = "index.html"
+)
 
 // The headers of every answer, errors included. Strict-Transport-Security
 // without includeSubDomains: that would bind every other host of the domain.
@@ -99,9 +123,15 @@ func (s *site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	f, info, ok := s.open(name)
-	if !ok {
+	f, info, err := s.open(name)
+	if errors.Is(err, errNotServed) {
 		http.NotFound(w, r)
+
+		return
+	}
+
+	if err != nil {
+		s.fail(w, name, err)
 
 		return
 	}
@@ -109,7 +139,7 @@ func (s *site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	tag, err := s.etag(name, f, info)
 	if err != nil {
-		http.Error(w, "500 internal server error", http.StatusInternalServerError)
+		s.fail(w, name, err)
 
 		return
 	}
@@ -122,6 +152,13 @@ func (s *site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(&cacheWriter{ResponseWriter: w, value: cacheControl("/" + name)}, r, "", info.ModTime(), f)
 }
 
+// fail answers 500 for a file that is there but cannot be read, and logs the
+// file and the error, nothing of the request.
+func (s *site) fail(w http.ResponseWriter, name string, err error) {
+	s.log.Error("cannot serve a file", "file", name, "error", err)
+	http.Error(w, "500 internal server error", http.StatusInternalServerError)
+}
+
 // fileName maps the request path to the name of a file under the root: "/"
 // to index.html, "/a/b" to "a/b". A path that is not in its clean form (a
 // trailing slash, "//", "." or ".." segments: browsers never send those for
@@ -129,7 +166,7 @@ func (s *site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // names of files the site serves.
 func fileName(p string) (string, bool) {
 	if p == "/" {
-		return "index.html", true
+		return indexFile, true
 	}
 
 	if !strings.HasPrefix(p, "/") || path.Clean(p) != p || strings.Contains(p, "/.") || strings.IndexByte(p, 0) >= 0 {
@@ -139,22 +176,54 @@ func fileName(p string) (string, bool) {
 	return p[1:], true
 }
 
-// open opens the regular file name. A directory, or anything that cannot be
-// opened, counts as missing: no directory listings.
-func (s *site) open(name string) (*os.File, os.FileInfo, bool) {
+// errNotServed is the error of a name that is not a file the site serves: it
+// answers 404.
+var errNotServed = errors.New("not a file of the site")
+
+// open opens the regular file name. A name that does not exist, a directory
+// (no listings), and a symlink anywhere on the way (the build makes none, so
+// one is not the site's) are errNotServed; any other error, such as a file
+// that cannot be read, is returned as it is.
+func (s *site) open(name string) (*os.File, os.FileInfo, error) {
+	segs := strings.Split(name, "/")
+	for i := range segs {
+		info, err := s.root.Lstat(strings.Join(segs[:i+1], "/"))
+		if err != nil {
+			return nil, nil, notServed(err)
+		}
+
+		last := i == len(segs)-1
+		if info.Mode()&fs.ModeSymlink != 0 || (!last && !info.IsDir()) || (last && !info.Mode().IsRegular()) {
+			return nil, nil, errNotServed
+		}
+	}
+
 	f, err := s.root.Open(name)
 	if err != nil {
-		return nil, nil, false
+		return nil, nil, notServed(err)
 	}
 
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		_ = f.Close()
-
-		return nil, nil, false
+	if err == nil && !info.Mode().IsRegular() {
+		err = errNotServed
 	}
 
-	return f, info, true
+	if err != nil {
+		_ = f.Close()
+
+		return nil, nil, err
+	}
+
+	return f, info, nil
+}
+
+// notServed turns the errors that mean "no such file" into errNotServed.
+func notServed(err error) error {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ENAMETOOLONG) {
+		return errNotServed
+	}
+
+	return err
 }
 
 // etag is a strong ETag from the content of the file, so revalidation does not

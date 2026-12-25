@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -41,7 +44,7 @@ func newTestSite(t *testing.T) (*site, string) {
 		}
 	}
 
-	s, err := newSite(dir)
+	s, err := newSite(dir, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,8 +140,15 @@ func TestNotFound(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := os.Symlink(outside, filepath.Join(dir, "link.txt")); err != nil {
-		t.Fatal(err)
+	for link, to := range map[string]string{
+		"link.txt":        outside,             // out of the root
+		"peek.txt":        ".hidden",           // in the tree, to a dotfile
+		"assets/alias.js": "index-Edr7ym4x.js", // in the tree, to a file it serves
+		"alias":           "assets",            // a directory
+	} {
+		if err := os.Symlink(to, filepath.Join(dir, filepath.FromSlash(link))); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	for _, target := range []string{
@@ -155,7 +165,20 @@ func TestNotFound(t *testing.T) {
 		"/%2e%2e/etc/passwd",
 		"/.hidden",
 		"/assets/.env",
-		"/link.txt", // a symlink out of the root
+		"/link.txt", // symlinks are never followed
+		"/peek.txt",
+		"/assets/alias.js",
+		"/alias/index-Edr7ym4x.js",
+		"/index.html%2F",   // encoded: a trailing slash
+		"/..%2Findex.html", // a dot segment
+		"/fonts%2F..%2Findex.html",
+		"/index.html%00", // NUL
+		"/a%00b",
+		"/%5C..%5Cindex.html", // backslashes are not separators
+		"/assets%5Cindex-Edr7ym4x.js",
+		"/index.html/x",                // a file is not a directory
+		"/" + strings.Repeat("a", 300), // a name longer than the system allows
+		"/assets/" + strings.Repeat("a/", 3000),
 	} {
 		rec := do(s, http.MethodGet, target)
 		if rec.Code != http.StatusNotFound {
@@ -396,7 +419,117 @@ func TestContentType(t *testing.T) {
 }
 
 func TestMissingRoot(t *testing.T) {
-	if _, err := newSite(filepath.Join(t.TempDir(), "missing")); err == nil {
+	if _, err := newSite(filepath.Join(t.TempDir(), "missing"), slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
 		t.Fatal("newSite of a missing directory: no error")
+	}
+}
+
+// An encoded slash is a slash: the decoded path names the same file.
+func TestEncodedSlash(t *testing.T) {
+	s, _ := newTestSite(t)
+
+	rec := do(s, http.MethodGet, "/assets%2Findex-Edr7ym4x.js")
+	if rec.Code != http.StatusOK || rec.Body.String() != builtFiles["assets/index-Edr7ym4x.js"] {
+		t.Fatalf("/assets%%2Findex-Edr7ym4x.js: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+// A file that is there but cannot be read answers 500, and the log names the
+// file and the error, nothing of the request.
+func TestUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+
+	s, dir := newTestSite(t)
+
+	var log bytes.Buffer
+	s.log = slog.New(slog.NewTextHandler(&log, nil))
+
+	if err := os.Chmod(filepath.Join(dir, "fonts", "OFL.txt"), 0); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Chmod(filepath.Join(dir, "core"), 0); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, "core"), 0o755) })
+
+	for _, target := range []string{"/fonts/OFL.txt?token=query-secret", "/core/wasm_exec.0c949f4996f9a896.js"} {
+		rec := do(s, http.MethodGet, target, "Authorization", "header-secret")
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("%s: status %d, want 500", target, rec.Code)
+		}
+
+		if got := rec.Header().Get("Cache-Control"); got != "" {
+			t.Errorf("%s: Cache-Control %q on a 500", target, got)
+		}
+
+		checkSecurityHeaders(t, target, rec.Header())
+	}
+
+	out := log.String()
+	for _, want := range []string{"file=fonts/OFL.txt", "file=core/wasm_exec.0c949f4996f9a896.js", "permission denied"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log %q: no %q", out, want)
+		}
+	}
+
+	if strings.Contains(out, "secret") {
+		t.Errorf("log %q holds what the request sent", out)
+	}
+}
+
+// The server does not start on a directory without a readable index.html.
+func TestStartNeedsIndex(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	dir := t.TempDir()
+
+	if _, err := newSite(dir, log); err == nil {
+		t.Fatal("newSite without index.html: no error")
+	}
+
+	p := filepath.Join(dir, "index.html")
+	if err := os.WriteFile(p, []byte("<!doctype html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := newSite(dir, log)
+	if err != nil {
+		t.Fatalf("newSite with index.html: %v", err)
+	}
+
+	_ = s.Close()
+
+	if os.Geteuid() == 0 {
+		return
+	}
+
+	if err := os.Chmod(p, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := newSite(dir, log); err == nil {
+		t.Fatal("newSite with an unreadable index.html: no error")
+	}
+}
+
+// After a rollback the files are older than what a browser cached: the
+// browser's If-Modified-Since is later than the file, but its ETag is of the
+// newer content, so the answer is the file, not 304.
+func TestRollbackRevalidates(t *testing.T) {
+	s, dir := newTestSite(t)
+	old := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	if err := os.Chtimes(filepath.Join(dir, "index.html"), old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := do(s, http.MethodGet, "/",
+		"If-None-Match", `"of-the-newer-index"`,
+		"If-Modified-Since", old.Add(24*time.Hour).Format(http.TimeFormat))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200", rec.Code)
 	}
 }

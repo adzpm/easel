@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The release (release.yml) runs all of it on the tagged commit first.
+  workflow_call:
 
 permissions:
   contents: read
@@ -375,20 +377,26 @@ jobs:
   # The container image the release pushes (docker/Dockerfile), built and run
   # here without pushing: the running container must answer with the right
   # status, type, cache rule and security headers for each kind of file
-  # (docker/check.sh), pass Trivy, and serve at / a site the smoke test can
-  # use, with the core built from this commit. Runs beside the other jobs.
+  # (docker/check.sh), and serve at / a site the smoke test can use, with the
+  # core built from this commit. The two-platform archive the release scans
+  # and pushes is built, scanned and pushed here too, to a registry on the
+  # runner. Runs beside the other jobs.
   image:
     name: Container image (build, check, scan, smoke)
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    # The runner the release uses.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # BuildKit pinned by digest, as in the release.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Build the image (linux/amd64, not pushed)
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      - name: Build the image (linux/amd64, to run)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -400,15 +408,15 @@ jobs:
           build-args: PARFAIT_VERSION=${{ github.sha }}
           cache-from: type=gha,scope=ci-image
           cache-to: type=gha,mode=max,scope=ci-image
-      # The release pushes linux/arm64 too: the site stage is the one above,
-      # so this only cross-compiles the server and adds the arm64 base.
-      - name: Build the image for linux/arm64 (not loaded)
+      # What the release builds: both platforms in one OCI archive. The site
+      # stage is the one above; only the server is compiled again for arm64.
+      - name: Build the release archive (linux/amd64 and linux/arm64)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: docker/Dockerfile
-          platforms: linux/arm64
-          push: false
+          platforms: linux/amd64,linux/arm64
+          outputs: type=oci,dest=${{ runner.temp }}/parfait.oci.tar
           build-args: PARFAIT_VERSION=${{ github.sha }}
           cache-from: type=gha,scope=ci-image
       # As the cluster runs it: read-only, no capabilities, its own user.
@@ -423,20 +431,44 @@ jobs:
         run: |
           docker cp parfait-ci:/app/web "$RUNNER_TEMP/site"
           docker/check.sh http://127.0.0.1:8080/ "$RUNNER_TEMP/site"
-      # TRIVY_VERSION, written out: zizmor checks the pin only as a literal.
+      # The site's files 0444 and its directories 0555, the server 0555, all
+      # owned by root: nothing in the image is writable by its user.
+      - name: File modes in the image
+        run: |
+          docker export parfait-ci | tar -tv | grep -E ' (app/web|usr/local/bin/parfait-web)' | tee "$RUNNER_TEMP/modes"
+          if grep -Ev '^(-r--r--r--|dr-xr-xr-x|-r-xr-xr-x) root/root ' "$RUNNER_TEMP/modes"; then
+            echo "files above have other modes or owners" >&2
+            exit 1
+          fi
       - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
           version: v0.77.0
           cache: true
-      - name: Trivy image scan (fixable HIGH/CRITICAL)
-        run: >-
-          trivy image --scanners vuln
-          --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 parfait:ci
+      - name: Trivy scan of the archive, each platform (fixable HIGH/CRITICAL)
+        run: |
+          for platform in linux/amd64 linux/arm64; do
+            trivy image --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 \
+              --platform "$platform" --input "$RUNNER_TEMP/parfait.oci.tar"
+          done
+      # docker/push.sh as the release runs it, to a registry on the runner:
+      # the pushed index must have the archive's digest and both platforms.
+      - name: Push the archive to a local registry
+        run: |
+          docker run -d --name registry -p 127.0.0.1:5000:5000 \
+            registry:3.1.5@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586
+          for _ in $(seq 30); do curl -sf http://127.0.0.1:5000/v2/ >/dev/null && break; sleep 1; done
+          skopeo --version
+          digest=$(docker/push.sh "$RUNNER_TEMP/parfait.oci.tar" 127.0.0.1:5000/parfait:ci --dest-tls-verify=false)
+          echo "pushed 127.0.0.1:5000/parfait:ci@$digest"
+          skopeo inspect --raw --tls-verify=false "docker://127.0.0.1:5000/parfait@$digest" \
+            | jq -r '.manifests[].platform | "\(.os)/\(.architecture)"' | sort | tee "$RUNNER_TEMP/platforms"
+          grep -qx linux/amd64 "$RUNNER_TEMP/platforms"
+          grep -qx linux/arm64 "$RUNNER_TEMP/platforms"
+      # No npm cache: the release runs this job too.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          package-manager-cache: false
       # The site at / from the container in headless Chromium: the core
       # starts and reports this commit, the sample renders, exports and plays.
       - name: Smoke test against the container (headless Chromium)

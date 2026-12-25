@@ -49,8 +49,11 @@ LABEL org.opencontainers.image.title="parfait" \
       org.opencontainers.image.description="parfait: design terminal UIs in the browser and export Bubble Tea and Lip Gloss Go code. The static site, served by a small Go file server" \
       org.opencontainers.image.source="https://github.com/adzpm/parfait"
 
-COPY --from=server /out/parfait-web /usr/local/bin/parfait-web
-COPY --from=site /src/web/dist /app/web
+# Read-only for everyone (directories searchable), whatever modes the build
+# left: the server needs nothing more, and fails to start without a readable
+# index.html.
+COPY --from=server --chmod=0555 /out/parfait-web /usr/local/bin/parfait-web
+COPY --from=site --chmod=a=rX /src/web/dist /app/web
 
 ENV LISTEN=:8080 \
     WEB_DIR=/app/web
