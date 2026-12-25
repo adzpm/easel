@@ -427,19 +427,21 @@ jobs:
           for _ in $(seq 30); do curl -sf http://127.0.0.1:8080/healthz >/dev/null && break; sleep 1; done
           docker exec parfait-ci parfait-web healthcheck
           docker inspect -f 'user {{.Config.User}}, read-only {{.HostConfig.ReadonlyRootfs}}' parfait-ci
-      - name: Statuses, types, cache rules and headers
-        run: |
-          docker cp parfait-ci:/app/web "$RUNNER_TEMP/site"
-          docker/check.sh http://127.0.0.1:8080/ "$RUNNER_TEMP/site"
       # The site's files 0444 and its directories 0555, the server 0555, all
       # owned by root: nothing in the image is writable by its user.
       - name: File modes in the image
         run: |
-          docker export parfait-ci | tar -tv | grep -E ' (app/web|usr/local/bin/parfait-web)' | tee "$RUNNER_TEMP/modes"
+          docker export parfait-ci > "$RUNNER_TEMP/rootfs.tar"
+          tar -tvf "$RUNNER_TEMP/rootfs.tar" app/web usr/local/bin/parfait-web | tee "$RUNNER_TEMP/modes"
           if grep -Ev '^(-r--r--r--|dr-xr-xr-x|-r-xr-xr-x) root/root ' "$RUNNER_TEMP/modes"; then
             echo "files above have other modes or owners" >&2
             exit 1
           fi
+      - name: Statuses, types, cache rules and headers
+        run: |
+          tar -xf "$RUNNER_TEMP/rootfs.tar" -C "$RUNNER_TEMP" app/web
+          chmod -R u+w "$RUNNER_TEMP/app"
+          docker/check.sh http://127.0.0.1:8080/ "$RUNNER_TEMP/app/web"
       - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
           version: v0.77.0
