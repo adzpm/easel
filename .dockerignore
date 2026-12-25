@@ -1,0 +1,31 @@
+# The image build copies what it needs by name (docker/Dockerfile); this
+# keeps the rest, and local build output, out of the context.
+
+# VCS, CI and editors
+.git
+.github
+.idea
+.vscode
+.claude
+**/.DS_Store
+
+# Documentation
+docs
+**/*.md
+LICENSE
+
+# Tests and their data: the build runs no tests
+**/*_test.go
+**/testdata
+web/tests
+web/smoke
+web/perf
+web/test-results
+web/playwright-report
+
+# Local build output and dependencies
+web/node_modules
+web/dist
+web/public/core
+**/*.wasm
+**/*.test

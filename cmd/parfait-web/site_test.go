@@ -1,0 +1,402 @@
+package main
+
+import (
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The names of a real build (web/dist after npm run wasm and npm run build).
+var builtFiles = map[string]string{
+	"index.html":                                     "<!doctype html><title>parfait</title>",
+	"assets/index-Edr7ym4x.js":                       "console.log('editor')",
+	"assets/index-BD08pyfA.css":                      "body{}",
+	"assets/JetBrainsMono-Regular-BQaDgvhP.woff2":    "wOF2",
+	"assets/JetBrainsMono-BoldItalic-1xQg2cDl.woff2": "wOF2",
+	"core/parfait.fb4075cb3332f1e7.wasm.gz":          "\x1f\x8bcore",
+	"core/glamour.2f50ced4a96e8e87.wasm.gz":          "\x1f\x8bglamour",
+	"core/wasm_exec.0c949f4996f9a896.js":             "'use strict';",
+	"fonts/OFL.txt":                                  "SIL Open Font License",
+	".hidden":                                        "secret",
+	"assets/.env":                                    "secret",
+}
+
+func newTestSite(t *testing.T) (*site, string) {
+	t.Helper()
+
+	dir := t.TempDir()
+	for name, body := range builtFiles {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s, err := newSite(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = s.Close() })
+
+	return s, dir
+}
+
+func do(s http.Handler, method, target string, header ...string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, http.NoBody)
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+
+	return rec
+}
+
+func checkSecurityHeaders(t *testing.T, what string, h http.Header) {
+	t.Helper()
+
+	for _, kv := range securityHeaders {
+		if got := h.Get(kv[0]); got != kv[1] {
+			t.Errorf("%s: %s = %q, want %q", what, kv[0], got, kv[1])
+		}
+	}
+}
+
+func TestFiles(t *testing.T) {
+	s, _ := newTestSite(t)
+
+	for _, tc := range []struct {
+		target, file, ctype, cache string
+	}{
+		{"/", "index.html", "text/html; charset=utf-8", noCache},
+		{"/?smoke=1", "index.html", "text/html; charset=utf-8", noCache},
+		{"/index.html", "index.html", "text/html; charset=utf-8", noCache},
+		{"/assets/index-Edr7ym4x.js", "assets/index-Edr7ym4x.js", "text/javascript; charset=utf-8", immutable},
+		{"/assets/index-BD08pyfA.css", "assets/index-BD08pyfA.css", "text/css; charset=utf-8", immutable},
+		{"/assets/JetBrainsMono-BoldItalic-1xQg2cDl.woff2", "assets/JetBrainsMono-BoldItalic-1xQg2cDl.woff2", "font/woff2", immutable},
+		{"/core/parfait.fb4075cb3332f1e7.wasm.gz", "core/parfait.fb4075cb3332f1e7.wasm.gz", "application/gzip", immutable},
+		{"/core/glamour.2f50ced4a96e8e87.wasm.gz", "core/glamour.2f50ced4a96e8e87.wasm.gz", "application/gzip", immutable},
+		{"/core/wasm_exec.0c949f4996f9a896.js", "core/wasm_exec.0c949f4996f9a896.js", "text/javascript; charset=utf-8", immutable},
+		{"/fonts/OFL.txt", "fonts/OFL.txt", "text/plain; charset=utf-8", noCache},
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			rec := do(s, method, tc.target)
+			what := method + " " + tc.target
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s: status %d, want 200", what, rec.Code)
+			}
+
+			h := rec.Header()
+			if got := h.Get("Content-Type"); got != tc.ctype {
+				t.Errorf("%s: Content-Type %q, want %q", what, got, tc.ctype)
+			}
+
+			if got := h.Get("Cache-Control"); got != tc.cache {
+				t.Errorf("%s: Cache-Control %q, want %q", what, got, tc.cache)
+			}
+
+			if h.Get("Content-Encoding") != "" {
+				t.Errorf("%s: Content-Encoding %q, want none", what, h.Get("Content-Encoding"))
+			}
+
+			if h.Get("ETag") == "" || h.Get("Last-Modified") == "" {
+				t.Errorf("%s: ETag %q, Last-Modified %q: want both", what, h.Get("ETag"), h.Get("Last-Modified"))
+			}
+
+			want := builtFiles[tc.file]
+			if method == http.MethodHead {
+				want = ""
+			}
+
+			if got := rec.Body.String(); got != want {
+				t.Errorf("%s: body %q, want %q", what, got, want)
+			}
+
+			checkSecurityHeaders(t, what, h)
+		}
+	}
+}
+
+func TestNotFound(t *testing.T) {
+	s, dir := newTestSite(t)
+
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("outside"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(outside, filepath.Join(dir, "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, target := range []string{
+		"/nope",
+		"/nope.html",
+		"/assets/index-AAAAAAAA.js", // a hash a deploy removed: never index.html
+		"/assets",                   // directories: no listings
+		"/assets/",
+		"/core/",
+		"/index.html/",
+		"//index.html",
+		"/./index.html",
+		"/fonts/../index.html",
+		"/%2e%2e/etc/passwd",
+		"/.hidden",
+		"/assets/.env",
+		"/link.txt", // a symlink out of the root
+	} {
+		rec := do(s, http.MethodGet, target)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status %d, want 404", target, rec.Code)
+		}
+
+		if got := rec.Header().Get("Cache-Control"); got != "" {
+			t.Errorf("%s: Cache-Control %q on a 404", target, got)
+		}
+
+		if got := rec.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
+			t.Errorf("%s: Content-Type %q, want text/plain", target, got)
+		}
+
+		if strings.Contains(rec.Body.String(), "secret") || strings.Contains(rec.Body.String(), "html") {
+			t.Errorf("%s: body %q", target, rec.Body.String())
+		}
+
+		checkSecurityHeaders(t, target, rec.Header())
+	}
+}
+
+func TestMethodNotAllowed(t *testing.T) {
+	s, _ := newTestSite(t)
+
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch, http.MethodOptions, "PROPFIND"} {
+		for _, target := range []string{"/", "/index.html", "/nope", healthPath} {
+			rec := do(s, method, target)
+			what := method + " " + target
+
+			if rec.Code != http.StatusMethodNotAllowed {
+				t.Errorf("%s: status %d, want 405", what, rec.Code)
+			}
+
+			if got := rec.Header().Get("Allow"); got != "GET, HEAD" {
+				t.Errorf("%s: Allow %q", what, got)
+			}
+
+			if got := rec.Header().Get("Cache-Control"); got != "" {
+				t.Errorf("%s: Cache-Control %q on a 405", what, got)
+			}
+
+			checkSecurityHeaders(t, what, rec.Header())
+		}
+	}
+}
+
+func TestHealthz(t *testing.T) {
+	s, _ := newTestSite(t)
+
+	rec := do(s, http.MethodGet, healthPath)
+	if rec.Code != http.StatusOK || rec.Body.String() != "ok\n" {
+		t.Fatalf("GET /healthz: %d %q", rec.Code, rec.Body.String())
+	}
+
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control %q, want no-store", got)
+	}
+
+	checkSecurityHeaders(t, "/healthz", rec.Header())
+
+	rec = do(s, http.MethodHead, healthPath)
+	if rec.Code != http.StatusOK || rec.Body.Len() != 0 {
+		t.Fatalf("HEAD /healthz: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestConditionalAndRanges(t *testing.T) {
+	s, _ := newTestSite(t)
+
+	const js = "/assets/index-Edr7ym4x.js"
+
+	first := do(s, http.MethodGet, js)
+	tag, mod := first.Header().Get("ETag"), first.Header().Get("Last-Modified")
+
+	for _, tc := range []struct {
+		name   string
+		header []string
+		status int
+		cache  string
+	}{
+		{"If-None-Match", []string{"If-None-Match", tag}, http.StatusNotModified, immutable},
+		{"If-Modified-Since", []string{"If-Modified-Since", mod}, http.StatusNotModified, immutable},
+		{"If-None-Match, other", []string{"If-None-Match", `"other"`}, http.StatusOK, immutable},
+		{"Range", []string{"Range", "bytes=0-6"}, http.StatusPartialContent, immutable},
+		{"Range, unsatisfiable", []string{"Range", "bytes=9999-"}, http.StatusRequestedRangeNotSatisfiable, ""},
+		{"If-Match, other", []string{"If-Match", `"other"`}, http.StatusPreconditionFailed, ""},
+	} {
+		rec := do(s, http.MethodGet, js, tc.header...)
+		if rec.Code != tc.status {
+			t.Errorf("%s: status %d, want %d", tc.name, rec.Code, tc.status)
+		}
+
+		if got := rec.Header().Get("Cache-Control"); got != tc.cache {
+			t.Errorf("%s: Cache-Control %q, want %q", tc.name, got, tc.cache)
+		}
+
+		checkSecurityHeaders(t, tc.name, rec.Header())
+	}
+
+	rec := do(s, http.MethodGet, "/", "If-None-Match", do(s, http.MethodGet, "/").Header().Get("ETag"))
+	if rec.Code != http.StatusNotModified || rec.Header().Get("Cache-Control") != noCache {
+		t.Errorf("/ revalidated: %d, Cache-Control %q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+}
+
+// The ETag follows the content: a build that gives every file the same time
+// still gets index.html revalidated when it changes.
+func TestETagFollowsContent(t *testing.T) {
+	s, dir := newTestSite(t)
+	p := filepath.Join(dir, "index.html")
+	fixed := time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	if err := os.Chtimes(p, fixed, fixed); err != nil {
+		t.Fatal(err)
+	}
+
+	before := do(s, http.MethodGet, "/").Header().Get("ETag")
+
+	if err := os.WriteFile(p, []byte("<!doctype html><title>parfait, new</title>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Chtimes(p, fixed, fixed); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := do(s, http.MethodGet, "/", "If-None-Match", before)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("changed index.html revalidated with the old ETag: status %d, want 200", rec.Code)
+	}
+
+	if after := rec.Header().Get("ETag"); after == before || !strings.HasPrefix(after, `"`) {
+		t.Errorf("ETag %q after the change, %q before", after, before)
+	}
+}
+
+func TestCacheControl(t *testing.T) {
+	for p, want := range map[string]string{
+		"/assets/index-Edr7ym4x.js":                       immutable,
+		"/assets/index-BD08pyfA.css":                      immutable,
+		"/assets/JetBrainsMono-Bold-D4WEaHbo.woff2":       immutable,
+		"/assets/JetBrainsMono-BoldItalic-1xQg2cDl.woff2": immutable,
+		"/assets/a-b_c-x-Y_z-1234.js":                     immutable, // - and _ are hash characters too
+		"/core/parfait.fb4075cb3332f1e7.wasm.gz":          immutable,
+		"/core/glamour.2f50ced4a96e8e87.wasm.gz":          immutable,
+		"/core/wasm_exec.0c949f4996f9a896.js":             immutable,
+		"/":                                               noCache,
+		"/index.html":                                     noCache,
+		"/fonts/OFL.txt":                                  noCache,
+		"/assets/index.js":                                noCache, // no hash
+		"/assets/index-short.js":                          noCache,
+		"/assets/sub/index-Edr7ym4x.js":                   noCache,
+		"/assets/index-Edr7ym4x.html":                     noCache,
+		"/core/parfait.missing.wasm.gz":                   noCache, // the editor's name when the core was not built
+		"/core/parfait.fb4075cb3332f1e7.wasm":             noCache,
+		"/core/parfait.FB4075CB3332F1E7.wasm.gz":          noCache,
+		"/core/wasm_exec.js":                              noCache,
+		"/x/core/wasm_exec.0c949f4996f9a896.js":           noCache,
+	} {
+		if got := cacheControl(p); got != want {
+			t.Errorf("cacheControl(%q) = %q, want %q", p, got, want)
+		}
+	}
+}
+
+// The real build, when there is one (npm run wasm && npm run build in web/):
+// every file under assets/ and core/ has a hashed name, and nothing else does.
+func TestCacheControlOfTheBuild(t *testing.T) {
+	dist := filepath.Join("..", "..", "web", "dist")
+	if _, err := os.Stat(filepath.Join(dist, "index.html")); err != nil {
+		t.Skip("no build in web/dist")
+	}
+
+	n := 0
+	err := filepath.WalkDir(dist, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+
+		rel, err := filepath.Rel(dist, p)
+		if err != nil {
+			return err
+		}
+
+		name := "/" + filepath.ToSlash(rel)
+		want := noCache
+
+		if strings.HasPrefix(name, "/assets/") || strings.HasPrefix(name, "/core/") {
+			want = immutable
+		}
+
+		if got := cacheControl(name); got != want {
+			t.Errorf("cacheControl(%q) = %q, want %q", name, got, want)
+		}
+
+		if contentType(name) == "application/octet-stream" {
+			t.Errorf("contentType(%q): no type for a file the build ships", name)
+		}
+
+		n++
+
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Logf("%d files", n)
+}
+
+func TestContentType(t *testing.T) {
+	for name, want := range map[string]string{
+		"index.html":    "text/html; charset=utf-8",
+		"a.js":          "text/javascript; charset=utf-8",
+		"a.mjs":         "text/javascript; charset=utf-8",
+		"a.css":         "text/css; charset=utf-8",
+		"a.json":        "application/json",
+		"a.wasm":        "application/wasm",
+		"a.wasm.gz":     "application/gzip",
+		"a.woff2":       "font/woff2",
+		"a.woff":        "font/woff",
+		"a.ttf":         "font/ttf",
+		"a.svg":         "image/svg+xml",
+		"a.png":         "image/png",
+		"a.webp":        "image/webp",
+		"a.ico":         "image/x-icon",
+		"a.txt":         "text/plain; charset=utf-8",
+		"a.webmanifest": "application/manifest+json",
+		"A.HTML":        "text/html; charset=utf-8",
+		"a.unknown":     "application/octet-stream",
+		"no-extension":  "application/octet-stream",
+	} {
+		if got := contentType(name); got != want {
+			t.Errorf("contentType(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestMissingRoot(t *testing.T) {
+	if _, err := newSite(filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Fatal("newSite of a missing directory: no error")
+	}
+}

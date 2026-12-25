@@ -1,0 +1,46 @@
+name: Smoke
+
+# The smoke test (web/smoke/live.spec.ts) against the published site, run by
+# hand after a deploy: headless Chromium loads the site, waits for the core
+# of the expected commit, renders the sample, exports Go and plays it.
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: The site to test
+        required: true
+        default: https://parfait.adz.pm/
+        type: string
+      commit:
+        description: The commit the site must serve (full or short hash; empty for any)
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Smoke test the site (headless Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Smoke test
+        env:
+          SMOKE_URL: ${{ inputs.url }}
+          SMOKE_SHA: ${{ inputs.commit }}
+        run: npx playwright test -c playwright.smoke.config.ts

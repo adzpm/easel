@@ -20,14 +20,21 @@ const tmp = join(web, 'node_modules', '.parfait');
 mkdirSync(out, { recursive: true });
 mkdirSync(tmp, { recursive: true });
 
-// The version is the commit's short hash (the post-deploy smoke test checks
-// it against the pushed commit), with -dirty for uncommitted changes.
+// The version is PARFAIT_VERSION when it is set (the image build has no .git
+// and passes the commit in it), else the commit's short hash, with -dirty for
+// uncommitted changes. The smoke test (web/smoke/live.spec.ts) checks it
+// against the commit it expects.
 let version = 'dev';
-try {
-  version = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root }).toString().trim();
-  if (execFileSync('git', ['status', '--porcelain'], { cwd: root }).toString().trim() !== '') version += '-dirty';
-} catch {
-  // not a git checkout
+if (process.env.PARFAIT_VERSION) {
+  version = process.env.PARFAIT_VERSION;
+  if (!/^[0-9A-Za-z][0-9A-Za-z._+-]*$/.test(version)) throw new Error(`PARFAIT_VERSION ${JSON.stringify(version)}: letters, digits and . _ + - only`);
+} else {
+  try {
+    version = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root }).toString().trim();
+    if (execFileSync('git', ['status', '--porcelain'], { cwd: root }).toString().trim() !== '') version += '-dirty';
+  } catch {
+    // not a git checkout
+  }
 }
 
 // Two binaries: the core, and Glamour's (Markdown), which the editor loads

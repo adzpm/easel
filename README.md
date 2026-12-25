@@ -12,7 +12,7 @@
   <a href="docs"><img src="https://img.shields.io/badge/docs-1A1AC8?style=flat" alt="Documentation"></a>
   <a href="https://github.com/adzpm/parfait/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/adzpm/parfait/ci.yml?label=ci&amp;labelColor=1A1AC8&amp;style=flat&amp;branch=main" alt="Build status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/adzpm/parfait?color=EEEEFB&amp;label=license&amp;labelColor=1A1AC8&amp;style=flat" alt="License"></a>
-  <a href="https://adzpm.github.io/parfait/"><img src="https://img.shields.io/badge/site-adzpm.github.io%2Fparfait-EEEEFB?labelColor=1A1AC8&amp;style=flat" alt="site: adzpm.github.io/parfait"></a>
+  <a href="https://parfait.adz.pm/"><img src="https://img.shields.io/badge/site-parfait.adz.pm-EEEEFB?labelColor=1A1AC8&amp;style=flat" alt="site: parfait.adz.pm"></a>
 </p>
 
 parfait lays out terminal screens in the browser with all six charm modules:
@@ -30,11 +30,11 @@ yours to keep.
   <img src="docs/screenshot.png" width="830" alt="parfait with its six-module sample: a sidebar whose width a spring moves, its motion group open on the right; a Markdown viewer, a rollout bar and a deploy form that slides in">
 </p>
 
-Try it at **https://adzpm.github.io/parfait/**: it runs in your browser, with
+Try it at **https://parfait.adz.pm/**: it runs in your browser, with
 no server and no sign-in.
 
 ```sh
-# Open https://adzpm.github.io/parfait/, press Export Go (⌘E), then Download .zip
+# Open https://parfait.adz.pm/, press Export Go (⌘E), then Download .zip
 unzip launch.zip && cd launch && go run .
 ```
 
@@ -60,7 +60,7 @@ How the parts fit together: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
 
 **From the site to a running program:**
 
-1. Open **https://adzpm.github.io/parfait/**. A first visit opens *Launch*, a design that uses all six modules.
+1. Open **https://parfait.adz.pm/**. A first visit opens *Launch*, a design that uses all six modules.
 2. Press **▶ Play** (⌘.) and try it: f2 folds the sidebar away and back with its spring, ctrl+d slides the deploy panel in (fill its form in and it slides out, then closes), + and - move the rollout bar.
 3. Press **Export Go** (⌘E), then **Download .zip**.
 4. In a terminal, with Go 1.26 or newer: `unzip launch.zip && cd launch && go run .`
@@ -87,6 +87,20 @@ The command-line tool renders and exports without the browser:
 go run ./cmd/parfait render -size 100x30 core/testdata/samples/mail.json
 go run ./cmd/parfait export -o /tmp/mail core/testdata/samples/mail.json
 ```
+
+## How the site is published
+
+The site is a container image: `docker/Dockerfile` builds the editor and the
+core, and serves them with a small Go file server (`cmd/parfait-web`). A tag
+`vX.Y.Z` makes the release workflow push the image to
+`registry.adz.pm/adzpm/parfait`, from where it is deployed to the maintainer's
+own cluster. CI builds and checks the same image on every change, without
+pushing it.
+
+The site used to be at `https://adzpm.github.io/parfait/`. A design saved in the
+browser there stays in that browser's storage for the old address: open the old
+address, press **Save** to get a `.parfait.json` file, and open that file at
+https://parfait.adz.pm/.
 
 ## Roadmap
 

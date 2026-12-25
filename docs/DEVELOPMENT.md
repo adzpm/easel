@@ -24,6 +24,8 @@ npm run size                        # the size budgets of both wasm binaries
 
 CI runs the core's tests with the race detector in four parts side by side: each test belongs to one part by a hash of its name, and the heavy tests (`splitTests` in `core/shard_test.go`) give each of their cases to one part and skip the others' as "runs in another shard"; a large document's sessions are split between a few cases. A last job (`cmd/shardcheck`) reads every part's `go test -json` output and fails unless every test `go test -list` lists ran in exactly one part and every case in exactly one, so a test the split does not see fails CI. Everything else in Go (vet, lint, the other packages with the race detector, the fuzzing) is one job; a change of documentation alone (Markdown at the top of the repository, `docs/`) runs none of them.
 
+The site's container image (`docker/Dockerfile`) is the built site served by `cmd/parfait-web`, a small Go file server. CI builds it for every change without pushing it, runs it read-only, checks the status, type, cache rule and headers of each kind of file with `docker/check.sh`, scans it with Trivy and runs the smoke test (`web/smoke/`) against it. A tag `vX.Y.Z` runs the release workflow, which scans the image again and pushes it to `registry.adz.pm/adzpm/parfait`. The Smoke workflow, started by hand, runs the smoke test against the published site; locally, `SMOKE_URL=https://parfait.adz.pm/ npx playwright test -c playwright.smoke.config.ts` in `web/` does the same.
+
 The command-line tool renders and exports without the browser:
 
 ```sh
