@@ -1,15 +1,19 @@
 // Command parfait-web serves the built parfait site (web/dist) in the
 // container image (docker/Dockerfile).
 //
-//	parfait-web [serve] [-listen :8080] [-root web/dist] [-max-conns 128]
-//	parfait-web healthcheck [-listen :8080]
+//	parfait-web [serve] [-listen :8080] [-health-listen :8081] [-root web/dist] [-max-conns 128]
+//	parfait-web healthcheck [-health-listen :8081]
 //
-// serve, the default, runs the server until SIGTERM or SIGINT, then lets the
-// requests in flight finish; it does not start without a readable index.html
-// in -root. healthcheck exits 0 if the server on -listen answers /healthz: the
-// image has no shell or curl for Docker's HEALTHCHECK. -listen, -root and
-// -max-conns default to $LISTEN, $WEB_DIR and $MAX_CONNS when they are set.
-// The server uses the standard library only and writes nothing to disk.
+// serve, the default, runs the site on -listen and a liveness listener on
+// -health-listen until SIGTERM or SIGINT, then lets the requests in flight
+// finish; it does not start without a readable index.html in -root. The site
+// serves at most -max-conns connections at once; the liveness listener
+// answers only /healthz and is outside that cap, so a full site is not taken
+// for a dead process. healthcheck exits 0 if the liveness listener answers
+// /healthz: the image has no shell or curl for Docker's HEALTHCHECK. The
+// flags default to $LISTEN, $HEALTH_LISTEN, $WEB_DIR and $MAX_CONNS when they
+// are set. The server uses the standard library only and writes nothing to
+// disk.
 package main
 
 import (
@@ -55,14 +59,16 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 
 	fs := flag.NewFlagSet("parfait-web "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	listen := fs.String("listen", envOr("LISTEN", ":8080"), "address to listen on (env LISTEN)")
+	healthListen := fs.String("health-listen", envOr("HEALTH_LISTEN", ":8081"),
+		"address of the liveness listener, outside the connection cap (env HEALTH_LISTEN)")
 
 	var (
-		root     *string
-		maxConns *int
+		listen, root *string
+		maxConns     *int
 	)
 
 	if cmd == cmdServe {
+		listen = fs.String("listen", envOr("LISTEN", ":8080"), "address of the site (env LISTEN)")
 		root = fs.String("root", envOr("WEB_DIR", "web/dist"), "directory with the built site (env WEB_DIR)")
 
 		n, err := strconv.Atoi(envOr("MAX_CONNS", strconv.Itoa(defaultMaxConns)))
@@ -82,7 +88,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 
 	if cmd == cmdHealthcheck {
-		return healthcheck(ctx, *listen)
+		return healthcheck(ctx, *healthListen)
 	}
 
 	if *maxConns < 1 {
@@ -94,7 +100,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	defer stop()
 
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	opts := options{listen: *listen, root: *root, maxConns: *maxConns, grace: shutdownGrace}
+	opts := options{listen: *listen, healthListen: *healthListen, root: *root, maxConns: *maxConns, grace: shutdownGrace}
 
 	return serve(ctx, opts, log, nil)
 }
@@ -113,8 +119,9 @@ const (
 	shutdownGrace = 10 * time.Second
 
 	// What one client may take of the server: 10 s to send its request
-	// headers, 30 s for the whole request (a GET has no body), 30 s idle
-	// between two requests. The write timeout bounds a whole answer: the
+	// headers, 30 s for the whole request (a GET has no body), 15 s idle
+	// between two requests (an idle keep-alive connection holds a slot of
+	// the cap). The write timeout bounds a whole answer: the
 	// largest file, the Markdown renderer, is about 7 MB, which takes 5
 	// minutes at 24 KB/s. The page sends no cookies: 8 KB of request line
 	// and headers is plenty (net/http reads 4 KB beyond it before it answers
@@ -122,7 +129,7 @@ const (
 	readHeaderTimeout = 10 * time.Second
 	readTimeout       = 30 * time.Second
 	writeTimeout      = 5 * time.Minute
-	idleTimeout       = 30 * time.Second
+	idleTimeout       = 15 * time.Second
 	maxHeaderBytes    = 8 << 10
 
 	// defaultMaxConns caps the connections served at once; more wait in the
@@ -137,15 +144,17 @@ const (
 
 // options are what serve needs from the command line.
 type options struct {
-	listen, root string
-	maxConns     int
-	grace        time.Duration
+	listen, healthListen, root string
+	maxConns                   int
+	grace                      time.Duration
 }
 
-// serve runs the site from opts.root on opts.listen until ctx is done, then
-// shuts down gracefully within opts.grace. ready, if not nil, is told the
-// address once the server listens.
-func serve(ctx context.Context, opts options, log *slog.Logger, ready func(net.Addr)) error {
+// serve runs the site from opts.root on opts.listen and the liveness
+// listener on opts.healthListen until ctx is done, then shuts both down
+// gracefully within opts.grace. If either cannot listen, or either server
+// stops on its own, serve stops both and returns the error. ready, if not
+// nil, is told both addresses once the servers listen.
+func serve(ctx context.Context, opts options, log *slog.Logger, ready func(site, health net.Addr)) error {
 	s, err := newSite(opts.root, log)
 	if err != nil {
 		return err
@@ -157,21 +166,39 @@ func serve(ctx context.Context, opts options, log *slog.Logger, ready func(net.A
 		return err
 	}
 
-	ln = limitConns(ln, opts.maxConns)
-	srv := newServer(s, log)
+	hln, err := new(net.ListenConfig).Listen(ctx, "tcp", opts.healthListen)
+	if err != nil {
+		_ = ln.Close()
 
-	log.Info("listening", "addr", ln.Addr().String(), "root", opts.root, "max_conns", opts.maxConns)
-
-	if ready != nil {
-		ready(ln.Addr())
+		return fmt.Errorf("health listener: %w", err)
 	}
 
-	errc := make(chan error, 1)
+	ln = limitConns(ln, opts.maxConns)
+	srvs := []*http.Server{newServer(s, log), healthServer(log)}
 
-	go func() { errc <- srv.Serve(ln) }()
+	log.Info("listening", "addr", ln.Addr().String(), "health_addr", hln.Addr().String(),
+		"root", opts.root, "max_conns", opts.maxConns)
+
+	if ready != nil {
+		ready(ln.Addr(), hln.Addr())
+	}
+
+	errc := make(chan error, len(srvs))
+
+	go func() { errc <- srvs[0].Serve(ln) }()
+	go func() { errc <- srvs[1].Serve(hln) }()
 
 	select {
 	case err := <-errc:
+		for _, srv := range srvs {
+			_ = srv.Close()
+		}
+
+		// the other one ends with http.ErrServerClosed, from Close
+		if other := <-errc; !errors.Is(other, http.ErrServerClosed) {
+			err = errors.Join(err, other)
+		}
+
 		return err
 	case <-ctx.Done():
 	}
@@ -181,20 +208,24 @@ func serve(ctx context.Context, opts options, log *slog.Logger, ready func(net.A
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), opts.grace)
 	defer cancel()
 
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		if !errors.Is(err, context.DeadlineExceeded) {
-			return err
+	for _, srv := range srvs {
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			if !errors.Is(err, context.DeadlineExceeded) {
+				return err
+			}
+
+			// Stopping is what was asked for: a download still running when
+			// the grace is over is cut, and that is a clean exit.
+			log.Warn("shutdown grace is over, closing the connections still open")
+
+			_ = srv.Close()
 		}
-
-		// Stopping is what was asked for: a download still running when the
-		// grace is over is cut, and that is a clean exit.
-		log.Warn("shutdown grace is over, closing the connections still open")
-
-		_ = srv.Close()
 	}
 
-	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
-		return err
+	for range srvs {
+		if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
 	}
 
 	return nil
@@ -276,7 +307,7 @@ func (c *limitConn) ReadFrom(r io.Reader) (int64, error) {
 	return io.Copy(c.Conn, r)
 }
 
-// healthcheck asks the server on listen for /healthz, on loopback.
+// healthcheck asks the liveness listener on listen for /healthz, on loopback.
 func healthcheck(ctx context.Context, listen string) error {
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil {

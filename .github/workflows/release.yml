@@ -75,10 +75,11 @@ jobs:
       # trivy-action/setup-trivy tags were hijacked in March 2026
       # (GHSA-69fq-xp46-6x23): pin the action by SHA and Trivy by version,
       # the version ci.yml and trivy.yml run.
+      # No Actions cache in a release: Trivy is downloaded every time.
       - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
           version: v0.77.0
-          cache: true
+          cache: false
 
       # The npm lockfile with its dev dependencies (the build tools that make
       # the site), go.sum and the modules exported projects require.
@@ -113,11 +114,14 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: PARFAIT_VERSION=${{ github.sha }}
 
+      # Trivy reads an OCI layout from a directory, not from the archive.
       - name: Scan the image, each platform (fixable HIGH/CRITICAL)
         run: |
+          mkdir "$RUNNER_TEMP/layout"
+          tar -xf "$RUNNER_TEMP/image/parfait.oci.tar" -C "$RUNNER_TEMP/layout"
           for platform in linux/amd64 linux/arm64; do
             trivy image --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 \
-              --platform "$platform" --input "$RUNNER_TEMP/image/parfait.oci.tar"
+              --platform "$platform" --input "$RUNNER_TEMP/layout"
           done
 
       - name: Checksum of the scanned archive

@@ -17,24 +17,25 @@ import (
 	"time"
 )
 
-// startServe runs serve on a free loopback port and returns its address and
-// a function that stops it and returns serve's error.
-func startServe(t *testing.T, root string, maxConns int) (string, func() error) {
+// startServe runs serve on free loopback ports and returns the addresses of
+// the site and of the liveness listener, and a function that stops serve and
+// returns its error.
+func startServe(t *testing.T, root string, maxConns int) (string, string, func() error) {
 	t.Helper()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	addrc := make(chan string, 1)
+	addrc := make(chan [2]string, 1)
 	errc := make(chan error, 1)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	go func() {
-		opts := options{listen: "127.0.0.1:0", root: root, maxConns: maxConns, grace: time.Second}
-		errc <- serve(ctx, opts, log, func(a net.Addr) { addrc <- a.String() })
+		opts := options{listen: "127.0.0.1:0", healthListen: "127.0.0.1:0", root: root, maxConns: maxConns, grace: time.Second}
+		errc <- serve(ctx, opts, log, func(site, health net.Addr) { addrc <- [2]string{site.String(), health.String()} })
 	}()
 
 	select {
-	case addr := <-addrc:
-		return addr, func() error {
+	case a := <-addrc:
+		return a[0], a[1], func() error {
 			cancel()
 
 			select {
@@ -52,12 +53,12 @@ func startServe(t *testing.T, root string, maxConns int) (string, func() error) 
 		t.Fatal("serve did not start")
 	}
 
-	return "", nil
+	return "", "", nil
 }
 
 func TestServeAndHealthcheck(t *testing.T) {
 	_, dir := newTestSite(t)
-	addr, stop := startServe(t, dir, defaultMaxConns)
+	addr, health, stop := startServe(t, dir, defaultMaxConns)
 
 	res, err := http.Get("http://" + addr + "/")
 	if err != nil {
@@ -71,15 +72,21 @@ func TestServeAndHealthcheck(t *testing.T) {
 		t.Fatalf("GET /: %d %q", res.StatusCode, body)
 	}
 
-	if err := run(context.Background(), []string{"healthcheck", "-listen", addr}, io.Discard); err != nil {
+	if err := run(context.Background(), []string{"healthcheck", "-health-listen", health}, io.Discard); err != nil {
 		t.Fatalf("healthcheck of a running server: %v", err)
+	}
+
+	t.Setenv("HEALTH_LISTEN", health)
+
+	if err := run(context.Background(), []string{"healthcheck"}, io.Discard); err != nil {
+		t.Fatalf("healthcheck with HEALTH_LISTEN: %v", err)
 	}
 
 	if err := stop(); err != nil {
 		t.Fatalf("serve after a graceful stop: %v", err)
 	}
 
-	if err := healthcheck(context.Background(), addr); err == nil {
+	if err := healthcheck(context.Background(), health); err == nil {
 		t.Fatal("healthcheck of a stopped server: no error")
 	}
 }
@@ -98,7 +105,7 @@ func TestGracefulShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	addr, stop := startServe(t, dir, defaultMaxConns)
+	addr, _, stop := startServe(t, dir, defaultMaxConns)
 
 	res, err := http.Get("http://" + addr + "/big.txt")
 	if err != nil {
@@ -141,8 +148,12 @@ func TestRunArguments(t *testing.T) {
 		t.Error("serve of a missing root: no error")
 	}
 
-	if err := run(context.Background(), []string{"healthcheck", "-listen", "no-port"}, io.Discard); err == nil {
-		t.Error("healthcheck -listen without a port: no error")
+	if err := run(context.Background(), []string{"healthcheck", "-health-listen", "no-port"}, io.Discard); err == nil {
+		t.Error("healthcheck -health-listen without a port: no error")
+	}
+
+	if err := run(context.Background(), []string{"healthcheck", "-listen", ":8080"}, io.Discard); err == nil {
+		t.Error("healthcheck -listen: no error (healthcheck asks the liveness listener only)")
 	}
 
 	if err := run(context.Background(), []string{"-nope"}, io.Discard); err == nil {
@@ -171,7 +182,7 @@ func TestServerLimits(t *testing.T) {
 		{"ReadHeaderTimeout", srv.ReadHeaderTimeout, 10 * time.Second},
 		{"ReadTimeout", srv.ReadTimeout, 30 * time.Second},
 		{"WriteTimeout", srv.WriteTimeout, 5 * time.Minute},
-		{"IdleTimeout", srv.IdleTimeout, 30 * time.Second},
+		{"IdleTimeout", srv.IdleTimeout, 15 * time.Second},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s = %v, want %v", c.name, c.got, c.want)
@@ -185,6 +196,12 @@ func TestServerLimits(t *testing.T) {
 	if !srv.DisableGeneralOptionsHandler {
 		t.Error("DisableGeneralOptionsHandler is off: OPTIONS * would bypass the handler")
 	}
+
+	h := healthServer(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if h.ReadHeaderTimeout != 2*time.Second || h.ReadTimeout != 2*time.Second || h.WriteTimeout != 2*time.Second ||
+		h.IdleTimeout != 5*time.Second || h.MaxHeaderBytes != 4<<10 {
+		t.Errorf("health server limits: %+v", h)
+	}
 }
 
 // Over a real connection: OPTIONS * reaches the handler (405 with the
@@ -192,7 +209,7 @@ func TestServerLimits(t *testing.T) {
 // allows beyond it) are refused with 431.
 func TestServerOverTheWire(t *testing.T) {
 	_, dir := newTestSite(t)
-	addr, stop := startServe(t, dir, defaultMaxConns)
+	addr, _, stop := startServe(t, dir, defaultMaxConns)
 
 	defer func() {
 		if err := stop(); err != nil {
@@ -235,10 +252,11 @@ func TestServerOverTheWire(t *testing.T) {
 	}
 }
 
-// With the cap full, a new connection waits until one closes.
+// With the cap full, a new connection to the site waits until one closes,
+// and the liveness listener answers all along.
 func TestConnectionCap(t *testing.T) {
 	_, dir := newTestSite(t)
-	addr, stop := startServe(t, dir, 1)
+	addr, health, stop := startServe(t, dir, 1)
 
 	defer func() {
 		if err := stop(); err != nil {
@@ -257,6 +275,10 @@ func TestConnectionCap(t *testing.T) {
 	if res, err := client.Get("http://" + addr + "/healthz"); err == nil {
 		_ = res.Body.Close()
 		t.Fatal("a second connection was served while the only slot was held")
+	}
+
+	if err := healthcheck(context.Background(), health); err != nil {
+		t.Fatalf("liveness while the site's slot is held: %v", err)
 	}
 
 	_ = held.Close()
@@ -316,5 +338,44 @@ func TestEnvOr(t *testing.T) {
 
 	if got := envOr("PARFAIT_WEB_TEST", "fallback"); got != "set" {
 		t.Errorf("set: %q", got)
+	}
+}
+
+// The liveness listener answers GET and HEAD /healthz, and 404 to anything
+// else: it serves none of the site.
+func TestHealthListener(t *testing.T) {
+	for _, tc := range []struct {
+		method, target string
+		status         int
+		body           string
+	}{
+		{http.MethodGet, "/healthz", http.StatusOK, "ok\n"},
+		{http.MethodHead, "/healthz", http.StatusOK, ""},
+		{http.MethodPost, "/healthz", http.StatusNotFound, "404 page not found\n"},
+		{http.MethodGet, "/", http.StatusNotFound, "404 page not found\n"},
+		{http.MethodGet, "/index.html", http.StatusNotFound, "404 page not found\n"},
+	} {
+		rec := httptest.NewRecorder()
+		healthz(rec, httptest.NewRequest(tc.method, tc.target, http.NoBody))
+
+		if rec.Code != tc.status || rec.Body.String() != tc.body {
+			t.Errorf("%s %s: %d %q, want %d %q", tc.method, tc.target, rec.Code, rec.Body.String(), tc.status, tc.body)
+		}
+	}
+}
+
+// serve does not start when the liveness listener cannot listen.
+func TestServeHealthPortTaken(t *testing.T) {
+	_, dir := newTestSite(t)
+
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = taken.Close() }()
+
+	opts := options{listen: "127.0.0.1:0", healthListen: taken.Addr().String(), root: dir, maxConns: 1, grace: time.Second}
+	if err := serve(context.Background(), opts, slog.New(slog.NewTextHandler(io.Discard, nil)), nil); err == nil {
+		t.Fatal("serve with the health port taken: no error")
 	}
 }

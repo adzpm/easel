@@ -65,6 +65,27 @@ jobs:
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
+  # The workflows and the image's scripts: actionlint (with shellcheck on
+  # the run: blocks), zizmor, shellcheck. Pinned versions; offline.
+  workflows:
+    name: Workflow and script lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: actionlint
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: zizmor
+        run: pipx run --spec zizmor==1.33.1 zizmor --offline .github/workflows
+      - name: shellcheck
+        run: shellcheck docker/*.sh
+
   # The core's tests with the race detector, in four parts side by side: one
   # job took 33 minutes. Each test belongs to one part by a hash of its name
   # (PARFAIT_SHARD, see core/shard_test.go), the heavy tests' cases each to
@@ -423,10 +444,13 @@ jobs:
       - name: Run the image
         run: |
           docker run -d --name parfait-ci --read-only --cap-drop ALL \
-            --security-opt no-new-privileges -p 127.0.0.1:8080:8080 parfait:ci
+            --security-opt no-new-privileges -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 parfait:ci
           for _ in $(seq 30); do curl -sf http://127.0.0.1:8080/healthz >/dev/null && break; sleep 1; done
           docker exec parfait-ci parfait-web healthcheck
           docker inspect -f 'user {{.Config.User}}, read-only {{.HostConfig.ReadonlyRootfs}}' parfait-ci
+          # The liveness listener: /healthz only.
+          curl -sSf http://127.0.0.1:8081/healthz
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/)" = 404
       # Owned by root and writable by no one else: the site's files 0444, its
       # directories 0555 (app/web itself 0755, made by COPY), the server 0555.
       - name: File modes in the image
@@ -450,11 +474,14 @@ jobs:
         with:
           version: v0.77.0
           cache: true
+      # Trivy reads an OCI layout from a directory, not from the archive.
       - name: Trivy scan of the archive, each platform (fixable HIGH/CRITICAL)
         run: |
+          mkdir "$RUNNER_TEMP/layout"
+          tar -xf "$RUNNER_TEMP/parfait.oci.tar" -C "$RUNNER_TEMP/layout"
           for platform in linux/amd64 linux/arm64; do
             trivy image --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 \
-              --platform "$platform" --input "$RUNNER_TEMP/parfait.oci.tar"
+              --platform "$platform" --input "$RUNNER_TEMP/layout"
           done
       # docker/push.sh as the release runs it, to a registry on the runner:
       # the pushed index must have the archive's digest and both platforms.

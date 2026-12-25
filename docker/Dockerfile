@@ -55,11 +55,15 @@ LABEL org.opencontainers.image.title="parfait" \
 COPY --from=server --chmod=0555 /out/parfait-web /usr/local/bin/parfait-web
 COPY --from=site --chmod=a=rX /src/web/dist /app/web
 
+# The site on 8080; on 8081 only /healthz, outside the site's connection cap,
+# for liveness probes.
 ENV LISTEN=:8080 \
+    HEALTH_LISTEN=:8081 \
     WEB_DIR=/app/web
 # the image's nonroot user
 USER 65532:65532
-EXPOSE 8080
+EXPOSE 8080 8081
 
+# Asks /healthz on HEALTH_LISTEN.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 CMD ["parfait-web", "healthcheck"]
 ENTRYPOINT ["parfait-web"]
