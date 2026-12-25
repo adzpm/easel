@@ -12,8 +12,8 @@ const coreWasm = coreFiles.find((f) => /^parfait\.[0-9a-f]{16}\.wasm\.gz$/.test(
 const coreExec = coreFiles.find((f) => /^wasm_exec\.[0-9a-f]{16}\.js$/.test(f)) ?? 'wasm_exec.missing.js';
 const glamourWasm = coreFiles.find((f) => /^glamour\.[0-9a-f]{16}\.wasm\.gz$/.test(f)) ?? 'glamour.missing.wasm.gz';
 
-// The site is served from https://adzpm.github.io/parfait/ on GitHub Pages,
-// so production builds use a relative base that works under any path.
+// Production builds use a relative base, so the same build works at
+// https://parfait.adz.pm/ and under any other path.
 export default defineConfig({
   base: './',
   plugins: [svelte()],
@@ -25,6 +25,9 @@ export default defineConfig({
   build: {
     target: 'es2022',
     assetsInlineLimit: 0,
+    // dist/.vite/manifest.json: the files Vite named after a hash of their
+    // content, which the image's server (cmd/parfait-web) caches for good.
+    manifest: true,
   },
   test: {
     include: ['src/**/*.test.ts'],

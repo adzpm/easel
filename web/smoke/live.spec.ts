@@ -2,11 +2,13 @@ import { expect, test } from '@playwright/test';
 
 // Smoke test of a published site: a first visit loads the core and the
 // Markdown renderer and shows the six-module sample, which exports Go, and
-// Play starts, moves a spring and quits. CI runs it against the
-// local preview in the web job, and against SMOKE_URL after every deploy,
-// so a broken deploy fails CI (the site is live by then: it flags the
-// deploy, it does not roll it back). With SMOKE_SHA set, it waits until the
-// site serves the core built from that commit.
+// Play starts, moves a spring and quits. CI runs it against the local
+// preview in the web job and against the container image in the image job;
+// the Smoke workflow runs it against the published site after a deploy (or
+// by hand: SMOKE_URL=https://parfait.adz.pm/ npx playwright test -c
+// playwright.smoke.config.ts). With SMOKE_SHA set, it waits until the site
+// serves the core built from that commit (a full or a short hash, either
+// way round).
 test('the published editor loads, renders, exports and plays', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -22,7 +24,8 @@ test('the published editor loads, renders, exports and plays', async ({ page }) 
         await page.goto('./?smoke=' + (sha || Date.now()));
         await expect(page.getByTestId('stage')).toBeVisible({ timeout: 60_000 });
         const version = await page.evaluate(() => (window as unknown as { parfaitCore: { version: string } }).parfaitCore.version);
-        return !sha || sha.startsWith(version.replace(/-dirty$/, ''));
+        const v = version.replace(/-dirty$/, '');
+        return !sha || sha.startsWith(v) || v.startsWith(sha);
       },
       { timeout: 300_000, intervals: [5_000, 10_000, 20_000] },
     )

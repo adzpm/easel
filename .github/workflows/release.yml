@@ -1,0 +1,220 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*.[0-9]*.[0-9]*'
+
+# A tag vX.Y.Z on a commit of main publishes the site's image as
+# registry.adz.pm/adzpm/parfait:X.Y.Z, and only that tag: no latest, no X.Y
+# or X. The deployment pins X.Y.Z with the digest the push job prints in its
+# summary. In order: the tag is checked (vX.Y.Z, on main); CI runs on the
+# commit (ci.yml, every job of it, none skipped); the image is built once for
+# linux/amd64 and linux/arm64 into an OCI archive, which Trivy scans; that
+# same archive is run and checked, then pushed, as the registry user in the
+# repository secrets REGISTRY_USERNAME and REGISTRY_PASSWORD. X.Y.Z is
+# write-once on the registry: a release run again after its push fails
+# there, so a new version needs a new tag.
+
+permissions:
+  contents: read
+
+# One release runs at a time, whatever the tag, and a running one is never
+# cancelled. GitHub keeps only one waiting behind it, though: a newer tag
+# replaces (cancels) a release that is still waiting, which then has to be
+# run again by hand.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  IMAGE: registry.adz.pm/adzpm/parfait
+  # The modules every exported project requires (core/exportdeps), which
+  # Trivy does not find by their file name; as in ci.yml and trivy.yml.
+  TRIVY_FILE_PATTERNS: 'gomod:core/exportdeps/require\.txt'
+
+jobs:
+  verify:
+    name: The tag is vX.Y.Z on main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the tag and its commit
+        run: |
+          if ! [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::$GITHUB_REF_NAME is not vX.Y.Z"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not a commit of main"
+            exit 1
+          fi
+          echo "$GITHUB_REF_NAME is $GITHUB_SHA, on main"
+
+  # Every CI job on the tagged commit, image job included (it runs the image,
+  # checks it and smoke-tests it), whatever the commit changed: with all,
+  # none is skipped, and the output ran is "true" only when each ran and
+  # passed. No secrets.
+  tests:
+    name: CI
+    needs: [verify]
+    # The workspace-relative form: actionlint (1.7.12) does not read the
+    # self-repository form ($/) yet.
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
+    with:
+      all: true
+
+  # The image, built once, and the Trivy gate on the sources and on each
+  # platform of that build. No secrets, no layer cache from any other run.
+  scan:
+    name: Build and scan the image
+    needs: [verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # What the push job checks the archive it downloads against: job
+    # outputs, which no other job of the run can change.
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
+      digest: ${{ steps.digest.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # trivy-action/setup-trivy tags were hijacked in March 2026
+      # (GHSA-69fq-xp46-6x23): pin the action by SHA and Trivy by version,
+      # the version ci.yml and trivy.yml run.
+      # No Actions cache in a release: Trivy is downloaded every time.
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.77.0
+          cache: false
+
+      # The npm lockfile with its dev dependencies (the build tools that make
+      # the site), go.sum and the modules exported projects require.
+      - name: Scan dependencies (fixable HIGH/CRITICAL)
+        run: >-
+          trivy fs --scanners vuln --include-dev-deps
+          --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 .
+
+      # BuildKit pinned by digest. No QEMU: the site is built on the
+      # runner's platform and the server cross-compiled, so no stage runs
+      # arm64 code.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+
+      - name: Image labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=false
+          tags: type=semver,pattern={{version}}
+
+      - name: Build the image (linux/amd64 and linux/arm64)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          outputs: type=oci,dest=${{ runner.temp }}/image/parfait.oci.tar
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: PARFAIT_VERSION=${{ github.sha }}
+
+      - name: The archive's checksum and index digest, as built
+        id: digest
+        run: |
+          sha256=$(sha256sum "$RUNNER_TEMP/image/parfait.oci.tar" | cut -d' ' -f1)
+          digest=$(tar -xOf "$RUNNER_TEMP/image/parfait.oci.tar" index.json | jq -r '.manifests[0].digest')
+          echo "archive sha256 $sha256, image index $digest"
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Scan the image, each platform (fixable HIGH/CRITICAL)
+        run: docker/scan.sh "$RUNNER_TEMP/image/parfait.oci.tar"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}/image/parfait.oci.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  # The only job with the registry credentials, and only from the login on.
+  # It builds nothing: it checks that the archive it downloaded is the one
+  # the scan job built and scanned (by the scan job's outputs), runs that
+  # archive's linux/amd64 image without network and checks it before the
+  # login, then pushes the archive as it is. It runs only when every CI job ran and passed.
+  image:
+    name: Push the image
+    needs: [tests, scan]
+    if: needs.tests.outputs.ran == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}/image
+
+      - name: The archive is the one scanned
+        env:
+          WANT: ${{ needs.scan.outputs.sha256 }}
+        run: |
+          got=$(sha256sum "$RUNNER_TEMP/image/parfait.oci.tar" | cut -d' ' -f1)
+          echo "archive sha256 $got, scanned $WANT"
+          test -n "$WANT"
+          test "$got" = "$WANT"
+
+      # The archive that is pushed, run as the cluster runs it and with no
+      # network at all, before the login: no step up to here is given the
+      # registry secrets and none is on disk yet. The job's GITHUB_TOKEN
+      # (contents: read) exists all along, as in every job; checkout does
+      # not keep it.
+      - name: Load the archive's linux/amd64 image
+        run: docker/load.sh "$RUNNER_TEMP/image/parfait.oci.tar" parfait:release
+
+      - name: Run and check the image, without network
+        env:
+          NETWORK: none
+        run: docker/run-check.sh parfait:release
+
+      - name: Log in to registry.adz.pm
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: registry.adz.pm
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+
+      # What the deployment pins: the version tag with the digest of the
+      # pushed image index.
+      - name: Push X.Y.Z
+        env:
+          DIGEST: ${{ needs.scan.outputs.digest }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          digest=$(docker/push.sh "$RUNNER_TEMP/image/parfait.oci.tar" "$IMAGE:$version" "$DIGEST" \
+            --dest-authfile "$HOME/.docker/config.json")
+          {
+            echo "### Pushed $IMAGE:$version"
+            echo
+            echo "Digest: \`$digest\`"
+            echo
+            echo "Pin in the deployment:"
+            echo
+            echo '```'
+            echo "$IMAGE:$version@$digest"
+            echo '```'
+            echo
+            echo "Commit: \`$GITHUB_SHA\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY"

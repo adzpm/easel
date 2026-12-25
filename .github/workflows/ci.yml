@@ -4,6 +4,20 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The release (release.yml) runs all of it on the tagged commit first,
+  # with all: every job runs, whatever changed, and the last job ("Every job
+  # ran and passed") fails unless each did; its output ran is what the
+  # release's push waits for.
+  workflow_call:
+    inputs:
+      all:
+        description: Run every job, whatever changed, and require each to pass
+        type: boolean
+        default: false
+    outputs:
+      ran:
+        description: '"true" when every job ran and passed (with all only)'
+        value: ${{ jobs.all-ran.outputs.ran }}
 
 permissions:
   contents: read
@@ -26,7 +40,8 @@ env:
 
 jobs:
   # Documentation alone (Markdown at the top of the repository, and docs/)
-  # runs none of the Go and web jobs.
+  # runs none of the Go and web jobs, except in a release, which runs them
+  # all.
   changes:
     name: What changed
     runs-on: ubuntu-latest
@@ -41,7 +56,13 @@ jobs:
       - id: diff
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          ALL: ${{ inputs.all == true || github.ref_type == 'tag' }}
         run: |
+          if [ "$ALL" = true ]; then
+            echo "a release: everything runs"
+            echo code=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             echo "no base to compare with: everything runs"
             echo code=true >> "$GITHUB_OUTPUT"
@@ -62,6 +83,27 @@ jobs:
             echo "documentation only: the Go and web jobs do not run"
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
+
+  # The workflows and the image's scripts: actionlint (with shellcheck on
+  # the run: blocks), zizmor, shellcheck. Pinned versions; offline.
+  workflows:
+    name: Workflow and script lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: actionlint
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: zizmor
+        run: pipx run --spec zizmor==1.33.1 zizmor --offline .github/workflows
+      - name: shellcheck
+        run: shellcheck docker/*.sh
 
   # The core's tests with the race detector, in four parts side by side: one
   # job took 33 minutes. Each test belongs to one part by a hash of its name
@@ -140,7 +182,8 @@ jobs:
           retention-days: 7
 
   # Everything else in Go: vet, lint, the other packages' tests with the
-  # race detector, and the fast measure fuzzed.
+  # race detector (the image's server, cmd/parfait-web, among them), and the
+  # fast measure fuzzed.
   go:
     name: Go vet, lint, other packages, fuzz
     needs: changes
@@ -343,6 +386,11 @@ jobs:
         run: npm test
       - name: Production build
         run: npm run build
+      # The image's server (cmd/parfait-web) against this build: every file
+      # under assets/ and core/ gets the immutable cache rule, the rest
+      # no-cache, and each has a type.
+      - name: The server's cache and type rules cover every file of the build
+        run: cd .. && go test -count=1 -run '^TestCacheControlOfTheBuild$' -v ./cmd/parfait-web
       - name: Browser tests (headless Chromium)
         run: |
           npx playwright install --with-deps chromium
@@ -356,7 +404,7 @@ jobs:
       - name: Smoke test against the local preview
         run: |
           npm run preview &
-          for i in $(seq 60); do curl -sf http://localhost:4173/ >/dev/null && break; sleep 1; done
+          for _ in $(seq 60); do curl -sf http://localhost:4173/ >/dev/null && break; sleep 1; done
           SMOKE_URL=http://localhost:4173/ SMOKE_SHA="$(git rev-parse --short HEAD)" npx playwright test -c playwright.smoke.config.ts
       - name: Keep the browser test report
         if: failure()
@@ -365,51 +413,113 @@ jobs:
           name: playwright-report
           path: web/playwright-report
           retention-days: 7
-      - name: Upload the site
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-        with:
-          path: web/dist
 
-  deploy:
-    name: Deploy to GitHub Pages
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [core, go, sweep, parts, security, web]
-    runs-on: ubuntu-latest
-    # The smoke test runs after the site is live: a failure flags the deploy,
-    # it does not roll it back.
+  # The container image the release pushes (docker/Dockerfile): built the way
+  # the release builds it (both platforms in one OCI archive), then that
+  # archive's linux/amd64 image is loaded and run as the cluster runs it, and
+  # checked (docker/run-check.sh: liveness, file modes, every file with
+  # docker/check.sh, the smoke test at /, SIGTERM). The archive is scanned
+  # per platform and pushed to a registry on the runner with the release's
+  # scripts. Runs beside the other jobs.
+  image:
+    name: Container image (build, check, scan, smoke)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    # The runner the release uses.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    concurrency:
-      group: pages
-      cancel-in-progress: false
     steps:
-      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-      - id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-      # Smoke test the published site: it must load the core built from this
-      # commit, render the starter screen, export and play. A broken deploy
-      # fails here.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # BuildKit pinned by digest, as in the release.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      # The site stage runs once, on the runner's platform; only the server
+      # is compiled for each.
+      - name: Build the image archive (linux/amd64 and linux/arm64)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          outputs: type=oci,dest=${{ runner.temp }}/parfait.oci.tar
+          build-args: PARFAIT_VERSION=${{ github.sha }}
+          cache-from: type=gha,scope=ci-image
+          cache-to: type=gha,mode=max,scope=ci-image
+      - name: Load the archive's linux/amd64 image
+        run: docker/load.sh "$RUNNER_TEMP/parfait.oci.tar" parfait:ci
+      # No npm cache: the release runs this job too.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - name: Smoke test the published site (headless Chromium)
+          package-manager-cache: false
+      - name: Install the smoke test (headless Chromium)
         working-directory: web
-        env:
-          SMOKE_URL: ${{ steps.deployment.outputs.page_url }}
-          SMOKE_SHA: ${{ github.sha }}
         run: |
           npm ci
           npx playwright install --with-deps chromium
-          npx playwright test -c playwright.smoke.config.ts
+      # The smoke test at / of the container: the core starts and reports
+      # this commit, the sample renders, exports and plays.
+      - name: Run and check the image, and smoke-test it
+        env:
+          SMOKE_URL: http://127.0.0.1:8080/
+          SMOKE_SHA: ${{ github.sha }}
+        run: docker/run-check.sh parfait:ci bash -c 'cd web && npx playwright test -c playwright.smoke.config.ts'
+      # As the release's push job runs it: with no network at all, the
+      # checks from inside the container's network namespace.
+      - name: Run and check the image without network
+        env:
+          NETWORK: none
+        run: docker/run-check.sh parfait:ci
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.77.0
+          cache: true
+      - name: Trivy scan of the archive, each platform (fixable HIGH/CRITICAL)
+        run: docker/scan.sh "$RUNNER_TEMP/parfait.oci.tar"
+      # docker/push.sh as the release runs it, to a registry on the runner:
+      # the pushed index must have the archive's digest and both platforms.
+      - name: Push the archive to a local registry
+        run: |
+          docker run -d --name registry -p 127.0.0.1:5000:5000 \
+            registry:3.1.5@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586
+          for _ in $(seq 30); do curl -sf http://127.0.0.1:5000/v2/ >/dev/null && break; sleep 1; done
+          skopeo --version
+          want=$(tar -xOf "$RUNNER_TEMP/parfait.oci.tar" index.json | jq -r '.manifests[0].digest')
+          digest=$(docker/push.sh "$RUNNER_TEMP/parfait.oci.tar" 127.0.0.1:5000/parfait:ci "$want" --dest-tls-verify=false)
+          echo "pushed 127.0.0.1:5000/parfait:ci@$digest"
+          skopeo inspect --raw --tls-verify=false "docker://127.0.0.1:5000/parfait@$digest" \
+            | jq -r '.manifests[].platform | "\(.os)/\(.architecture)"' | sort | tee "$RUNNER_TEMP/platforms"
+          grep -qx linux/amd64 "$RUNNER_TEMP/platforms"
+          grep -qx linux/arm64 "$RUNNER_TEMP/platforms"
+          # push.sh refuses an archive that is not the digest it is given.
+          if docker/push.sh "$RUNNER_TEMP/parfait.oci.tar" 127.0.0.1:5000/parfait:other \
+            sha256:0000000000000000000000000000000000000000000000000000000000000000 --dest-tls-verify=false; then
+            echo "push.sh pushed an archive of another digest" >&2
+            exit 1
+          fi
+
+  # For a release (all): every job above ran and passed. A skipped job fails
+  # it, and its output ran is what the release's push waits for.
+  all-ran:
+    name: Every job ran and passed
+    if: always() && inputs.all
+    needs: [changes, workflows, core, go, sweep, parts, security, web, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ran: ${{ steps.check.outputs.ran }}
+    steps:
+      - id: check
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          printf '%s' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          if printf '%s' "$NEEDS" | jq -e 'all(.[]; .result == "success")' >/dev/null; then
+            echo ran=true >> "$GITHUB_OUTPUT"
+          else
+            echo "not every job ran and passed" >&2
+            exit 1
+          fi
